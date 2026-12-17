@@ -4,10 +4,27 @@ set -euo pipefail
 root="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
 if [[ -x "$root/.venv/bin/python" ]]; then
     python="$root/.venv/bin/python"
-elif [[ $root == /opt/rtd-virtualization-workstation ]]; then
+elif [[ $root == /opt/rtd-virtualization-workstation || $root == /usr/lib/rtd-vw ]]; then
     python=/usr/bin/python3
 else
     python=python3
+fi
+if (( $# == 0 )); then
+    # shellcheck source=packaging/prerequisites.sh
+    if ! source "$root/packaging/prerequisites.sh" || ! check_console_runtime "$python"; then
+        if [[ $root == /opt/rtd-virtualization-workstation ]]; then
+            hint="Run $root/install.sh --check for details. Rerun the installer from a checkout to repair."
+        elif [[ -f $root/install.sh ]]; then
+            printf -v hint 'Run %q --check for details or sudo %q to repair.' "$root/install.sh" "$root/install.sh"
+        else
+            hint="Reinstall the rtd-vw package and its dependencies."
+        fi
+        printf 'RTD console prerequisites failed. %s\n' "$hint" >&2
+        if [[ ! -t 2 ]] && command -v notify-send >/dev/null; then
+            notify-send "RTD Workstation could not start" "$hint" || true
+        fi
+        exit 1
+    fi
 fi
 export PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}"
 exec "$python" -P -m rtd_vw "$@"

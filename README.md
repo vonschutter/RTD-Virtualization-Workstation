@@ -44,6 +44,8 @@ From the project directory, run the Bash launcher as your regular desktop user:
 ./rtd-workstation
 ```
 
+The launcher checks the selected Python interpreter, GTK and console bindings before opening the desktop. It never installs packages at startup. CLI commands skip this check. Use `./install.sh --check` for the full local virtualization toolchain.
+
 The launcher also works by absolute path or symlink. It uses the project virtual environment when present, otherwise the system Python 3.11+. The GTK, libvirt and Python dependencies listed in [the packaging script](packaging/build-deb.sh) must be installed. Unlock your system keyring before creating a guest.
 
 On Ubuntu 26.04, you can instead install the Debian package from [dist](dist/) and launch **RTD Virtualization Workstation** from the application menu or run `rtd-workstation` in a terminal.

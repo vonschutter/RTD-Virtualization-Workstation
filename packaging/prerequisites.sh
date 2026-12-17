@@ -79,7 +79,7 @@ install_packages() {
 
 # Check the actual interpreter and typelibs, not just package database entries.
 check_native_python() {
-    /usr/bin/python3 -I - <<'PY'
+    "${1:-/usr/bin/python3}" -I - <<'PY'
 import sys
 if sys.version_info < (3, 11):
     sys.exit("RTD needs a distribution with Python 3.11 or newer and matching GTK/libvirt bindings.")
@@ -109,6 +109,18 @@ from pydantic import model_validator
 PY
 }
 
+# No package manager, host connection, or daemon probe on desktop startup.
+check_console_runtime() {
+    local cmd
+    check_native_python "$1" || return 1
+    check_python_packages "$1" || return 1
+    for cmd in ssh virsh; do
+        if ! command -v "$cmd" >/dev/null; then
+            echo "Warning: $cmd not found; some console features are unavailable." >&2
+        fi
+    done
+}
+
 check_prerequisites() {
     local cmd failed=0
     : "${app:?Set the installation path first}"
@@ -131,7 +143,7 @@ check_prerequisites() {
             failed=1
         fi
     fi
-    check_native_python || failed=1
+    check_native_python "$1" || failed=1
     check_python_packages "$1" || failed=1
     if [[ ! -d /usr/share/osinfo/os ]]; then
         echo "Missing operating system database (osinfo-db)." >&2

@@ -260,3 +260,38 @@ echo 'exit 37' > "$dest/install.sh"
     actions = (directory / "actions").read_text()
     assert "git" in actions and "ca-certificates" in actions
     assert not list(directory.glob("rtd-workstation.*"))
+
+
+def test_launcher_preflight_uses_selected_python_and_skips_cli(tmp_path):
+    import shutil
+
+    checkout = Path(__file__).resolve().parents[1]
+    root = tmp_path / "test checkout"
+    (root / "packaging").mkdir(parents=True)
+    for name in ("rtd-workstation", "packaging/prerequisites.sh", "install.sh"):
+        shutil.copy2(checkout / name, root / name)
+    python = root / ".venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text("""#!/bin/bash
+echo "$*" >> calls
+if [[ $1 == -I ]]; then exit "$PROBE_STATUS"; fi
+""")
+    python.chmod(0o755)
+    notify = tmp_path / "notify-send"
+    notify.write_text("#!/bin/sh\nexit 0\n")
+    notify.chmod(0o755)
+    launcher = tmp_path / "start"
+    launcher.symlink_to(root / "rtd-workstation")
+    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", PROBE_STATUS="1")
+    failed = subprocess.run(
+        [launcher], cwd=tmp_path, env=env, capture_output=True, check=False
+    )
+    assert failed.returncode and b"--check" in failed.stderr
+    calls = tmp_path / "calls"
+    assert calls.read_text().splitlines() == ["-I -"]
+    subprocess.run([launcher, "--help"], cwd=tmp_path, env=env, check=True)
+    assert calls.read_text().splitlines() == ["-I -", "-P -m rtd_vw --help"]
+    subprocess.run(
+        [launcher], cwd=tmp_path, env=dict(env, PROBE_STATUS="0"), check=True
+    )
+    assert calls.read_text().splitlines()[-3:] == ["-I -", "-I -", "-P -m rtd_vw"]
