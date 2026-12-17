@@ -35,6 +35,8 @@ A target needs KVM, a running libvirt QEMU driver, permissions to manage domains
 
 Open a running machine’s **Console** and select **Console Options** below the display. Local and SSH connections use the same controls. No public graphics port is required.
 
+![1797540654759](image/README/1797540654759.png)
+
 - **Share Clipboard While Focused** is off by default. Enable it only for a trusted guest, then focus its display. Clipboard integration requires a graphical guest login with a running SPICE agent; a text-only server console is not a desktop clipboard.
 - **USB Devices…** lets you select individual devices on the workstation. Unmount storage first. Deselect to return a device to the workstation. Reconnection releases redirected devices; select them again if needed.
 - **Guest Audio** starts on. **Share Microphone** starts off. Changing either reconnects the display and releases USB devices. The guest needs a working sound driver and the workstation needs a GStreamer audio backend.
