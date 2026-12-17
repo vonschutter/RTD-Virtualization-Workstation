@@ -5,3 +5,6 @@ __pycache__/
 .ruff_cache/
 build/
 dist/
+
+# Local repository search index
+/.repo-index.json

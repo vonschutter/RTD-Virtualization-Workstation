@@ -6,7 +6,21 @@ Experimental native Linux manager for local and SSH-connected KVM/QEMU. The GTK 
 
 [Overview](docs/desktop.png) · [Machine workspace](docs/machine.png) · [Setup assistant](docs/new-machine.png) — screenshots use a sample inventory.
 
-## Start
+## Install for GNOME or KDE
+
+From the checkout on an x86-64 Debian/Ubuntu, Fedora or openSUSE/SUSE system, run:
+
+```bash
+sudo ./install.sh
+```
+
+The [installer](install.sh) detects the distribution and installs [prerequisites](packaging/prerequisites.sh) using APT, DNF or Zypper. This includes the desktop bindings, QEMU/libvirt, media and cloning tools, SPICE, UEFI and software TPM support. It needs accessible package repositories and a distribution providing Python 3.11+, PyGObject 3.42+ and libvirt 9+. Derivatives need equivalent packages in their enabled repositories. If the distribution’s Python libraries are too old, the installer uses PyPI wheels in a private virtual environment with access to the system GTK bindings.
+
+Run `./install.sh --check` without sudo for a read-only runtime check. The installer does not change group membership, start services, configure storage or provision remote hosts. Local KVM requires hardware virtualization, access to the libvirt service and a configured pool and network. A nonempty `DESTDIR` stages files only and skips host changes.
+
+Search for **RTD Virtualization Workstation** in the application menu. Launch it as your regular user, not with sudo. The installer copies the project to `/opt/rtd-virtualization-workstation` and registers `/usr/local/share/applications/rtd-vw.desktop` for all users. It skips Git metadata, virtual environments, caches and builds. Run the same command after updating the checkout to refresh the installation. User settings and VMs are not copied or changed.
+
+## Start without installing
 
 From the project directory, run the Bash launcher as your regular desktop user:
 
@@ -18,7 +32,7 @@ The launcher also works by absolute path or symlink. It uses the project virtual
 
 On Ubuntu 26.04, you can instead install the Debian package from [dist](dist/) and launch **RTD Virtualization Workstation** from the application menu or run `rtd-workstation` in a terminal.
 
-A target needs KVM, a running libvirt QEMU driver, permissions to manage domains and storage, an active directory pool, a reachable network, Python 3.11+, python3-libvirt, virt-install, osinfo-db, xorriso, cpio, GnuPG and gpgv. Official Ubuntu downloads require the Ubuntu archive keyring. For Secure Boot/TPM install suitable OVMF firmware and swtpm. Remote access uses the desktop OpenSSH agent or an SSH config alias; verify and provision known_hosts first. No password prompts or unattended key acceptance. For SSH hosts the same user must be able to run the target tools noninteractively.
+A target needs KVM, a running libvirt QEMU driver, permissions to manage domains and storage, an active directory pool, a reachable network, Python 3.11+, python3-libvirt, virt-install, osinfo-db, xorriso, cpio, GnuPG and gpgv. Official Ubuntu downloads use the target’s Ubuntu archive keyring or the Ubuntu CD signing key installed by this script under `/opt/rtd-virtualization-workstation`. The latter is checked against fingerprint `843938DF228D22F7B3742BC0D94AA3F0EFE21092` and is not added to system trust. For Secure Boot/TPM install suitable OVMF firmware and swtpm. Remote access uses the desktop OpenSSH agent or an SSH config alias; verify and provision known_hosts first. No password prompts or unattended key acceptance. For SSH hosts the same user must be able to run the target tools noninteractively.
 
 ## First deployment
 

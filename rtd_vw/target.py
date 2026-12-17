@@ -94,6 +94,9 @@ def debian_official(version, tmp, report):
 
 
 def official(version, tmp, report):
+    ring = Path("/usr/share/keyrings/ubuntu-archive-keyring.gpg")
+    if not ring.is_file():
+        ring = Path("/opt/rtd-virtualization-workstation/ubuntu-cd.gpg")
     base = f"https://releases.ubuntu.com/{version}/"
     sums = tmp / "SHA256SUMS"
     sig = tmp / "SHA256SUMS.gpg"
@@ -103,7 +106,7 @@ def official(version, tmp, report):
         [
             "gpgv",
             "--keyring",
-            "/usr/share/keyrings/ubuntu-archive-keyring.gpg",
+            str(ring),
             str(sig),
             str(sums),
         ]

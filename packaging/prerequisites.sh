@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# Sourced by install.sh. Keep discovery and verification free of package changes.
+
+detect_family() {
+    local id
+    local -a related
+    read -r -a related <<< "${ID_LIKE:-}"
+    for id in "${ID:-}" "${related[@]}"; do
+        case "${id,,}" in
+            debian|ubuntu|linuxmint|pop|raspbian) echo debian; return ;;
+            fedora|rhel|centos|rocky|almalinux|nobara) echo fedora; return ;;
+            suse|opensuse*|sles|sled|sle) echo suse; return ;;
+        esac
+    done
+    echo "Unsupported system: ${PRETTY_NAME:-unknown}. Expected Debian, Fedora or SUSE family." >&2
+    return 1
+}
+
+select_packages() {
+    packages=(ca-certificates desktop-file-utils openssl xorriso cpio osinfo-db swtpm)
+    case "$1" in
+        debian)
+            manager=apt-get
+            packages+=(python3 python3-gi python3-gi-cairo python3-libvirt python3-keyring
+                python3-secretstorage python3-yaml python3-pydantic gir1.2-gtk-3.0
+                gir1.2-gtk-vnc-2.0 gir1.2-spiceclientgtk-3.0 gir1.2-vte-2.91
+                gstreamer1.0-plugins-good openssh-client libvirt-clients
+                libvirt-daemon-system qemu-system-x86 qemu-system-gui qemu-utils
+                guestfs-tools ovmf swtpm-tools gpg gpgv tzdata)
+            ;;
+        fedora)
+            manager=dnf
+            packages+=(python3 python3-gobject python3-cairo python3-libvirt python3-keyring
+                'python3dist(secretstorage)' 'python3dist(pyyaml)' python3-pydantic
+                gtk3 gtk-vnc2 spice-gtk3 vte291 gstreamer1-plugins-good
+                openssh-clients libvirt-client libvirt-daemon-kvm libvirt-daemon-config-network
+                qemu-kvm qemu-img qemu-ui-spice-core qemu-char-spice qemu-audio-spice
+                qemu-device-usb-redirect qemu-device-display-virtio-vga virt-install guestfs-tools edk2-ovmf
+                swtpm-tools gnupg2 gnupg2-verify tzdata)
+            ;;
+        suse)
+            manager=zypper
+            packages+=(python3 python3-gobject python3-gobject-cairo python3-pycairo
+                python3-libvirt-python python3-keyring python3-SecretStorage python3-PyYAML
+                python3-pydantic typelib-1_0-Gtk-3_0 typelib-1_0-GtkVnc-2_0
+                typelib-1_0-SpiceClientGtk-3_0 typelib-1_0-Vte-2_91
+                gstreamer-plugins-good openssh-clients libvirt-client libvirt-daemon-qemu
+                libvirt-daemon-config-network qemu-x86 qemu-tools qemu-spice qemu-audio-spice qemu-chardev-spice
+                qemu-hw-usb-redirect qemu-hw-display-virtio-vga virt-install guestfs-tools qemu-ovmf-x86_64 gpg2 timezone)
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+install_packages() {
+    command -v "$manager" >/dev/null || {
+        echo "Package manager $manager not found. Enable the distribution's package repositories first." >&2
+        return 1
+    }
+    case "$manager" in
+        apt-get)
+            apt-get update || return 1
+            # Debian 12 and Ubuntu 24.04 still package the tools as virtinst.
+            if apt-cache show virt-install 2>/dev/null | grep '^Package: virt-install$' >/dev/null; then
+                set -- "$@" virt-install
+            else
+                set -- "$@" virtinst
+            fi
+            # Newer Debian derivatives split the QEMU SPICE modules out.
+            if apt-cache show qemu-system-modules-spice 2>/dev/null | grep '^Package: qemu-system-modules-spice$' >/dev/null; then
+                set -- "$@" qemu-system-modules-spice
+            fi
+            apt-get install -y --no-remove "$@"
+            ;;
+        dnf) dnf install -y "$@" ;;
+        zypper) zypper --non-interactive install "$@" ;;
+    esac
+}
+
+# Check the actual interpreter and typelibs, not just package database entries.
+check_native_python() {
+    /usr/bin/python3 -I - <<'PY'
+import sys
+if sys.version_info < (3, 11):
+    sys.exit("RTD needs a distribution with Python 3.11 or newer and matching GTK/libvirt bindings.")
+import cairo, gi, libvirt, libvirt_qemu
+from importlib import import_module
+gi.check_version("3.42.0")
+gi.require_foreign("cairo")
+for name, version in (("Gtk", "3.0"), ("GtkVnc", "2.0"), ("SpiceClientGLib", "2.0"),
+                      ("SpiceClientGtk", "3.0"), ("Vte", "2.91")):
+    gi.require_version(name, version)
+    import_module("gi.repository." + name)
+if libvirt.getVersion() < 9_000_000:
+    sys.exit("RTD needs libvirt 9 or newer.")
+PY
+}
+
+check_python_packages() {
+    "$1" -I - <<'PY'
+import re, sys
+from importlib.metadata import version
+for package, minimum in (("pydantic", (2, 6)), ("keyring", (24, 0)), ("PyYAML", (6, 0))):
+    current = version(package)
+    if tuple(map(int, re.findall(r"\d+", current)[:2])) < minimum:
+        sys.exit(f"{package} {current} is too old; need {minimum[0]}.{minimum[1]} or newer.")
+import keyring, yaml, secretstorage
+from pydantic import model_validator
+PY
+}
+
+check_prerequisites() {
+    local cmd failed=0
+    : "${app:?Set the installation path first}"
+    for cmd in ssh openssl virsh virt-install virt-clone virt-sysprep qemu-img \
+        qemu-system-x86_64 swtpm swtpm_setup xorriso cpio gpg gpgv desktop-file-validate; do
+        if ! command -v "$cmd" >/dev/null; then
+            echo "Missing command: $cmd" >&2
+            failed=1
+        fi
+    done
+    if ! command -v virtqemud >/dev/null && ! command -v libvirtd >/dev/null; then
+        echo "Missing libvirt QEMU daemon (virtqemud or libvirtd)." >&2
+        failed=1
+    fi
+    if command -v qemu-system-x86_64 >/dev/null; then
+        # -spice help exits 1 even when supported; the audio backend list exits 0.
+        if ! qemu-system-x86_64 -audiodev help 2>&1 | grep -w spice >/dev/null ||
+           ! qemu-system-x86_64 -device help 2>/dev/null | grep 'usb-redir' >/dev/null; then
+            echo "QEMU lacks SPICE or USB redirection support." >&2
+            failed=1
+        fi
+    fi
+    check_native_python || failed=1
+    check_python_packages "$1" || failed=1
+    if [[ ! -d /usr/share/osinfo/os ]]; then
+        echo "Missing operating system database (osinfo-db)." >&2
+        failed=1
+    fi
+    if [[ ! -r /usr/share/keyrings/ubuntu-archive-keyring.gpg && ! -s $app/ubuntu-cd.gpg ]]; then
+        echo "Missing Ubuntu CD verification key." >&2
+        failed=1
+    fi
+    if [[ ! -c /dev/kvm ]]; then
+        echo "Warning: /dev/kvm unavailable. Local KVM needs hardware virtualization; remote hosts can still be used." >&2
+    fi
+    if [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null &&
+       ! systemctl is-active --quiet libvirtd.socket libvirtd.service virtqemud.socket virtqemud.service; then
+        echo "Warning: local libvirt is inactive. Start the appropriate libvirtd or virtqemud socket for local guests." >&2
+    fi
+    return "$failed"
+}
+
+ensure_prerequisites() {
+    local family python=/usr/bin/python3
+    if [[ -r /etc/os-release ]]; then
+        # shellcheck source=/dev/null
+        source /etc/os-release
+    else
+        # shellcheck source=/dev/null
+        source /usr/lib/os-release
+    fi
+    family=$(detect_family)
+    select_packages "$family"
+    if [[ -x $app/.venv/bin/python ]]; then
+        python=$app/.venv/bin/python
+    fi
+    if [[ $1 == --check ]]; then
+        check_prerequisites "$python"
+        return
+    fi
+    echo "Installing RTD prerequisites for ${PRETTY_NAME:-$family} with $manager…"
+    install_packages "${packages[@]}"
+    check_native_python
+    if ! check_python_packages "$python"; then
+        echo "Installing compatible Python packages in $app/.venv (system Python is unchanged)."
+        if [[ $family == debian ]]; then
+            apt-get install -y --no-remove python3-venv
+        else
+            install_packages python3-pip
+        fi
+        /usr/bin/python3 -I -m venv --system-site-packages "$app/.venv"
+        python=$app/.venv/bin/python
+        "$python" -I -m pip --isolated install --only-binary=:all: \
+            'pydantic>=2.6,<3' 'keyring>=24' 'PyYAML>=6' SecretStorage
+    fi
+    if [[ ! -r /usr/share/keyrings/ubuntu-archive-keyring.gpg ]]; then
+        # Ubuntu CD Image Automatic Signing Key (2012), not a system trust anchor.
+        local fingerprint
+        fingerprint=$(gpg --batch --show-keys --with-colons packaging/ubuntu-cd.asc |
+            awk -F: '$1 == "fpr" {print $10}')
+        [[ $fingerprint == 843938DF228D22F7B3742BC0D94AA3F0EFE21092 ]] || {
+            echo "Unexpected Ubuntu CD key." >&2
+            return 1
+        }
+        mkdir -p "$app"
+        gpg --batch --yes --dearmor --output "$app/ubuntu-cd.gpg" packaging/ubuntu-cd.asc
+    fi
+    check_prerequisites "$python"
+}

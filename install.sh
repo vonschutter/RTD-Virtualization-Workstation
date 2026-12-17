@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+#
+#::                           RTD Virtualization Workstation Installer
+#::                                I N S T A L L    H E L P E R
+#::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#:::::::::::::::::::::::::::://           install.sh          //::::::::::::::::::::::::::::::::::::::// Linux //::::::::
+#:: Software:   rtd-virtualization-workstation
+#:: Script:     install.sh
+#:: Author(s):  RTD Team (vonschutter)
+#:: Version:    1.0
+#::
+#:: Purpose:     Install the checkout system-wide, or stage it under DESTDIR for packaging.
+#::
+#:: Usage:       sudo ./install.sh  |  ./install.sh --check
+#::
+#:: Requires:    bash >= 4.4
+#::
+#:: Notes:      DESTDIR stages files only; no host packages are changed.
+#::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
+
+set -euo pipefail
+umask 022
+source_dir=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+prefix=/opt/rtd-virtualization-workstation
+root=${DESTDIR:-}
+case ${1:-} in
+    --help|-h) echo "Usage: sudo ./install.sh (install dependencies and application) or ./install.sh --check (read only)"; exit 0 ;;
+    --check|'') ;;
+    *) echo "Unknown option: $1. See --help." >&2; exit 2 ;;
+esac
+if (( $# > 1 )); then echo "Too many arguments. See --help." >&2; exit 2; fi
+if [[ -n $root && ${1:-} == --check ]]; then
+    echo "--check inspects the running system. Unset DESTDIR first." >&2
+    exit 2
+fi
+if [[ -n $root && $root != /* ]]; then
+    echo "DESTDIR must be an absolute path." >&2
+    exit 1
+fi
+if [[ -z $root && $EUID != 0 && ${1:-} != --check ]]; then
+    echo "Run sudo ./install.sh to install for all users." >&2
+    exit 1
+fi
+
+app=$root$prefix
+applications=$root/usr/local/share/applications
+cd -- "$source_dir"
+if [[ -L $app || ( $source_dir -ef $app && ${1:-} != --check ) ]]; then
+    echo "Install from a separate checkout into a non-symlink directory." >&2
+    exit 1
+fi
+
+if [[ -z $root ]]; then
+    export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+    # shellcheck source=packaging/prerequisites.sh
+    source ./packaging/prerequisites.sh
+    ensure_prerequisites "${1:-install}"
+    echo "Prerequisite checks passed."
+    if [[ ${1:-} == --check ]]; then exit 0; fi
+fi
+
+# Copy the working sources, not Git metadata, virtual environments, caches,
+# downloaded packages or unrelated files from the developer's checkout.
+mkdir -p -- "$app" "$applications"
+for file in .gitignore ./*.md pyproject.toml profile.schema.json rtd-vw.desktop packaging/ubuntu-cd.asc \
+    rtd_vw/*.py rtd_vw/*.css docs/*.png image/README/*.png examples/*.yaml tests/*.py; do
+    install -D -m 644 -- "$file" "$app/$file"
+done
+for file in install.sh rtd-workstation rtd_vw/ssh-strict packaging/*.sh tools/index.py; do
+    install -D -m 755 -- "$file" "$app/$file"
+done
+
+# One XDG desktop entry serves both GNOME and KDE. Leave the packaged
+# desktop template in the installation unchanged.
+entry=$(mktemp "$applications/.rtd-vw.XXXXXX.desktop")
+trap 'if [[ -f $entry ]]; then unlink "$entry"; fi' EXIT
+sed "s|^Exec=.*|Exec=$prefix/rtd-workstation|" "$app/rtd-vw.desktop" > "$entry"
+if command -v desktop-file-validate >/dev/null; then
+    desktop-file-validate "$entry"
+fi
+chmod 644 "$entry"
+mv -fT -- "$entry" "$applications/rtd-vw.desktop"
+if [[ -z $root ]] && command -v update-desktop-database >/dev/null; then
+    update-desktop-database "$applications" || echo "Could not refresh the desktop cache." >&2
+fi
+printf 'Installed in %s\nMenu entry: %s/rtd-vw.desktop\n' "$app" "$applications"
