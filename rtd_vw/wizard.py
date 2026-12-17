@@ -66,6 +66,7 @@ LABELS = dict(
 )
 OPTIONS = {
     "distribution": OS_NAMES,
+    "display": {"spice": "SPICE", "vnc": "VNC"},
     "network_type": {
         "network": "Virtual network",
         "user": "User networking",
@@ -92,6 +93,7 @@ STEPS = [
             "firmware",
             "tpm",
             "display",
+            "monitors",
             "autostart",
         ],
     ),
@@ -656,6 +658,7 @@ class Wizard(Gtk.Dialog):
                     (
                         k
                         for word, k in [
+                            ("monitors", "monitors"),
                             ("username", "username"),
                             ("account", "username"),
                             ("hostname", "name"),
@@ -715,7 +718,7 @@ class Wizard(Gtk.Dialog):
             ),
             (
                 "Resources",
-                f"{p.sockets * p.cores * p.threads} vCPU, {p.memory_mib / 1024:g} GiB memory, {p.disk_gib} GiB disk on {p.pool}\n"
+                f"{p.sockets * p.cores * p.threads} vCPU, {p.memory_mib / 1024:g} GiB memory, {p.disk_gib} GiB disk on {p.pool}\n{p.display.upper()} · Monitors: {p.monitors}\n"
                 + (
                     "User networking"
                     if p.network_type == "user"

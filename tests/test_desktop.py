@@ -244,3 +244,31 @@ def test_setup_accepts_once_and_shows_pending_activity(workstation, monkeypatch)
     assert steps == [0, 1, 2, 3]
     assert len(accepted) == 1 and accepted[0].name == "ubuntu-dev-2"
     assert w.activity.get_visible() and w.pending_task == "7"
+
+
+def test_closing_or_disconnecting_cancels_console_retries(workstation, monkeypatch):
+    from rtd_vw import console
+
+    w = workstation
+    monkeypatch.setattr(w, "async_call", lambda fn, done, fail: done(fn()))
+    monkeypatch.setattr(
+        console, "graphics", lambda uri, name, uid: ("spice", uid, (1, 1))
+    )
+
+    def interrupted(*args):
+        raise OSError("test stream interrupted")
+
+    monkeypatch.setattr(console, "stream", interrupted)
+    pair = ("local", "local-id")
+    w.open_vm(*pair, console_now=True)
+    page = w.tabs[pair]
+    viewer = page.viewer
+    assert viewer.timer
+    page.close_tab()
+    assert viewer.closed and not viewer.timer
+    w.open_vm(*pair, console_now=True)
+    page = w.tabs[pair]
+    viewer = page.viewer
+    assert viewer.timer
+    w.connection(False)
+    assert viewer.closed and not viewer.timer and page.viewer is None

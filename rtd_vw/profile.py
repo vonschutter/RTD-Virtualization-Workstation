@@ -60,6 +60,7 @@ class Profile(Model):
     firmware: Literal["bios", "uefi", "secure"] = "bios"
     tpm: bool = False
     display: Literal["spice", "vnc"] = "spice"
+    monitors: int = Field(default=1, ge=1, le=4)
     autostart: bool = False
     username: str = Field(default="rtduser", pattern=r"^[a-z][a-z0-9_-]{0,30}$")
     password_ref: str = Field(pattern=r"^keyring://rtd/[a-zA-Z0-9_.-]+$")
@@ -72,6 +73,8 @@ class Profile(Model):
 
     @model_validator(mode="after")
     def supported(self):
+        if self.display != "spice" and self.monitors != 1:
+            raise ValueError("Multiple monitors require SPICE")
         if not re.fullmatch("[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?", self.name):
             raise ValueError("Use a DNS hostname as VM name")
         if self.username in (

@@ -63,6 +63,53 @@ def title(device):
     return device.tag.capitalize() + "   " + device.get("type", "")
 
 
+def spice_devices(root, heads, agent, audio, usb):
+    """Prepare a copy for review, preserving the existing graphics security policy."""
+    from copy import deepcopy
+
+    changed = deepcopy(root)
+    devices = changed.find("devices")
+    if devices.find("graphics[@type='spice']") is None:
+        raise ValueError("This machine does not have a SPICE display.")
+    model = devices.find("video/model")
+    if heads is not None:
+        if (
+            model is None
+            or model.get("type") not in ("virtio", "qxl")
+            or len(devices.findall("video")) != 1
+        ):
+            raise ValueError(
+                "Use one Virtio or QXL video device to change the monitor count."
+            )
+        if not 1 <= heads <= 4:
+            raise ValueError("Choose one to four monitors.")
+        model.set("heads", str(heads))
+    if agent and devices.find("channel/target[@name='com.redhat.spice.0']") is None:
+        channel = ET.SubElement(devices, "channel", type="spicevmc")
+        ET.SubElement(channel, "target", type="virtio", name="com.redhat.spice.0")
+    if audio:
+        if any(a.get("type") != "spice" for a in devices.findall("audio")):
+            raise ValueError(
+                "A different audio backend is configured. Clear Add SPICE audio or review Advanced XML."
+            )
+        if devices.find("audio") is None:
+            ET.SubElement(devices, "audio", type="spice", id="1")
+        if devices.find("sound") is None:
+            ET.SubElement(devices, "sound", model="ich9")
+    if usb:
+        controller = devices.find("controller[@type='usb']")
+        if controller is None:
+            ET.SubElement(devices, "controller", type="usb", model="qemu-xhci")
+        elif controller.get("model") == "none":
+            raise ValueError(
+                "USB is disabled on this machine. Enable a USB controller first."
+            )
+        slots = devices.findall("redirdev[@bus='usb'][@type='spicevmc']")
+        for _ in range(2 - len(slots)):
+            ET.SubElement(devices, "redirdev", bus="usb", type="spicevmc")
+    return changed
+
+
 class Hardware(Gtk.Dialog):
     def __init__(self, parent, xml, backup):
         super().__init__(
@@ -134,6 +181,8 @@ class Hardware(Gtk.Dialog):
             node = self.root.find("os") if idx == 1 else self.devices[idx - 2]
             for field, value in attributes(node):
                 pack(self.panel, label(field, "heading"), detail(value))
+            if node.tag == "graphics" and node.get("type") == "spice":
+                pack(self.panel, button("SPICE Devices…", self.spice_settings))
             if node.tag in ("disk", "interface", "sound", "video", "filesystem", "os"):
                 pack(
                     self.panel, button("Change Settings…", lambda: self.configure(node))
@@ -148,6 +197,27 @@ class Hardware(Gtk.Dialog):
                     button("Remove from definition", lambda: self.remove_device(node)),
                 )
         self.panel.show_all()
+
+    def spice_settings(self):
+        r = form(
+            self,
+            "SPICE Devices · Existing devices are retained",
+            [
+                ("Monitors", ["Keep current", "1", "2", "3", "4"]),
+                ("Add guest agent channel", True),
+                ("Add SPICE audio", True),
+                ("Provide two USB slots", True),
+            ],
+            "Update Draft",
+        )
+        if r:
+            try:
+                draft = spice_devices(
+                    self.root, None if r[0] == "Keep current" else int(r[0]), *r[1:]
+                )
+                self.reset(ET.tostring(draft, encoding="unicode"))
+            except ValueError as exc:
+                message(self, exc)
 
     def configure(self, node):
         try:

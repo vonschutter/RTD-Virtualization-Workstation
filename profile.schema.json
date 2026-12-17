@@ -222,6 +222,13 @@
       "title": "Display",
       "type": "string"
     },
+    "monitors": {
+      "default": 1,
+      "maximum": 4,
+      "minimum": 1,
+      "title": "Monitors",
+      "type": "integer"
+    },
     "autostart": {
       "default": false,
       "title": "Autostart",

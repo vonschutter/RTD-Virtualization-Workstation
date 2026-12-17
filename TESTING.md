@@ -6,6 +6,13 @@ Use disposable domains and volumes only. Never run mutation tests on a real inve
 
 With system Python dependencies and pytest available, run `python3 -m pytest -q`. GTK tests require a display and skip when unavailable. The suite uses temporary data directories and libvirt's test driver; it never creates production domains. It covers validation, inheritance, key handling, scripts, checksums, seed ISO generation, CLI service paths, detached workers, task journaling, GTK initialization and hardware editing. GTK may emit an upstream GLib deprecation warning.
 
+## 0.3.0 console verification
+
+- 50 automated tests passed, including SPICE/VNC configuration, monitor mapping, non-destructive hardware drafts, retry cancellation, duplicate disconnects, and closed or offline VM tabs.
+- With a private session libvirt daemon, disposable diskless KVM domains and a pinned loopback SSH server, exercised SPICE and VNC locally and over SSH. Used the GTK workspace with the test domains supplied directly to inventory. Detached and reattached each display, disconnected the local viewer or terminated the remote main bridge, observed a new live display, then closed the tab and checked retry cleanup.
+- SPICE reported two USB slots and a playback channel receiving data; the disabled record channel received none. Opened a second Virtio display window and observed channel traffic. Verified that the clipboard option enabled GTK clipboard synchronization when focused and disabled it on focus loss. Also exercised the native USB chooser without redirecting a device.
+- Not verified: transfer of clipboard contents between desktop applications, physical USB passthrough, audible playback or microphone capture, extended desktop layout with guest drivers, Windows guest tools or a separate physical SSH server. A diskless test guest cannot qualify these. No existing guest definitions were changed.
+
 ## 0.2.0 desktop verification
 
 The isolated GTK tests cover duplicate machine names on separate hosts, tab and sidebar targeting, replacement UUIDs, offline hosts, hardware editing, autostart control binding, setup defaults, field errors, draft retention and double submission. A simulated interrupted launch verifies task reconciliation without resubmitting. The Bash launcher test validates a relative profile from an unrelated working directory.

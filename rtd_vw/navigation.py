@@ -115,7 +115,7 @@ class Navigation:
                     "About",
                     lambda: message(
                         self,
-                        "RTD Virtualization Workstation · 0.2.0\nExperimental KVM workstation",
+                        "RTD Virtualization Workstation · 0.3.0\nExperimental KVM workstation",
                     ),
                 ),
                 ("Quit", self.close),
@@ -246,6 +246,7 @@ class Navigation:
                     and page
                     and page.view.get_visible_child_name() == "Console"
                     and page.connected
+                    and not page.detached
                     else ACTIONS[op]
                 )
                 self.primary.set_label(title)

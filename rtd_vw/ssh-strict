@@ -1,2 +1,2 @@
 #!/bin/sh
-exec ssh -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=12 "$@"
+exec ssh -o StrictHostKeyChecking=yes -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=12 "$@"

@@ -241,6 +241,21 @@ def command(p, iso, seed=None, pw=None):
         "--noautoconsole",
         "--wait=-1",
     ]
+    if p["display"] == "spice":
+        args += [
+            "--channel",
+            "spicevmc,target.type=virtio,target.name=com.redhat.spice.0",
+            "--sound",
+            "ich9",
+            "--audio",
+            "type=spice,id=1",
+            "--redirdev",
+            "usb,type=spicevmc",
+            "--redirdev",
+            "usb,type=spicevmc",
+        ]
+        if p.get("monitors", 1) > 1:
+            args += ["--video", "virtio,heads=" + str(p["monitors"])]
     if p["autostart"]:
         args += ["--autostart"]
     if p["firmware"] != "bios":

@@ -31,6 +31,20 @@ A target needs KVM, a running libvirt QEMU driver, permissions to manage domains
 
 **Storage:** profiles, guest script library, notes and SQLite history are under `$XDG_DATA_HOME/rtd-vw` (default `~/.local/share/rtd-vw`). Target cache and job events use `$XDG_STATE_HOME/rtd-vw` (default `~/.local/state/rtd-vw`). Target ISO paths are not desktop paths. Allow room for the original ISO, system-pool staging copy, VM disks and snapshots.
 
+## Console Options
+
+Open a running machine’s **Console** and select **Console Options** below the display. Local and SSH connections use the same controls. No public graphics port is required.
+
+- **Share Clipboard While Focused** is off by default. Enable it only for a trusted guest, then focus its display. Clipboard integration requires a graphical guest login with a running SPICE agent; a text-only server console is not a desktop clipboard.
+- **USB Devices…** lets you select individual devices on the workstation. Unmount storage first. Deselect to return a device to the workstation. Reconnection releases redirected devices; select them again if needed.
+- **Guest Audio** starts on. **Share Microphone** starts off. Changing either reconnects the display and releases USB devices. The guest needs a working sound driver and the workstation needs a GStreamer audio backend.
+- **Show Monitor 2** and subsequent entries open separate windows you can move onto other screens. If necessary, enable those outputs in the guest’s display settings. Each console remembers open monitor windows across a reconnect.
+- **Reconnect Automatically** retries dropped connections with increasing delays up to 30 seconds. **Reconnect** tries immediately. Closing the VM tab or disconnecting the host stops retries. VNC supports reconnect; the other options above require SPICE.
+
+For **new machines**, choose **Resources → Advanced Hardware → Display → SPICE** and set **Monitors** (1–4). New SPICE guests get an agent channel, two USB redirection slots and SPICE audio. Ubuntu, Debian and Fedora setup requests the `spice-vdagent` package; a desktop session and compatible graphics drivers are still required.
+
+For **existing SPICE machines**, shut down the guest and open **Settings → Graphics spice → SPICE Devices…**. Choose the additions and monitor count, review the draft, then apply. This does not install guest software. Install and start the SPICE guest agent in the guest (SPICE Guest Tools on Windows). Close and reopen an existing console tab after changing display hardware.
+
 ## CLI
 
 Use the installed command or replace `rtd-vw` with `./rtd-workstation` from source.

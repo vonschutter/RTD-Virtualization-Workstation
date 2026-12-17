@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rtd-vw"
-version = "0.2.0"
+version = "0.3.0"
 description = "RTD Virtualization Workstation"
 requires-python = ">=3.11"
 dependencies = ["pydantic>=2.6", "PyYAML>=6", "keyring>=24", "libvirt-python>=9", "PyGObject>=3.42"]

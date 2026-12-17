@@ -12,6 +12,7 @@ See [Ubuntu example](examples/ubuntu-dev.yaml), [Debian override](examples/debia
 |sockets, cores, threads, cpu, memory_mib|Topology multiplies to vCPU count; host-passthrough by default.|
 |pool, disk_gib, format, bus|One new managed disk. QCOW2 for internal snapshots.|
 |network_type, network, nic|network = libvirt network, bridge = host bridge, user = unprivileged user networking (source ignored).|
+|monitors|Integer 1–4, default 1. More than one requires SPICE and configures Virtio video outputs.|
 |firmware, tpm, display|bios, uefi or secure; optional emulator TPM; spice or vnc through libvirt graphics sockets.|
 |username, timezone, locale, keyboard, packages|Non-root user, IANA zone, installer locale, keyboard layout, array of package names. Explicit localization/packages for Ubuntu, Debian and Fedora.|
 |post_install, baseline_snapshot|Ordered guest jobs; optional snapshot named baseline after all jobs pass.|

@@ -692,6 +692,17 @@ class Window(Navigation, Gtk.Window):
             displays.set_visible_child_name("Serial")
             page.view.set_visible_child_name("Console")
 
+        page.detached = None
+        page.viewer = None
+
+        def close_console(*_):
+            if page.viewer:
+                page.viewer.stop()
+            if page.detached:
+                page.detached.destroy()
+
+        page.connect("destroy", close_console)
+
         def display(reconnect=False):
             if not services.permitted(self.vm(*pair), "console"):
                 return
@@ -700,8 +711,12 @@ class Window(Navigation, Gtk.Window):
             page.connecting = True
             displays.set_visible_child_name("Display")
             page.view.set_visible_child_name("Console")
-            if page.connected and not reconnect:
+            if page.connected:
                 page.connecting = False
+                if page.detached:
+                    page.detached.present()
+                if reconnect:
+                    page.viewer.restart()
                 return
 
             def failed(e):
@@ -712,25 +727,52 @@ class Window(Navigation, Gtk.Window):
                 page.connecting = False
                 if self.tabs.get(pair) is not page or not self.vm(*pair):
                     return
-                protocol, uuid = data
+                protocol, uuid, heads = data
                 clear(graphical)
                 page.connected = False
-                view = console.Display(uri, uuid, protocol)
+                view = page.viewer = console.Display(
+                    uri,
+                    uuid,
+                    protocol,
+                    heads,
+                    page.name_ + " · " + h,
+                    allowed=lambda: (
+                        self.tabs.get(pair) is page
+                        and services.permitted(self.vm(*pair), "console")
+                    ),
+                )
+                body = box(True, 4)
                 controls = box()
 
                 def detach():
-                    window = Gtk.Window(
+                    if page.detached:
+                        page.detached.close()
+                        return
+                    window = page.detached = Gtk.Window(
                         title=page.name_ + " · " + h,
                         default_width=1024,
                         default_height=700,
                     )
-                    view.get_parent().remove(view)
-                    window.add(view)
+
+                    def reattach(*_):
+                        page.detached = None
+                        window.remove(body)
+                        graphical.pack_start(body, True, True, 0)
+                        graphical.show_all()
+                        describe(move, "Move Display to New Window")
+                        self.enable()
+                        return False
+
+                    window.connect("delete-event", reattach)
+                    graphical.remove(body)
+                    window.add(body)
+                    describe(move, "Return Display to Tab")
                     window.show_all()
-                    clear(graphical)
-                    page.connected = False
                     self.enable()
 
+                move = icon_button(
+                    "window-new-symbolic", "Move Display to New Window", detach
+                )
                 pack(
                     controls,
                     button("Send Ctrl+Alt+Delete", view.cad, style="flat"),
@@ -742,15 +784,18 @@ class Window(Navigation, Gtk.Window):
                             lambda: view.screenshot(choose(self, "Save PNG", True))
                         ),
                     ),
-                    icon_button(
-                        "window-new-symbolic", "Move Display to New Window", detach
-                    ),
+                    view.options,
+                    move,
                 )
                 frame = Gtk.ScrolledWindow()
                 frame.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.EXTERNAL)
                 frame.add(view)
-                graphical.pack_start(frame, True, True, 0)
-                pack(graphical, controls)
+                controls.pack_start(view.status, True, True, 0)
+                body.pack_start(frame, True, True, 0)
+                pack(body, controls)
+                graphical.pack_start(body, True, True, 0)
+                page.controls["console"].set_label("Reconnect")
+                page.console_body = body
                 graphical.show_all()
                 page.connected = True
                 self.enable()
@@ -1082,6 +1127,17 @@ class Window(Navigation, Gtk.Window):
             self.offline.discard(self.host)
         else:
             self.offline.add(self.host)
+            for (host, _), page in self.tabs.items():
+                if host == self.host and page.viewer:
+                    page.viewer.stop()
+                    if page.detached:
+                        page.detached.destroy()
+                        page.detached = None
+                    else:
+                        page.console_body.destroy()
+                    page.controls["console"].set_label("Connect Display")
+                    page.connected = False
+                    page.viewer = None
             self.info.pop(self.host, None)
         self.rebuild()
         self.refresh()
@@ -1216,7 +1272,7 @@ class Window(Navigation, Gtk.Window):
         document(
             self,
             "Getting started",
-            "Select a host or machine in the sidebar. Use Machine Actions for power, snapshots and cloning.\n\nAdd host uses a verified SSH alias or user@hostname. Configure known_hosts first.\nChoose New Virtual Machine and set guest credentials in Account & Setup.\nUse Ubuntu Server 24.04, an active storage pool and a network with internet access.\nSelect a task to inspect installation events.\n\nThis experimental build is for disposable guests only.",
+            "Select a host or machine in the sidebar. Use Machine Actions for power, snapshots and cloning.\n\nAdd host uses a verified SSH alias or user@hostname. Configure known_hosts first.\nChoose New Virtual Machine and set guest credentials in Account & Setup.\nUse Ubuntu Server 24.04, an active storage pool and a network with internet access.\nSelect a task to inspect installation events.\n\nIn a SPICE console, open Console Options for clipboard, USB, sound and extra monitors. Clipboard and automatic monitor configuration require the SPICE guest agent in a graphical session.\n\nThis experimental build is for disposable guests only.",
         )
 
 

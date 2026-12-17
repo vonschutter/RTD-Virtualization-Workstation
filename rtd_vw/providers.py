@@ -29,6 +29,7 @@ def packages(p):
     return sorted(
         set(
             ["qemu-guest-agent", *p.packages]
+            + (["spice-vdagent"] if p.display == "spice" else [])
             + (
                 ["ansible"]
                 if any(s.type == "ansible-pull" for s in p.post_install)
