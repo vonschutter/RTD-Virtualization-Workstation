@@ -1,0 +1,246 @@
+"""Use an isolated inventory with all hosts disconnected. Never read a live host."""
+
+import os
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")),
+    reason="GTK display needed",
+)
+
+
+def test_editor_and_navigation(tmp_path, monkeypatch):
+    from rtd_vw import desktop, store, wizard
+
+    for name, value in [
+        ("ROOT", tmp_path),
+        ("SCRIPTS", tmp_path / "scripts"),
+        ("PROFILES", tmp_path / "profiles"),
+    ]:
+        monkeypatch.setattr(store, name, value)
+    store.put("offline", ["local"])
+    monkeypatch.setattr(desktop.Window, "poll", lambda *_: True)
+    w = desktop.Window()
+    try:
+        assert w.pages.get_n_pages() == 1
+        assert not w.buttons["off"].get_sensitive()
+        dlg = wizard.Wizard(w, "local")
+        try:
+            dlg.fields["distribution"].set_active_id("windows")
+            assert dlg.fields["tpm"].get_active()
+            dlg.fields["distribution"].set_active_id("ubuntu")
+            assert dlg.model().name == "ubuntu-dev"
+            dlg.go(3)
+            dlg.review()
+            assert "[REDACTED]" in desktop.content(dlg.preview)
+        finally:
+            dlg.destroy()
+        w.save()
+    finally:
+        w.destroy()
+
+
+def test_hardware_editor():
+    from rtd_vw.hardware import Hardware, resize
+    from rtd_vw.widgets import Gtk
+
+    parent = Gtk.Window()
+    w = Hardware(
+        parent,
+        "<domain><name>test</name><vcpu>2</vcpu><memory>2097152</memory><os/><devices><interface type='user'/></devices></domain>",
+        None,
+    )
+    try:
+        resize(w.root, 4, 4096)
+        assert w.root.findtext("memory") == "4096"
+        w.reset(w.render())
+        assert "4096 MiB" in w.panel.get_children()[1].get_text()
+        w.list.select_row(w.list.get_row_at_index(2))
+        assert w.root.findtext("vcpu") == "4"
+    finally:
+        w.destroy()
+        parent.destroy()
+
+
+@pytest.fixture
+def workstation(tmp_path, monkeypatch):
+    from rtd_vw import desktop, store
+
+    for attr, path in (
+        ("ROOT", tmp_path),
+        ("SCRIPTS", tmp_path / "scripts"),
+        ("PROFILES", tmp_path / "profiles"),
+    ):
+        monkeypatch.setattr(store, attr, path)
+    monkeypatch.setattr(desktop.Window, "refresh", lambda *_: False)
+    monkeypatch.setattr(desktop.Window, "poll", lambda *_: False)
+    w = desktop.Window()
+    w.hosts = {"local": "qemu:///system", "lab": "qemu+ssh://lab/system"}
+    for host, state in (("local", "Running"), ("lab", "Stopped")):
+        w.info[host] = dict(
+            vms=[
+                dict(
+                    name="ubuntu-dev",
+                    uuid=host + "-id",
+                    state=state,
+                    cpu=2,
+                    memory=4096,
+                    time_ns=1,
+                    sample_ns=1,
+                )
+            ],
+            cpus=4,
+            free=8192,
+            memory=16384,
+            pools=[
+                dict(
+                    name="images",
+                    active=True,
+                    autostart=False,
+                    free=80 * 2**30,
+                    capacity=100 * 2**30,
+                )
+            ],
+            networks=[dict(name="nat", active=True, autostart=True)],
+        )
+    w.rebuild()
+    try:
+        yield w
+    finally:
+        w.destroy()
+
+
+def test_action_target_tracks_tab_not_focus(workstation, monkeypatch):
+    from rtd_vw import desktop
+
+    w = workstation
+    calls = []
+    monkeypatch.setattr(
+        desktop.services,
+        "action",
+        lambda h, n, op, value, uuid: calls.append((h, n, op, uuid)),
+    )
+    monkeypatch.setattr(w, "async_call", lambda fn, done, fail: done(fn()))
+    monkeypatch.setattr(desktop, "confirm", lambda *args: True)
+    w.tree.row_activated(
+        desktop.Gtk.TreePath.new_from_string("1:0"), w.tree.get_column(0)
+    )
+    assert w.selected == ("local", "local-id")
+    assert w.primary.get_label() == "Open Console"
+    w.tree.set_cursor(desktop.Gtk.TreePath.new_from_string("2:0"))
+    w.buttons["off"].activate()
+    assert calls == [("local", "ubuntu-dev", "off", "local-id")]
+    w.open_vm("lab", "lab-id")
+    assert w.primary.get_label() == "Start"
+    assert not w.buttons["off"].get_sensitive()
+    w.primary_action()
+    assert calls[-1] == ("lab", "ubuntu-dev", "start", "lab-id")
+    w.pages.set_current_page(1)
+    w.search.set_text("lab")
+    w.rebuild()
+    assert w.selected == ("local", "local-id")
+    assert "local" in w.header.get_subtitle()
+    w.info["local"]["vms"][0]["uuid"] = "replacement"
+    w.rebuild()
+    assert not w.primary.get_visible()
+    w.dispatch("off", w.selected)
+    w.tabs[w.selected].close_tab()
+    assert w.selected == ("lab", "lab-id")
+    w.offline.add("lab")
+    w.rebuild()
+    w.dispatch("start", w.selected)
+    assert len(calls) == 2
+
+
+def test_setup_draft_and_retry(workstation, monkeypatch):
+    from rtd_vw.wizard import Wizard
+
+    w = workstation
+    d = Wizard(w, "local")
+    try:
+        assert d.model().name == "ubuntu-dev-2"
+        assert d.model().pool == "images" and d.model().network == "nat"
+        d.set_value("name", "ubuntu-dev")
+        assert not d.validate(0) and "already exists" in d.errors["name"].get_text()
+        d.set_value("name", "dev-2")
+        d.set_value("memory_mib", 6144)
+        d.set_value("distribution", "debian")
+        assert d.model().memory_mib == 6144 and d.model().version == "13"
+        d.automatic.set_active(False)
+        assert d.rows["sha256"].get_visible() and not d.validate(0)
+        d.automatic.set_active(True)
+        w.info["local"]["pools"][0]["active"] = False
+        assert not d.validate(1) and d.tabs.get_current_page() == 1
+        w.info["local"]["pools"][0]["active"] = True
+        d.advance_to_review()
+        assert d.tabs.get_current_page() == 3
+        attempts = []
+        monkeypatch.setattr(
+            w, "async_call", lambda fn, done, fail: attempts.append(fail)
+        )
+        d.submit()
+        d.submit()
+        assert len(attempts) == 1
+        attempts[0]("Missing keyring password")
+        assert d.get_sensitive() and d.tabs.get_current_page() == 2
+        assert d.model().name == "dev-2" and d.model().memory_mib == 6144
+    finally:
+        d.destroy()
+
+
+def test_resource_switch_is_host_specific(workstation, monkeypatch):
+    from rtd_vw.resources import Resources
+    from rtd_vw.widgets import Gtk
+
+    def descendants(widget):
+        yield widget
+        if isinstance(widget, Gtk.Container):
+            for child in widget.get_children():
+                yield from descendants(child)
+
+    dialog = Resources(workstation, "lab", "Networks")
+    try:
+        calls = []
+        monkeypatch.setattr(
+            dialog, "run", lambda *args: calls.append((dialog.host, *args))
+        )
+        switch = next(w for w in descendants(dialog) if isinstance(w, Gtk.Switch))
+        switch.emit("state-set", False)
+        assert calls == [("lab", "nat", "autostart", False)]
+    finally:
+        dialog.destroy()
+
+
+def test_setup_accepts_once_and_shows_pending_activity(workstation, monkeypatch):
+    from rtd_vw import wizard
+    from rtd_vw.widgets import GLib
+
+    accepted = []
+
+    def record(plan, *args, **kwargs):
+        accepted.append(plan)
+        return {"task": 7}
+
+    def schedule(fn, done, fail):
+        GLib.idle_add(done, fn())
+
+    w = workstation
+    monkeypatch.setattr(wizard.services, "submit", record)
+    monkeypatch.setattr(w, "async_call", schedule)
+    d = wizard.Wizard(w, "local")
+    steps = []
+
+    def advance():
+        steps.append(d.tabs.get_current_page())
+        if len(steps) > 4:
+            d.response(0)
+            return False
+        d.forward.clicked()
+        return len(steps) < 4
+
+    GLib.idle_add(advance)
+    d.present_wizard()
+    assert steps == [0, 1, 2, 3]
+    assert len(accepted) == 1 and accepted[0].name == "ubuntu-dev-2"
+    assert w.activity.get_visible() and w.pending_task == "7"

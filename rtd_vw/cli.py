@@ -1,0 +1,134 @@
+import argparse
+import json
+import sys
+
+import libvirt
+import yaml
+
+from . import profile, services, store, transport
+
+
+def parser():
+    root = argparse.ArgumentParser(
+        prog="rtd-vw",
+        description="KVM workstation · add --json anywhere for structured results",
+    )
+    root.add_argument("--json", action="store_true")
+    commands = root.add_subparsers(dest="group", required=True)
+    for group, ops in {
+        "host": ["list", "add", "test"],
+        "vm": [
+            "list",
+            *services.POWER,
+            "snapshot",
+            "restore",
+            "delete-snapshot",
+            "clone",
+            "snapshots",
+        ],
+        "iso": ["download", "list"],
+        "profile": ["validate", "show"],
+        "task": ["list", "logs"],
+    }.items():
+        sub = commands.add_parser(group).add_subparsers(dest="op", required=True)
+        for op in ops:
+            cmd = sub.add_parser(op)
+            if group in ("vm", "iso") or op == "test":
+                cmd.add_argument("--host", default="local")
+            if (
+                group == "vm"
+                and op != "list"
+                or group == "profile"
+                or op == "download"
+                or op in ("logs", "add")
+            ):
+                cmd.add_argument("target")
+            if op == "add":
+                cmd.add_argument("uri")
+            if op == "download":
+                cmd.add_argument("--version", required=True)
+            if op in ("snapshot", "restore", "delete-snapshot", "clone"):
+                cmd.add_argument("--name", required=True)
+            if op == "clone":
+                identity = cmd.add_mutually_exclusive_group()
+                identity.add_argument("--sysprep", action="store_true")
+                identity.add_argument("--guest-identity", action="store_true")
+            if op in ("restore", "delete-snapshot", "off", "reset", "undefine"):
+                cmd.add_argument("--yes", required=True, action="store_true")
+    deploy = commands.add_parser("deploy")
+    deploy.add_argument("--profile", required=True)
+    deploy.add_argument(
+        "--scripts-only",
+        action="store_true",
+        help="Run the profile scripts again on the existing VM",
+    )
+    deploy.add_argument("--trust-scripts", action="store_true")
+    return root
+
+
+def dispatch(a):
+    hosts = store.hosts()
+    if a.group == "host":
+        if a.op == "add":
+            store.add(a.target, a.uri)
+        elif a.op == "test":
+            return services.inventory(hosts[a.host])
+        return store.hosts()
+    if a.group == "profile":
+        p = profile.load(a.target)
+        return p.model_dump() if a.op == "show" else {"valid": True}
+    if a.group == "deploy":
+        return services.submit(
+            profile.load(a.profile), a.trust_scripts, rerun=a.scripts_only
+        )
+    if a.group == "iso":
+        if a.op == "list":
+            return transport.media(hosts[a.host])
+        p = profile.Profile(
+            schema_version=1,
+            name="media",
+            host=a.host,
+            distribution=a.target,
+            version=a.version,
+            password_ref="keyring://rtd/unused",
+        )
+        return services.submit(p, download=True)
+    if a.group == "task":
+        store.sync()
+        data = store.tasks(int(a.target) if a.op == "logs" else None)
+        if a.op == "logs" and not data:
+            raise ValueError("Unknown task")
+        return data
+    if a.op == "list":
+        return services.inventory(hosts[a.host])["vms"]
+    if a.op == "snapshots":
+        return services.details(hosts[a.host], a.target)[1]
+    value = (
+        (a.name, "agent" if a.guest_identity else a.sysprep)
+        if a.op == "clone"
+        else getattr(a, "name", None)
+    )
+    result = services.action(a.host, a.target, a.op, value)
+    if isinstance(result, dict):
+        return result
+    return {"completed": a.op}
+
+
+def main():
+    libvirt.registerErrorHandler(lambda *_: None, None)
+    args = sys.argv[1:]
+    machine = "--json" in args
+    if machine:
+        args.remove("--json")
+    a = parser().parse_args(args)
+    try:
+        result = dispatch(a)
+        print(
+            json.dumps(result)
+            if machine
+            else yaml.safe_dump(result, sort_keys=False).rstrip()
+        )
+    except Exception as exc:
+        print(json.dumps({"error": str(exc)}) if machine else str(exc), file=sys.stderr)
+        return 2 if isinstance(exc, (ValueError, KeyError)) else 1
+    return 0

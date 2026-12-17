@@ -1,0 +1,7 @@
+schema_version: 1
+extends: ubuntu-dev.yaml
+name: debian-lab
+distribution: debian
+version: '13'
+keyboard: us
+baseline_snapshot: false

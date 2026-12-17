@@ -1,0 +1,288 @@
+{
+  "$defs": {
+    "Script": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "default": "bash",
+          "enum": [
+            "bash",
+            "python",
+            "powershell",
+            "ansible-pull"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "source": {
+          "pattern": "^library://scripts/[a-zA-Z0-9][a-zA-Z0-9_.-]*$|^https://[a-zA-Z0-9.-]+/[a-zA-Z0-9_./-]+$",
+          "title": "Source",
+          "type": "string"
+        },
+        "timeout_seconds": {
+          "default": 1800,
+          "maximum": 86400,
+          "minimum": 1,
+          "title": "Timeout Seconds",
+          "type": "integer"
+        },
+        "retries": {
+          "default": 0,
+          "maximum": 5,
+          "minimum": 0,
+          "title": "Retries",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "source"
+      ],
+      "title": "Script",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "name": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$",
+      "title": "Name",
+      "type": "string"
+    },
+    "host": {
+      "default": "local",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$",
+      "title": "Host",
+      "type": "string"
+    },
+    "description": {
+      "default": "",
+      "maxLength": 256,
+      "pattern": "^[^\\n\\r\\x00]*$",
+      "title": "Description",
+      "type": "string"
+    },
+    "distribution": {
+      "default": "ubuntu",
+      "enum": [
+        "ubuntu",
+        "debian",
+        "fedora",
+        "opensuse",
+        "sles",
+        "windows"
+      ],
+      "title": "Distribution",
+      "type": "string"
+    },
+    "version": {
+      "default": "24.04",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$",
+      "title": "Version",
+      "type": "string"
+    },
+    "media": {
+      "default": "official",
+      "pattern": "^official$|^/[A-Za-z0-9_./ -]+\\.iso$|^https://[a-zA-Z0-9.-]+/[a-zA-Z0-9_./-]+\\.iso$",
+      "title": "Media",
+      "type": "string"
+    },
+    "sha256": {
+      "default": "",
+      "pattern": "^([A-Fa-f0-9]{64})?$",
+      "title": "Sha256",
+      "type": "string"
+    },
+    "cores": {
+      "default": 2,
+      "maximum": 512,
+      "minimum": 1,
+      "title": "Cores",
+      "type": "integer"
+    },
+    "sockets": {
+      "default": 1,
+      "maximum": 16,
+      "minimum": 1,
+      "title": "Sockets",
+      "type": "integer"
+    },
+    "threads": {
+      "default": 1,
+      "maximum": 8,
+      "minimum": 1,
+      "title": "Threads",
+      "type": "integer"
+    },
+    "cpu": {
+      "default": "host-passthrough",
+      "enum": [
+        "host-passthrough",
+        "host-model",
+        "maximum"
+      ],
+      "title": "Cpu",
+      "type": "string"
+    },
+    "memory_mib": {
+      "default": 4096,
+      "maximum": 4194304,
+      "minimum": 1024,
+      "title": "Memory Mib",
+      "type": "integer"
+    },
+    "disk_gib": {
+      "default": 40,
+      "maximum": 65536,
+      "minimum": 8,
+      "title": "Disk Gib",
+      "type": "integer"
+    },
+    "pool": {
+      "default": "default",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$",
+      "title": "Pool",
+      "type": "string"
+    },
+    "format": {
+      "default": "qcow2",
+      "enum": [
+        "qcow2",
+        "raw"
+      ],
+      "title": "Format",
+      "type": "string"
+    },
+    "bus": {
+      "default": "virtio",
+      "enum": [
+        "virtio",
+        "sata",
+        "scsi"
+      ],
+      "title": "Bus",
+      "type": "string"
+    },
+    "network_type": {
+      "default": "network",
+      "enum": [
+        "network",
+        "bridge",
+        "user"
+      ],
+      "title": "Network Type",
+      "type": "string"
+    },
+    "network": {
+      "default": "default",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$",
+      "title": "Network",
+      "type": "string"
+    },
+    "nic": {
+      "default": "virtio",
+      "enum": [
+        "virtio",
+        "e1000e"
+      ],
+      "title": "Nic",
+      "type": "string"
+    },
+    "firmware": {
+      "default": "bios",
+      "enum": [
+        "bios",
+        "uefi",
+        "secure"
+      ],
+      "title": "Firmware",
+      "type": "string"
+    },
+    "tpm": {
+      "default": false,
+      "title": "Tpm",
+      "type": "boolean"
+    },
+    "display": {
+      "default": "spice",
+      "enum": [
+        "spice",
+        "vnc"
+      ],
+      "title": "Display",
+      "type": "string"
+    },
+    "autostart": {
+      "default": false,
+      "title": "Autostart",
+      "type": "boolean"
+    },
+    "username": {
+      "default": "rtduser",
+      "pattern": "^[a-z][a-z0-9_-]{0,30}$",
+      "title": "Username",
+      "type": "string"
+    },
+    "password_ref": {
+      "pattern": "^keyring://rtd/[a-zA-Z0-9_.-]+$",
+      "title": "Password Ref",
+      "type": "string"
+    },
+    "timezone": {
+      "default": "Etc/UTC",
+      "title": "Timezone",
+      "type": "string"
+    },
+    "keyboard": {
+      "default": "us",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$",
+      "title": "Keyboard",
+      "type": "string"
+    },
+    "locale": {
+      "default": "en_US.UTF-8",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$",
+      "title": "Locale",
+      "type": "string"
+    },
+    "packages": {
+      "default": [],
+      "items": {
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9+.-]*$",
+        "type": "string"
+      },
+      "title": "Packages",
+      "type": "array"
+    },
+    "post_install": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Script"
+      },
+      "title": "Post Install",
+      "type": "array"
+    },
+    "baseline_snapshot": {
+      "default": false,
+      "title": "Baseline Snapshot",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "schema_version",
+    "name",
+    "password_ref"
+  ],
+  "title": "Profile",
+  "type": "object"
+}

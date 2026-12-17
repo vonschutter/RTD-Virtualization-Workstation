@@ -1,0 +1,402 @@
+"""Offline editor for existing persistent libvirt definitions."""
+
+import xml.etree.ElementTree as ET
+
+from .widgets import (
+    Gtk,
+    box,
+    button,
+    confirm,
+    detail,
+    document,
+    form,
+    label,
+    message,
+    pack,
+    scroll,
+)
+
+
+def memory_mib(root):
+    node = root.find("memory")
+    if node is None:
+        raise ValueError("Missing memory size")
+    unit = node.get("unit", "KiB").lower()
+    scales = {"b": 1, "bytes": 1}
+    for power, prefix in enumerate("kmgtpe", 1):
+        scales[prefix] = scales[prefix + "ib"] = 1024**power
+        scales[prefix + "b"] = 1000**power
+    if unit not in scales:
+        raise ValueError("Unknown memory unit")
+    return int(node.text) * scales[unit] // 2**20
+
+
+def resize(root, cpu, ram):
+    if not 1 <= cpu <= 512 or not 128 <= ram <= 4194304:
+        raise ValueError("Invalid CPU or memory size")
+    if cpu != int(root.findtext("vcpu")):
+        if root.find("vcpus") is not None or root.find("cpu/numa") is not None:
+            raise ValueError("Explicit vCPU or NUMA layout: edit XML instead")
+        root.find("vcpu").text = str(cpu)
+        root.find("vcpu").attrib.pop("current", None)
+        topology = root.find("cpu/topology")
+        if topology is not None:
+            topology.attrib.clear()
+            topology.attrib.update(sockets="1", cores=str(cpu), threads="1")
+    if ram != memory_mib(root):
+        for node in root.findall("memory") + root.findall("currentMemory"):
+            node.set("unit", "MiB")
+            node.text = str(ram)
+
+
+def title(device):
+    if device.tag == "disk":
+        target = device.find("target")
+        return (
+            ("CD/DVD" if device.get("device") == "cdrom" else "Disk")
+            + "   "
+            + (target.get("dev", "") if target is not None else "")
+        )
+    if device.tag == "interface":
+        mac = device.find("mac")
+        return "Network   " + (mac.get("address", "")[-8:] if mac is not None else "")
+    return device.tag.capitalize() + "   " + device.get("type", "")
+
+
+class Hardware(Gtk.Dialog):
+    def __init__(self, parent, xml, backup):
+        super().__init__(
+            title="Hardware settings · powered off", transient_for=parent, modal=True
+        )
+        self.get_style_context().add_class("rtd")
+        self.set_default_size(810, 480)
+        self.xml = xml
+        self.root = ET.fromstring(xml)
+        self.list = Gtk.ListBox()
+        self.list.connect("row-selected", self.select)
+        self.panel = box(True, 12, 16)
+        body = box(False, 10, 12)
+        left = scroll(self.list)
+        left.set_size_request(230, -1)
+        pack(body, left)
+        body.pack_start(scroll(self.panel), True, True, 0)
+        area = self.get_content_area()
+        area.pack_start(body, True, True, 0)
+        controls = pack(
+            box(False, 8, 12),
+            button("Add hardware", self.add_device),
+            button("Advanced XML", lambda: self.replace(self.render())),
+            button("Discard edits", lambda: self.reset(xml)),
+        )
+        if backup:
+            pack(controls, button("Load backup", lambda: self.replace(backup)))
+        pack(area, controls)
+        self.add_button("Cancel", 0)
+        self.add_button("Apply", 1)
+        self.reset(xml)
+        self.show_all()
+
+    def render(self):
+        return ET.tostring(self.root, encoding="unicode")
+
+    def reset(self, xml):
+        self.root = ET.fromstring(xml)
+        for row in self.list.get_children():
+            row.destroy()
+        self.devices = list(self.root.find("devices"))
+        for name in ["Processors and memory", "Firmware and boot"] + [
+            title(node) for node in self.devices
+        ]:
+            text = label(name)
+            text.set_margin_top(7)
+            text.set_margin_bottom(7)
+            text.set_selectable(False)
+            self.list.add(text)
+        self.list.show_all()
+        self.list.select_row(self.list.get_row_at_index(0))
+
+    def select(self, _, row):
+        if not row:
+            return
+        for child in self.panel.get_children():
+            child.destroy()
+        idx = row.get_index()
+        pack(self.panel, label(row.get_child().get_text(), "heading"))
+        if idx == 0:
+            pack(
+                self.panel,
+                label(
+                    f"{self.root.findtext('vcpu')} vCPU    ·    {memory_mib(self.root)} MiB"
+                ),
+                button("Change allocation…", self.allocation),
+            )
+        else:
+            node = self.root.find("os") if idx == 1 else self.devices[idx - 2]
+            for field, value in attributes(node):
+                pack(self.panel, label(field, "heading"), detail(value))
+            if node.tag in ("disk", "interface", "sound", "video", "filesystem", "os"):
+                pack(
+                    self.panel, button("Change Settings…", lambda: self.configure(node))
+                )
+            pack(
+                self.panel,
+                button("Advanced XML…", lambda: self.component(node), style="flat"),
+            )
+            if idx > 1 and node.tag not in ("emulator", "controller"):
+                pack(
+                    self.panel,
+                    button("Remove from definition", lambda: self.remove_device(node)),
+                )
+        self.panel.show_all()
+
+    def configure(self, node):
+        try:
+            if configure(self, node):
+                self.reset(self.render())
+        except ValueError as exc:
+            message(self, exc)
+
+    def allocation(self):
+        r = form(
+            self,
+            "Allocation",
+            [
+                ("vCPUs", self.root.findtext("vcpu")),
+                ("Memory MiB", str(memory_mib(self.root))),
+            ],
+        )
+        if r:
+            try:
+                resize(self.root, int(r[0]), int(r[1]))
+                self.reset(self.render())
+            except ValueError as exc:
+                message(self, exc)
+
+    def replace(self, xml):
+        result = document(
+            self, "Trusted libvirt XML · validated when applied", xml, True
+        )
+        if result is None:
+            return
+        try:
+            root = ET.fromstring(result)
+            if (
+                root.tag != "domain"
+                or root.find("devices") is None
+                or root.find("os") is None
+            ):
+                raise ValueError("Missing domain, devices or OS")
+            int(root.findtext("vcpu"))
+            memory_mib(root)
+            self.reset(result)
+        except (ValueError, TypeError, ET.ParseError) as exc:
+            message(self, exc)
+
+    def component(self, node):
+        result = document(
+            self, "Trusted component XML", ET.tostring(node, encoding="unicode"), True
+        )
+        if not result:
+            return
+        try:
+            new = ET.fromstring(result)
+            if new.tag != node.tag:
+                raise ValueError("Cannot change component type")
+            parent = self.root if node.tag == "os" else self.root.find("devices")
+            parent.insert(list(parent).index(node), new)
+            parent.remove(node)
+            self.reset(self.render())
+        except (ValueError, ET.ParseError) as exc:
+            message(self, exc)
+
+    def remove_device(self, node):
+        if confirm(
+            self, "Detach this device?", "Storage contents are retained.", "Detach"
+        ):
+            self.root.find("devices").remove(node)
+            self.reset(self.render())
+
+    def add_device(self):
+        choices = {
+            "Network": "<interface type='network'><source network='default'/><model type='virtio'/></interface>",
+            "CD/DVD": "<disk type='file' device='cdrom'><target dev='sdc' bus='sata'/><readonly/></disk>",
+            "Existing disk": "<disk type='file' device='disk'><driver name='qemu' type='qcow2'/><source file='/var/lib/libvirt/images/data.qcow2'/><target dev='vdb' bus='virtio'/></disk>",
+            "Sound": "<sound model='ich9'/>",
+            "TPM": "<tpm model='tpm-crb'><backend type='emulator' version='2.0'/></tpm>",
+            "Shared folder": "<filesystem type='mount' accessmode='passthrough'><driver type='virtiofs'/><source dir='/srv/share'/><target dir='shared'/></filesystem>",
+        }
+        r = form(self, "Add hardware", [("Device", list(choices))])
+        if not r:
+            return
+        node = ET.fromstring(choices[r[0]])
+        try:
+            if node.tag == "tpm" or configure(self, node, adding=True):
+                self.root.find("devices").append(node)
+                self.reset(self.render())
+        except ValueError as exc:
+            message(self, exc)
+
+    def edit(self):
+        try:
+            return self.render() if self.run() == 1 else None
+        finally:
+            self.destroy()
+
+
+def attributes(node):
+    if node.tag == "os":
+        yield (
+            "Firmware",
+            node.get("firmware")
+            or ("UEFI" if node.find("loader") is not None else "BIOS"),
+        )
+        yield (
+            "Boot order",
+            ", ".join(b.get("dev", "") for b in node.findall("boot")) or "Per device",
+        )
+    for key, value in node.attrib.items():
+        yield key.replace("_", " ").capitalize(), value
+    for child in node:
+        if child.tag in ("address", "alias", "seclabel", "auth", "secret"):
+            continue
+        value = ", ".join(
+            f"{k}: {v}"
+            for k, v in child.attrib.items()
+            if k not in ("passwd", "password")
+        )
+        yield child.tag.capitalize(), value or child.text or "Enabled"
+    if not len(node) and node.text:
+        yield "Path", node.text
+
+
+def configure(parent, node, adding=False):
+    """Edit only the fields exposed here; retain unknown attributes and children."""
+
+    def choices(current, *values):
+        return list(dict.fromkeys([current, *values]))
+
+    def child(key):
+        elem = node.find(key)
+        return elem if elem is not None else ET.SubElement(node, key)
+
+    def ask(fields):
+        return form(
+            parent, title(node) + " · target host", fields, "Add" if adding else "Apply"
+        )
+
+    if node.tag == "disk":
+        if node.get("type") != "file":
+            raise ValueError(
+                "This disk uses managed or block storage. Use Advanced XML."
+            )
+        src = node.find("source")
+        fields = [
+            ("Disk path", src.get("file", "") if src is not None else ""),
+            ("Read only", node.find("readonly") is not None),
+        ]
+        if adding:
+            fields.append(("Device", node.find("target").get("dev")))
+        r = ask(fields)
+        if not r:
+            return False
+        if r[0]:
+            if not r[0].startswith("/") or ".." in r[0].split("/"):
+                raise ValueError("Use an absolute path on this host.")
+            child("source").set("file", r[0])
+        elif node.get("device") != "cdrom":
+            raise ValueError("Choose a disk file.")
+        elif src is not None:
+            node.remove(src)
+        if r[1]:
+            child("readonly")
+        elif node.find("readonly") is not None:
+            node.remove(node.find("readonly"))
+        if adding:
+            node.find("target").set("dev", r[2])
+    elif node.tag == "interface":
+        typ = node.get("type")
+        if typ not in ("network", "bridge", "user"):
+            raise ValueError("Use Advanced XML for this interface type.")
+        source = node.find("source")
+        current = source.get(typ, "") if source is not None else ""
+        model = node.find("model")
+        r = ask(
+            [
+                ("Connection", choices(typ, "network", "bridge", "user")),
+                ("Network or bridge", current),
+                (
+                    "Adapter",
+                    choices(
+                        model.get("type") if model is not None else "virtio",
+                        "virtio",
+                        "e1000e",
+                    ),
+                ),
+            ]
+        )
+        if not r:
+            return False
+        if r[0] != "user" and not r[1]:
+            raise ValueError("Enter the name of the network or bridge.")
+        if r[0] != typ and source is not None:
+            node.remove(source)
+        node.set("type", r[0])
+        if r[0] != "user":
+            child("source").set(r[0], r[1])
+        child("model").set("type", r[2])
+    elif node.tag == "filesystem":
+        if node.get("type") != "mount":
+            raise ValueError("Use Advanced XML for this filesystem.")
+        r = ask(
+            [
+                ("Host directory", node.find("source").get("dir", "")),
+                ("Guest tag", node.find("target").get("dir", "")),
+            ]
+        )
+        if not r:
+            return False
+        if not r[0].startswith("/") or not r[1]:
+            raise ValueError("Enter a host path and guest tag.")
+        child("source").set("dir", r[0])
+        child("target").set("dir", r[1])
+    elif node.tag == "os":
+        boot = node.findall("boot")
+        if not boot:
+            raise ValueError(
+                "This definition uses per-device boot ordering. Use Advanced XML."
+            )
+        r = ask(
+            [
+                (
+                    "First boot device",
+                    choices(boot[0].get("dev"), "hd", "cdrom", "network"),
+                )
+            ]
+        )
+        if not r:
+            return False
+        for other in boot[1:]:
+            if other.get("dev") == r[0]:
+                other.set("dev", boot[0].get("dev"))
+        boot[0].set("dev", r[0])
+    else:
+        video = node.tag == "video"
+        model = node.find("model") if video else node
+        if model is None:
+            raise ValueError("No configurable model.")
+        key = "type" if video else "model"
+        r = ask(
+            [
+                (
+                    "Model",
+                    choices(
+                        model.get(key, "virtio"),
+                        *(["virtio", "qxl", "vga"] if video else ["ich9", "ac97"]),
+                    ),
+                )
+            ]
+        )
+        if not r:
+            return False
+        model.set(key, r[0])
+    return True

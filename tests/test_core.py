@@ -1,0 +1,302 @@
+import hashlib
+import json
+from pathlib import Path
+
+import libvirt
+import pytest
+import yaml
+
+from rtd_vw import profile, providers, services, store, target, transport
+
+
+@pytest.fixture
+def isolated(tmp_path, monkeypatch):
+    for name, value in [
+        ("ROOT", tmp_path),
+        ("SCRIPTS", tmp_path / "scripts"),
+        ("PROFILES", tmp_path / "profiles"),
+    ]:
+        monkeypatch.setattr(store, name, value)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    return tmp_path
+
+
+def guest(**values):
+    return profile.Profile.model_validate(
+        dict(schema_version=1, name="lab", password_ref="keyring://rtd/lab") | values
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        dict(username="operator"),
+        dict(name="-flag"),
+        dict(network="a,mac=bad"),
+        dict(cores=-1),
+        dict(password="secret"),
+        dict(password_ref="plaintext"),
+        dict(packages=[";shutdown"]),
+        dict(media="http://host/example.iso"),
+        dict(media="/tmp/other.iso"),
+        dict(timezone="invalid/zone"),
+    ],
+)
+def test_reject_unsafe_profile(bad):
+    with pytest.raises(ValueError) as err:
+        guest(**bad)
+    assert "secret" not in str(err.value)
+
+
+def test_profile_inheritance(tmp_path):
+    (tmp_path / "base.yaml").write_text(profile.dump(guest()))
+    p = profile.parse("extends: base.yaml\ncores: 4", tmp_path)
+    assert p.cores == 4 and profile.parse(profile.dump(p)) == p
+    (tmp_path / "loop.yaml").write_text("extends: loop.yaml")
+    with pytest.raises(ValueError):
+        profile.load(tmp_path / "loop.yaml")
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "qemu+ssh://-p/system",
+        "qemu+ssh://a/system?no_verify=1",
+        "qemu+ssh://a:0/system",
+        "qemu+ssh://u:p@a/system",
+        "test:///default",
+        "qemu+ssh://a;whoami/system",
+    ],
+)
+def test_reject_uri(uri):
+    with pytest.raises(ValueError):
+        transport.address(uri)
+
+
+def test_ssh():
+    uri = "qemu+ssh://user@server:2222/system"
+    assert transport.ssh(uri)[1:] == ["-p", "2222", "user@server"]
+    assert transport.target_uri(uri) == "qemu:///system"
+    assert "StrictHostKeyChecking=yes" in Path(transport.SSH).read_text()
+
+
+def test_seed_and_command(tmp_path):
+    p = guest(packages=["git"])
+    seed = providers.ubuntu(p, "example-secret")
+    assert "example-secret" not in seed
+    assert "[REDACTED]" in providers.ubuntu(p)
+    doc = yaml.safe_load(seed)["autoinstall"]
+    assert doc["identity"]["password"].startswith("$6$")
+    assert "qemu-guest-agent" in doc["packages"]
+    data = p.model_dump() | dict(id="abc", seed=seed, uri="qemu:///session")
+    path = target.seed_iso(data, tmp_path)
+    assert path.is_file()
+    args = target.command(data, "/tmp/ubuntu.iso", path)
+    assert "autoinstall" in args[-1] and "example-secret" not in str(args)
+
+
+@pytest.mark.parametrize(
+    "dist,version",
+    [
+        ("debian", "12"),
+        ("fedora", "41"),
+        ("windows", "11"),
+        ("opensuse", "15.6"),
+        ("sles", "15"),
+    ],
+)
+def test_osinfo_adapter(dist, version):
+    data = guest(
+        distribution=dist, version=version, media="/media/os.iso", sha256="a" * 64
+    ).model_dump()
+    args = target.command(
+        data | dict(uri="qemu:///system"), data["media"], pw="/private/password"
+    )
+    assert (
+        "--unattended" in args and "admin-password-file=/private/password" in args[-1]
+    )
+    assert ("--cdrom" in args) == (dist == "windows")
+
+
+def test_trust(isolated, monkeypatch):
+    store.hosts()
+    (store.SCRIPTS / "job.sh").write_text("exit 0")
+    monkeypatch.setattr(providers, "password", lambda ref: "not-a-real-password")
+    p = guest(post_install=[dict(name="test", source="library://scripts/job.sh")])
+    with pytest.raises(ValueError):
+        providers.plan(p, store.SCRIPTS)
+    assert (
+        providers.plan(p, store.SCRIPTS, True)["post_install"][0]["content"] == "exit 0"
+    )
+
+
+def test_media_integrity(tmp_path):
+    f = tmp_path / "input.iso"
+    f.write_bytes(b"local sample")
+    data = dict(media=str(f), sha256=hashlib.sha256(f.read_bytes()).hexdigest())
+    assert target.acquire(data, tmp_path / "cache", lambda _: None) == f
+    f.write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="checksum"):
+        target.acquire(data, tmp_path / "cache", lambda _: None)
+
+
+def test_test_driver_inventory(monkeypatch):
+    monkeypatch.setattr(transport, "connect", lambda _: libvirt.open("test:///default"))
+    data = services.inventory("not-a-real-host")
+    assert data["vms"][0]["name"] == "test"
+    assert data["pools"]
+
+
+def test_history(isolated):
+    store.add("example", "qemu:///session")
+    with pytest.raises(ValueError):
+        services.track("example", "operation", lambda: services.valid("-bad"))
+    assert store.tasks()[0]["state"] == "failed"
+    i = store.start("example", "Test", "1" * 32)
+    folder = isolated / "rtd-vw"
+    folder.mkdir()
+    (folder / ("1" * 32 + ".jsonl")).write_text(
+        json.dumps([123, "completed", "Verified"]) + "\n"
+    )
+    store.sync()
+    assert store.tasks(i)[0]["state"] == "completed"
+
+
+def test_no_false_success(monkeypatch):
+    monkeypatch.setattr(target, "execute", lambda *_: 1)
+    monkeypatch.setattr(target.time, "sleep", lambda _: None)
+    with pytest.raises(RuntimeError, match="Cannot verify"):
+        target.verify(None, guest().model_dump(), lambda _: None)
+
+
+def test_metadata_reader(tmp_path, monkeypatch):
+    from rtd_vw import rtd
+
+    monkeypatch.setenv("RTD_VM_TEMPLATE_METADATA_DIR", str(tmp_path))
+    (tmp_path / "template.json").write_text(
+        json.dumps(
+            dict(
+                schema="rtd.vm-template.defaults.v1",
+                vm_name="Template-Server",
+                ready_to_clone=True,
+            )
+        )
+    )
+    assert rtd.templates("qemu:///session")["Template-Server"]["ready_to_clone"]
+
+
+def test_detached_worker(isolated):
+    import time
+
+    image = isolated / "fixture.iso"
+    image.write_bytes(b"local sample")
+    p = guest(media=str(image), sha256=hashlib.sha256(image.read_bytes()).hexdigest())
+    i = services.submit(p, download=True)["task"]
+    for _ in range(50):
+        store.sync()
+        if store.tasks(i)[0]["state"] != "running":
+            break
+        time.sleep(0.1)
+    assert store.tasks(i)[0]["state"] == "completed"
+
+
+@pytest.mark.parametrize(
+    "dist,version,filename",
+    [("debian", "13", "preseed.cfg"), ("fedora", "41", "ks.cfg")],
+)
+def test_linux_injection(dist, version, filename, tmp_path, monkeypatch):
+    monkeypatch.setattr(providers, "password", lambda _: "example-secret")
+    p = guest(
+        distribution=dist,
+        version=version,
+        media="/media/os.iso",
+        sha256="b" * 64,
+        packages=["git"],
+    )
+    plan = providers.plan(p, tmp_path)
+    assert "example-secret" not in str(plan)
+    assert "qemu-guest-agent" in plan["answer"] and "git" in plan["answer"]
+    args = target.command(
+        plan | {"uri": "qemu:///session"}, p.media, pw=tmp_path / filename
+    )
+    assert args[args.index("--initrd-inject") + 1].endswith(filename)
+    assert "spice,listen=none" in args
+
+
+def test_paused_download_cancel(isolated):
+    job = "2" * 32
+    (isolated / "rtd-vw").mkdir()
+    transport.control("qemu:///session", job, "cancel")
+    old = target.os.umask(0o077)
+    try:
+        target.worker(dict(id=job, download=True))
+    finally:
+        target.os.umask(old)
+    assert transport.events("qemu:///session", job)[-1][1] == "cancelled"
+
+
+def test_scripts_only_no_password(isolated, monkeypatch):
+    store.hosts()
+    (store.SCRIPTS / "job.sh").write_text("exit 0")
+    monkeypatch.setattr(transport, "connect", lambda _: libvirt.open("test:///default"))
+    plans = []
+    monkeypatch.setattr(transport, "launch", lambda _, data: plans.append(data))
+    p = guest(
+        name="test", post_install=[dict(name="test", source="library://scripts/job.sh")]
+    )
+    services.submit(p, True, rerun=True)
+    assert "password" not in plans[0] and plans[0]["rerun"]
+
+
+def test_credential_redaction(tmp_path):
+    with pytest.raises(ValueError) as raised:
+        profile.parse("schema_version: 1\nname: test\npassword: not-to-log")
+    assert "not-to-log" not in str(raised.value)
+
+
+def test_identity_and_state_rechecked_at_dispatch():
+    from unittest.mock import Mock
+    from rtd_vw import services
+
+    connection = Mock()
+    domain = connection.lookupByUUIDString.return_value
+    domain.UUIDString.return_value = "different"
+    domain.name.return_value = "vm"
+    with pytest.raises(ValueError, match="identity"):
+        services.domain(connection, "vm", "original", "off")
+    domain.UUIDString.return_value = "original"
+    domain.info.return_value = (5, 0, 0, 0, 0)
+    with pytest.raises(ValueError, match="state"):
+        services.domain(connection, "vm", "original", "off")
+    assert services.domain(connection, "vm", "original", "start") == domain
+    connection.lookupByName.assert_not_called()
+
+
+def test_bash_launcher_preserves_relative_paths(tmp_path):
+    import subprocess
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    (tmp_path / "input.yaml").write_bytes(
+        (root / "examples/ubuntu-dev.yaml").read_bytes()
+    )
+    subprocess.run(
+        [root / "rtd-workstation", "profile", "validate", "input.yaml"],
+        cwd=tmp_path,
+        check=True,
+    )
+
+
+def test_unconfirmed_launch_reconciles_without_resubmitting(isolated, monkeypatch):
+    def interrupted(*args):
+        raise RuntimeError("SSH interrupted")
+
+    monkeypatch.setattr(transport, "launch", interrupted)
+    with pytest.raises(RuntimeError, match="Submission unconfirmed"):
+        services.submit(guest(), download=True)
+    assert store.tasks()[0]["state"] == "unconfirmed"
+    monkeypatch.setattr(
+        transport, "events", lambda *_: [[100, "running", "Downloading"]]
+    )
+    store.sync()
+    assert store.tasks()[0]["state"] == "running"

@@ -1,0 +1,17 @@
+schema_version: 1
+name: ubuntu-dev-01
+host: local
+distribution: ubuntu
+version: '24.04'
+media: official
+cores: 2
+memory_mib: 4096
+disk_gib: 40
+pool: default
+network: default
+username: rtduser
+password_ref: keyring://rtd/guest
+timezone: Europe/Stockholm
+keyboard: se
+packages: [curl, git, vim]
+baseline_snapshot: true

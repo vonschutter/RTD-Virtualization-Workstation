@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rtd-vw"
+version = "0.2.0"
+description = "RTD Virtualization Workstation"
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2.6", "PyYAML>=6", "keyring>=24", "libvirt-python>=9", "PyGObject>=3.42"]
+
+[project.scripts]
+rtd-vw = "rtd_vw.cli:main"
+[project.gui-scripts]
+rtd-workstation = "rtd_vw.desktop:main"
+[tool.setuptools.package-data]
+rtd_vw = ["ssh-strict","*.css"]
+[tool.setuptools.data-files]
+"share/applications" = ["rtd-vw.desktop"]
+
+[tool.setuptools]
+packages = ["rtd_vw"]

@@ -1,0 +1,21 @@
+# Architecture
+
+GTK and argparse are adapters over the same Python services. GTK 3 replaces the suggested Qt binding because GtkVnc, SpiceClientGtk and VTE provide native embeddable widgets without an external viewer, browser bridge or X11 reparenting. GTK mutations belong on the GLib main loop. Blocking inventory and operations use workers.
+
+The desktop owns profiles, keyring references, host aliases, notes and SQLite task history. A host alias resolves to a constrained libvirt URI. Remote libvirt uses OpenSSH and the same SSH config as target commands. Graphical streams use libvirt graphics FDs on the target, not public display listeners.
+
+Deployment is a separate target process. The client transmits a validated plan over stdin; the target owns media, guest creation and verification. Status is polled independently of the initiating window. Trust boundary: selected virtualization hosts and their administrators are trusted; imported profiles and scripts are not. A compromised hypervisor can read guest secrets. No privileged GUI or permanent management server is required.
+
+## Components and trust
+
+- [Desktop](rtd_vw/desktop.py), [wizard](rtd_vw/wizard.py), [hardware](rtd_vw/hardware.py), [metrics](rtd_vw/metrics.py), [console](rtd_vw/console.py) and [CLI](rtd_vw/cli.py) adapt user actions. Inventory and tasks are independently refreshed; no installer percentage is inferred.
+- [Services](rtd_vw/services.py) handles domain, snapshot, network and pool APIs. The application opens connections per operation rather than retaining stale libvirt handles. A direct libvirt graphics FD is used locally. For SSH, one socket pair per channel connects through a fixed remote Python bridge. New domains use listen=none. Closing a viewer does not destroy a domain.
+- [Validation](rtd_vw/profile.py) rejects extra fields, raw password fields, malformed URLs, invalid identifiers and unsupported combinations. [Providers](rtd_vw/providers.py) resolves secrets at deployment and renders Linux answers. Ubuntu, Debian and Fedora receive salted password hashes. For OSInfo, a private, temporary target password file is passed by filename. Never put secrets in guest script bodies or command arguments.
+- [Transport](rtd_vw/transport.py) uses a bundled strict OpenSSH wrapper. SSH arguments are quoted, not interpolated into shell commands. A fixed bootstrap receives the application-owned worker source and a separate JSON plan via stdin. Profiles cannot supply worker source. The target forks, detaches and closes the SSH stream. No incoming SSH connection to the guest is needed.
+- [Worker](rtd_vw/target.py) verifies the artifact, stages install media, launches virt-install, ejects its installation media, checks the guest agent, runs approved jobs and optionally takes a snapshot. The worker is deliberately self-contained so targets do not need a workstation package. [History](rtd_vw/store.py) associates local task IDs with random per-target JSONL journals. Disconnected clients can reread journals. [RTD metadata](rtd_vw/rtd.py) is read-only.
+
+## Failure boundaries
+
+Detached execution survives a normal GUI exit and SSH disconnect on the tested host. It is not a reboot-persistent scheduler. A host enforcing session process cleanup may terminate detached workers. An abrupt daemon/worker loss can leave a stale running task. Check the target before retrying. Direct non-deployment operations such as cloning run in client threads, not detached jobs. Download pause keeps the current connection open; a server timeout may require a new download.
+
+System-mode deployments stage copies in managed volumes; successful runs delete the temporary copies, not the original ISO or guest disk. Failed provisioning can leave guest disks, staged media, libvirt pool definitions or incomplete domains. Inspect references before cleanup. XML editing is a trusted administrative action with the operator's libvirt privileges. A backup is of the inactive non-secret XML, not storage or a full machine backup. For clones, Linux guest-agent personalization starts the clone with network links down and restores its definition after a successful shutdown. Failed clones may need manual repair. Do not use this option on untrusted or non-systemd images.

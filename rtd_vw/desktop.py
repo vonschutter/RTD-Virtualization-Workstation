@@ -1,0 +1,1229 @@
+import json
+import os
+import threading
+import time
+import traceback
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import libvirt
+
+from . import console, profile, rtd, services, store, transport, wizard
+from .metrics import Usage
+from .navigation import ACTIONS, Navigation
+from .widgets import (
+    Gdk,
+    GLib,
+    Gtk,
+    box,
+    button,
+    card,
+    choose,
+    confirm,
+    content,
+    describe,
+    detail,
+    document,
+    editor,
+    form,
+    icon_button,
+    label,
+    menu_button,
+    message,
+    pack,
+    scroll,
+    spread,
+)
+
+TITLE = "RTD Virtualization Workstation"
+
+
+def clear(w):
+    for child in w.get_children():
+        child.destroy()
+
+
+def table(columns):
+    model = Gtk.ListStore(*([str] * len(columns)))
+    tree = Gtk.TreeView(model=model)
+    for i, name in enumerate(columns):
+        cell = Gtk.CellRendererText(ypad=6, ellipsize=3)
+        column = Gtk.TreeViewColumn(name, cell, text=i)
+        column.set_resizable(True)
+        column.set_min_width([50, 155, 100, 107, 80, 170][i])
+        column.set_expand(i == len(columns) - 1)
+        tree.append_column(column)
+    return tree
+
+
+class Window(Navigation, Gtk.Window):
+    def __init__(self):
+        super().__init__(title=TITLE)
+        self.get_style_context().add_class("rtd")
+        css = Gtk.CssProvider()
+        css.load_from_path(str(Path(__file__).with_name("workstation.css")))
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, 600)
+        self.set_default_size(*store.get("size", [1270, 825]))
+        self.set_icon_name("computer")
+        self.hosts = store.hosts()
+        self.host = store.get("last", "local")
+        self.offline = set(store.get("offline", []))
+        self.info = {}
+        self.pending = set()
+        self.tabs = {}
+        self.restore_tabs = store.get("uuid-tabs", [])
+        self.syncing = False
+        self.full = False
+        self.buttons = {}
+        self.selected = None
+        self.theme(store.get("theme", "System"))
+        root = box(True, 0)
+        self.add(root)
+        self.h = Gtk.Paned()
+        self.v = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
+        self.pages = Gtk.Notebook(scrollable=True)
+        self.home = box(True, 12, 22)
+        self.home_tab = Gtk.Label(label="Overview")
+        self.pages.append_page(scroll(self.home), self.home_tab)
+        self.pages.set_show_tabs(False)
+        self.pages.connect("page-reordered", self.keep_home_first)
+        self.pages.connect("switch-page", self.switched)
+        self.nav = box(True, 8)
+        self.nav.get_style_context().add_class("rail")
+        self.search = Gtk.SearchEntry(placeholder_text="Filter inventory", margin=10)
+        self.search.connect("search-changed", lambda *_: self.rebuild())
+        self.tree = Gtk.TreeView(
+            model=Gtk.TreeStore(str, str, str, str), headers_visible=False
+        )
+        self.tree.get_style_context().add_class("rail")
+        self.tree.append_column(
+            Gtk.TreeViewColumn(
+                "Inventory", Gtk.CellRendererText(ypad=7, xpad=4, ellipsize=3), text=0
+            )
+        )
+        self.tree.set_tooltip_column(0)
+        self.tree.connect("row-activated", self.activate)
+        self.tree.connect("button-press-event", self.clicked)
+        pack(self.nav, self.search)
+        self.nav.pack_start(scroll(self.tree), True, True, 0)
+        pack(
+            self.nav,
+            button("Add Host…", self.add_host, "network-server-symbolic", "flat"),
+        )
+        self.activity = box(True, 3)
+        self.activity.set_size_request(-1, 140)
+        self.log = table(["ID", "Task", "Target", "State", "Duration", "Latest event"])
+        self.log.connect(
+            "row-activated", lambda t, p, c: self.logs(int(t.get_model()[p][0]))
+        )
+        pack(
+            self.activity,
+            pack(
+                box(),
+                label("  Activity", "heading"),
+                button("Acknowledge Alerts", self.acknowledge, style="flat"),
+                button("Export…", self.export_logs, style="flat"),
+                icon_button(
+                    "window-close-symbolic", "Close Activity", self.toggle_activity
+                ),
+            ),
+        )
+        self.activity.pack_start(scroll(self.log), True, True, 0)
+        self.setup_navigation()
+        self.status = label()
+        self.status.set_ellipsize(3)
+        self.notice = spread(
+            self.status,
+            button("Details", self.notice_details, style="flat"),
+            icon_button("window-close-symbolic", "Dismiss", lambda: self.notice.hide()),
+        )
+        self.notice.get_style_context().add_class("notice")
+        pack(root, self.notice)
+        root.pack_start(self.h, True, True, 0)
+        self.h.pack1(self.nav, False, True)
+        self.h.pack2(self.v, True, True)
+        self.v.pack1(self.pages, True, True)
+        self.v.pack2(self.activity, False, False)
+        self.h.set_position(store.get("left", 264))
+        self.v.set_position(store.get("bottom", 530))
+        self.v.set_wide_handle(True)
+        self.connect("delete-event", self.save)
+        self.connect(
+            "destroy", lambda *_: Gtk.main_quit() if Gtk.main_level() else None
+        )
+        self.show_all()
+        self.nav.set_visible(self.nav_preference)
+        self.activity.set_visible(self.activity_preference)
+        self.notice.hide()
+        self.rebuild()
+        self.refresh()
+        GLib.timeout_add_seconds(8, self.refresh)
+        GLib.timeout_add_seconds(3, self.poll)
+
+    def keep_home_first(self, pages, page, index):
+        home = self.home.get_ancestor(Gtk.ScrolledWindow)
+        if index == 0 and page != home:
+            pages.reorder_child(home, 0)
+
+    def save(self, *_):
+        for key, value in [
+            ("size", list(self.get_size())),
+            ("left", self.h.get_position()),
+            ("bottom", self.v.get_position()),
+            (
+                "uuid-tabs",
+                [p.pair for p in self.pages.get_children() if hasattr(p, "pair")],
+            ),
+            ("collapsed", sorted(self.collapsed)),
+            ("last", self.host),
+            ("offline", list(self.offline)),
+            ("nav", self.nav_preference),
+            ("activity", self.activity_preference),
+        ]:
+            store.put(key, value)
+        return False
+
+    def async_call(self, fn, done=None, fail=None):
+        def work():
+            try:
+                result = fn()
+            except Exception as exc:
+                GLib.idle_add(fail or self.error, str(exc))
+            else:
+                if done:
+                    GLib.idle_add(self.deliver, done, result)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def deliver(self, done, result):
+        if not self.get_visible():
+            return False
+        try:
+            done(result)
+        except Exception as exc:
+            traceback.print_exc()
+            self.error(exc)
+        return False
+
+    def notice_details(self):
+        if self.notice_task:
+            self.logs(self.notice_task)
+        else:
+            document(self, "Details", self.notice_text)
+
+    def notify(self, text, details=None, task=None):
+        self.notice_text = details or text
+        self.notice_task = task
+        self.status.set_text(text)
+        self.notice.show_all()
+
+    def error(self, exc):
+        reason = str(exc)
+        text = reason.splitlines()[0] if reason else "Operation failed. See Details."
+        if "libvirt" in reason.lower() or "connect" in reason.lower():
+            text = "Could not reach the host. Check the connection and refresh."
+        self.notify(text, reason)
+        return False
+
+    def acknowledge(self):
+        store.put(
+            "acknowledged",
+            [t["id"] for t in self.tasks if t["state"] in ("failed", "unconfirmed")],
+        )
+        self.poll()
+
+    def safe(self, fn):
+        try:
+            fn()
+        except Exception as exc:
+            self.error(exc)
+
+    def theme(self, mode):
+        settings = Gtk.Settings.get_default()
+        if mode == "System":
+            settings.reset_property("gtk-application-prefer-dark-theme")
+        else:
+            settings.set_property("gtk-application-prefer-dark-theme", mode == "Dark")
+        store.put("theme", mode)
+
+    def fullscreen_toggle(self):
+        self.full = not self.full
+        if self.full:
+            self.fullscreen()
+        else:
+            self.unfullscreen()
+
+    def poll(self):
+        if not self.get_visible():
+            return False
+        if not self.syncing:
+            self.syncing = True
+
+            def synced(rows):
+                self.syncing = False
+                self.tasks = rows
+                active = [t for t in rows if t["state"] == "running"]
+                ack = store.get("acknowledged", [])
+                failed = [
+                    t
+                    for t in rows
+                    if t["state"] in ("failed", "unconfirmed") and t["id"] not in ack
+                ]
+                self.activity_button.set_label(
+                    "Activity"
+                    + (f" · {len(active)}" if active else "")
+                    + (f" · {len(failed)} alerts" if failed else "")
+                )
+                self.activity_button.set_tooltip_text(
+                    active[0]["detail"].splitlines()[-1]
+                    if active and active[0]["detail"]
+                    else "Show or Hide Activity (F8)"
+                )
+                self.update_highlight()
+                for pair, page in self.tabs.items():
+                    task = next(
+                        (
+                            r
+                            for r in active + failed
+                            if r["host"] == pair[0]
+                            and r["label"].endswith(" " + page.name_)
+                        ),
+                        None,
+                    )
+                    page.stage.set_text(
+                        task["detail"].splitlines()[-1]
+                        if task and task["detail"]
+                        else ""
+                    )
+                    page.stage.set_visible(bool(task))
+                model = self.log.get_model()
+                selection = self.log.get_selection()
+                _, cursor = selection.get_selected()
+                wanted = getattr(self, "pending_task", None)
+                if wanted is None and cursor:
+                    wanted = model[cursor][0]
+                model.clear()
+                for r in rows:
+                    duration = (
+                        time.time() if r["state"] == "running" else r["updated"]
+                    ) - r["started"]
+                    row = model.append(
+                        [
+                            str(r["id"]),
+                            r["label"],
+                            r["host"],
+                            r["state"],
+                            f"{int(duration)}s",
+                            r["detail"].splitlines()[-1] if r["detail"] else "",
+                        ]
+                    )
+
+                    if str(r["id"]) == wanted:
+                        selection.select_iter(row)
+                        if getattr(self, "pending_task", None):
+                            self.log.scroll_to_cell(model.get_path(row))
+                            self.pending_task = None
+
+            def failed(e):
+                self.syncing = False
+                self.error(e)
+
+            self.async_call(lambda: (store.sync(), store.tasks())[1], synced, failed)
+        return True
+
+    def refresh(self):
+        if not self.get_visible():
+            return False
+        self.poll()
+        for host, uri in self.hosts.items():
+            if host in self.offline or host in self.pending:
+                continue
+            self.pending.add(host)
+
+            def got(data, h=host):
+                self.pending.discard(h)
+                if h not in self.offline:
+                    self.info[h] = data
+                self.rebuild()
+                for pair in list(self.restore_tabs):
+                    if pair[0] == h and isinstance(data, dict):
+                        self.restore_tabs.remove(pair)
+                        if any(v["uuid"] == pair[1] for v in data["vms"]):
+                            self.open_vm(*pair)
+
+            self.async_call(lambda uri=uri: services.inventory(uri), got, got)
+        return True
+
+    def dashboard(self):
+        host = self.host_view
+        self.home_tab.set_text(host or "Overview")
+        machines = [
+            (h, v)
+            for h, data in self.info.items()
+            if isinstance(data, dict) and (not host or h == host)
+            for v in data["vms"]
+        ]
+
+        def recent(item):
+            h, v = item
+            pair = [h, v["uuid"]]
+            return (
+                self.history.index(pair) if pair in self.history else len(self.history),
+                v["name"].casefold(),
+            )
+
+        machines.sort(key=recent)
+        # Keep focused controls alive when only the live memory readings change.
+        signature = (
+            host,
+            tuple(
+                (h, v["uuid"], v["name"], v["state"], v["cpu"], v["memory"])
+                for h, v in machines
+            ),
+            tuple(
+                (
+                    h,
+                    uri,
+                    h in self.offline,
+                    (data["memory"], data["cpus"])
+                    if isinstance(data := self.info.get(h), dict)
+                    else str(data),
+                )
+                for h, uri in self.hosts.items()
+            ),
+        )
+        if signature == getattr(self, "dashboard_signature", None):
+            for h, (info, bar) in self.memory_widgets.items():
+                self.update_memory(self.info[h], info, bar)
+            return
+        self.dashboard_signature = signature
+        self.memory_widgets = {}
+        clear(self.home)
+        pack(
+            self.home,
+            spread(
+                label(host or "Virtual Machines", "page-title"),
+                button(
+                    "New Virtual Machine",
+                    self.new,
+                    "list-add-symbolic",
+                    "suggested-action",
+                ),
+            ),
+        )
+        self.highlight = button("", self.show_highlight, style="flat")
+        self.highlight_text = label()
+        self.highlight_text.set_ellipsize(3)
+        self.highlight.add(self.highlight_text)
+        pack(self.home, self.highlight)
+        if machines:
+            pack(self.home, label("Machines" if host else "Recent Machines", "heading"))
+            listing = card()
+            for h, v in machines if host else machines[:6]:
+                row = button(
+                    "", lambda h=h, u=v["uuid"]: self.open_vm(h, u), style="flat"
+                )
+                describe(row, f"Open {v['name']} on {h} · {v['state']}")
+                title = label(v["name"], "heading")
+                title.set_ellipsize(3)
+                inner = spread(
+                    pack(
+                        box(True, 3),
+                        title,
+                        label(
+                            f"{h}   ·   {v['cpu']} vCPU   ·   {v['memory'] / 1024:g} GiB",
+                            "muted",
+                        ),
+                    ),
+                    label(v["state"]),
+                    Gtk.Image.new_from_icon_name(
+                        "go-next-symbolic", Gtk.IconSize.BUTTON
+                    ),
+                )
+                for w in inner.get_children() + inner.get_children()[0].get_children():
+                    if isinstance(w, Gtk.Label):
+                        w.set_selectable(False)
+                row.add(inner)
+                row.get_style_context().add_class("machine-row")
+                pack(listing, row)
+            pack(self.home, listing)
+        elif any(
+            isinstance(self.info.get(h), dict) for h in ([host] if host else self.hosts)
+        ):
+            pack(
+                self.home,
+                card(
+                    label("Create your first virtual machine", "heading"),
+                    detail(
+                        "Choose an operating system and a name. The setup assistant can download and verify the installer for you."
+                    ),
+                    button("Use a Saved Profile…", self.profiles),
+                ),
+            )
+        if not host:
+            pack(
+                self.home,
+                spread(
+                    label("Hosts", "heading"),
+                    button(
+                        "Add Host…", self.add_host, "network-server-symbolic", "flat"
+                    ),
+                ),
+            )
+        for h in [host] if host else self.hosts:
+            data = self.info.get(h)
+            if isinstance(data, dict):
+                info = detail("")
+                bar = Gtk.ProgressBar(tooltip_text="Host memory in use")
+                self.memory_widgets[h] = info, bar
+                self.update_memory(data, info, bar)
+                title = label("Local Computer" if h == "local" else h, "heading")
+                item = card(
+                    spread(
+                        title,
+                        button("Manage", lambda h=h: self.show_host(h), style="flat"),
+                    )
+                    if not host
+                    else label(self.hosts[h], "muted"),
+                    info,
+                    bar,
+                )
+                if host:
+                    more = menu_button(
+                        "Host Options",
+                        "view-more-symbolic",
+                        [
+                            ("SSH Terminal", self.ssh),
+                            ("Diagnostics", lambda: self.resources("Resources")),
+                            ("Disconnect", lambda: self.connection(False)),
+                        ],
+                    )
+                    pack(
+                        item,
+                        pack(
+                            box(),
+                            *[
+                                button(k, lambda k=k: self.resources(k))
+                                for k in ("Storage pools", "Networks", "Templates")
+                            ],
+                            more,
+                        ),
+                    )
+            elif data or h in self.offline:
+                item = card(
+                    label(
+                        h
+                        + " · "
+                        + (
+                            "Disconnected" if h in self.offline else "Connection Failed"
+                        ),
+                        "heading",
+                    ),
+                    detail(
+                        "Connect to browse machines."
+                        if h in self.offline
+                        else "Check host access and the virtualization service, then retry."
+                    ),
+                    pack(
+                        box(),
+                        button(
+                            "Connect" if h in self.offline else "Retry",
+                            lambda h=h: self.retry_host(h),
+                        ),
+                        button(
+                            "Connection Details",
+                            lambda h=h, data=data: document(
+                                self,
+                                h,
+                                self.hosts[h] + "\n" + str(data or "Disconnected"),
+                            ),
+                        ),
+                    ),
+                )
+            else:
+                item = card(label("Connecting to " + h + "…"))
+            pack(self.home, item)
+        self.home.show_all()
+        self.update_highlight()
+
+    def update_highlight(self):
+        task = next(
+            (
+                t
+                for t in self.tasks
+                if t["state"] in ("running", "unconfirmed")
+                and (not self.host_view or t["host"] == self.host_view)
+            ),
+            None,
+        )
+        self.highlight.set_visible(bool(task))
+        if task:
+            self.highlight.task_id = task["id"]
+            stage = task["detail"].splitlines()[-1] if task["detail"] else task["state"]
+            self.highlight_text.set_text(
+                f"{task['label']} on {task['host']}  ·  {stage}"
+            )
+            describe(self.highlight, "View task: " + self.highlight_text.get_text())
+
+    def show_highlight(self):
+        self.logs(self.highlight.task_id)
+
+    @staticmethod
+    def update_memory(data, info, bar):
+        ram = data["memory"]
+        info.set_text(
+            f"{len(data['vms'])} machines   ·   {data['cpus']} CPUs   ·   {data['free'] / 1024:.1f} of {ram / 1024:.1f} GiB free"
+        )
+        bar.set_fraction(max(0, min(1, 1 - data["free"] / max(1, ram))))
+
+    def show_host(self, h):
+        self.host_view = h
+        self.host = h
+        self.pages.set_current_page(0)
+        self.dashboard()
+        self.sync_selection()
+        self.enable()
+
+    def retry_host(self, h):
+        self.show_host(h)
+        self.info.pop(h, None)
+        self.connection(True)
+
+    def tab(self, page, title):
+        def close():
+            self.tabs.pop(getattr(page, "pair", None), None)
+            page.destroy()
+            self.pages.set_show_tabs(self.pages.get_n_pages() > 1)
+
+        page.close_tab = close
+        self.pages.set_show_tabs(True)
+        page.tab_label = label(title)
+        page.close_button = icon_button(
+            "window-close-symbolic", "Close " + title, close
+        )
+        head = pack(box(False, 4), page.tab_label, page.close_button)
+        head.show_all()
+        self.pages.append_page(page, head)
+        self.pages.set_tab_reorderable(page, True)
+        page.show_all()
+        self.pages.set_current_page(self.pages.page_num(page))
+
+    def describe(self, v, h):
+        return f"{v['state']}   ·   {v['cpu']} vCPU   ·   {v['memory'] / 1024:g} GiB memory"
+
+    def stats(self, v):
+        return f"CPU time: {v['time_ns'] / 1e9:.1f} s    ·    {v['cpu']} virtual processors"
+
+    def open_vm(self, h, uid, console_now=False):
+        pair = (h, uid)
+        vm = self.vm(*pair)
+        if not vm:
+            return
+        n = vm["name"]
+        self.history = ([list(pair)] + [p for p in self.history if p != list(pair)])[
+            :12
+        ]
+        store.put("recent", self.history)
+        if pair in self.tabs:
+            page = self.tabs[pair]
+            self.pages.set_current_page(self.pages.page_num(page))
+            if console_now:
+                page.open_display()
+            return
+        uri = self.hosts[h]
+        page = box(True, 4)
+        page.pair = pair
+        page.name_ = n
+        page.heading = label(n, "page-title")
+        page.connected = False
+        page.controls = {}
+        self.tabs[pair] = page
+        page.view = Gtk.Stack()
+        switch = Gtk.StackSwitcher(stack=page.view, halign=Gtk.Align.CENTER, margin=6)
+        page.stage = label()
+        page.stage.set_ellipsize(3)
+        pack(page, switch, page.stage)
+        page.pack_start(page.view, True, True, 0)
+        page.summary = label(self.describe(vm, h))
+        page.perf = label(self.stats(vm))
+        page.chart = Usage()
+        page.chart.sample(vm)
+        page.settings = button(
+            "Settings",
+            lambda: self.dispatch("settings", pair),
+            "preferences-system-symbolic",
+        )
+        page.settings.set_sensitive(services.permitted(vm, "settings"))
+        page.settings.set_tooltip_text(
+            "Shut down the machine to change hardware"
+            if vm["state"] != "Stopped"
+            else "Machine settings"
+        )
+        summary = pack(
+            box(True, 16, 20),
+            card(
+                spread(page.heading, page.settings),
+                page.summary,
+                detail(h + "   ·   " + uid),
+            ),
+            card(label("Processor Usage", "heading"), page.chart, page.perf),
+        )
+        screen = box(True, 4)
+        displays = Gtk.Stack()
+        serial = box(True)
+        graphical = box(True)
+        displays.add_named(graphical, "Display")
+        displays.add_named(serial, "Serial")
+        snapshots = Gtk.TreeView(model=Gtk.TreeStore(str, str, str, str))
+        for idx, col in enumerate(("Snapshot", "Created", "Memory", "Description")):
+            snapshots.append_column(
+                Gtk.TreeViewColumn(col, Gtk.CellRendererText(ypad=6), text=idx)
+            )
+        notes = editor(store.get("notes:" + h + vm["uuid"], ""))
+
+        def attach():
+            if not services.permitted(self.vm(*pair), "serial"):
+                return
+            if not serial.get_children():
+                term = console.terminal(uri, uid)
+                term.connect("child-exited", lambda w, *_: w.destroy())
+                serial.pack_start(term, True, True, 0)
+                serial.show_all()
+            displays.set_visible_child_name("Serial")
+            page.view.set_visible_child_name("Console")
+
+        def display(reconnect=False):
+            if not services.permitted(self.vm(*pair), "console"):
+                return
+            if getattr(page, "connecting", False):
+                return
+            page.connecting = True
+            displays.set_visible_child_name("Display")
+            page.view.set_visible_child_name("Console")
+            if page.connected and not reconnect:
+                page.connecting = False
+                return
+
+            def failed(e):
+                page.connecting = False
+                self.error(e)
+
+            def loaded(data):
+                page.connecting = False
+                if self.tabs.get(pair) is not page or not self.vm(*pair):
+                    return
+                protocol, uuid = data
+                clear(graphical)
+                page.connected = False
+                view = console.Display(uri, uuid, protocol)
+                controls = box()
+
+                def detach():
+                    window = Gtk.Window(
+                        title=page.name_ + " · " + h,
+                        default_width=1024,
+                        default_height=700,
+                    )
+                    view.get_parent().remove(view)
+                    window.add(view)
+                    window.show_all()
+                    clear(graphical)
+                    page.connected = False
+                    self.enable()
+
+                pack(
+                    controls,
+                    button("Send Ctrl+Alt+Delete", view.cad, style="flat"),
+                    button("Fit", view.fit, style="flat"),
+                    icon_button(
+                        "camera-photo-symbolic",
+                        "Save Screenshot",
+                        lambda: self.safe(
+                            lambda: view.screenshot(choose(self, "Save PNG", True))
+                        ),
+                    ),
+                    icon_button(
+                        "window-new-symbolic", "Move Display to New Window", detach
+                    ),
+                )
+                frame = Gtk.ScrolledWindow()
+                frame.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.EXTERNAL)
+                frame.add(view)
+                graphical.pack_start(frame, True, True, 0)
+                pack(graphical, controls)
+                graphical.show_all()
+                page.connected = True
+                self.enable()
+
+            self.async_call(
+                lambda: console.graphics(uri, page.name_, uid), loaded, failed
+            )
+
+        page.open_display = display
+        page.open_serial = attach
+        page.controls["console"] = button(
+            "Connect Display", lambda: display(True), style="flat"
+        )
+        page.controls["serial"] = button("Serial Terminal", attach, style="flat")
+        pack(
+            screen,
+            spread(pack(box(), *page.controls.values()), detail("Release: Ctrl+Alt")),
+        )
+        screen.pack_start(displays, True, True, 0)
+
+        def update():
+            def loaded(data):
+                if self.tabs.get(pair) is not page:
+                    return
+                xml, snaps = data
+
+                model = snapshots.get_model()
+                model.clear()
+                by_name = {s["name"]: s for s in snaps}
+                nodes = {}
+
+                def add_snapshot(name):
+                    if name not in by_name:
+                        return None
+                    if name in nodes:
+                        return nodes[name]
+                    nodes[name] = None
+                    entry = by_name[name]
+                    parent = add_snapshot(entry["parent"])
+                    nodes[name] = model.append(
+                        parent,
+                        [
+                            ("● " if entry["current"] else "") + name,
+                            time.ctime(int(entry["created"])),
+                            entry["memory"],
+                            entry["description"] or "",
+                        ],
+                    )
+                    return nodes[name]
+
+                for name in by_name:
+                    add_snapshot(name)
+                snapshots.expand_all()
+
+            self.async_call(lambda: services.details(uri, page.name_, uid), loaded)
+
+        page.update_details = update
+        snap = box(True)
+        for op in ("snapshot", "restore", "delete-snapshot"):
+            page.controls[op] = button(
+                ACTIONS[op], lambda op=op: self.dispatch(op, pair)
+            )
+        for op, w in page.controls.items():
+            w.set_sensitive(services.permitted(vm, op))
+        pack(
+            snap,
+            pack(
+                box(),
+                *[page.controls[k] for k in ("snapshot", "restore", "delete-snapshot")],
+                icon_button("view-refresh-symbolic", "Refresh Snapshots", update),
+            ),
+        )
+        snap.pack_start(scroll(snapshots), True, True, 0)
+        note = box(True)
+        note.pack_start(scroll(notes), True, True, 0)
+        pack(
+            note,
+            button(
+                "Save notes",
+                lambda: store.put("notes:" + h + vm["uuid"], content(notes)),
+            ),
+        )
+
+        notes.set_size_request(-1, 115)
+        notes.get_accessible().set_name("Machine Notes")
+        pack(summary, card(label("Notes", "heading"), note))
+        for title, w in [
+            ("Overview", scroll(summary)),
+            ("Console", screen),
+            ("Snapshots", snap),
+        ]:
+            page.view.add_titled(w, title, title)
+
+        def changed(*_):
+            current = page.view.get_visible_child_name()
+            if current == "Snapshots":
+                update()
+            elif (
+                current == "Console"
+                and not page.connected
+                and displays.get_visible_child_name() != "Serial"
+            ):
+                display()
+            self.enable()
+
+        page.view.connect("notify::visible-child-name", changed)
+        self.tab(page, n + " · " + h)
+        page.stage.hide()
+        if console_now:
+            display()
+
+    def vm_action(self, op, pair=None):
+        pair = pair or self.selected
+        if not pair:
+            return
+        h, uid = pair
+        vm = self.vm(*pair)
+        if not services.permitted(vm, op):
+            return
+        n = vm["name"]
+        if op == "console":
+            return self.open_vm(h, uid, True)
+        if op == "serial":
+            self.open_vm(h, uid)
+            return self.tabs[pair].open_serial()
+        if op == "automate":
+            return self.profiles(pair)
+
+        def run(value=None):
+            if pair in self.busy or not services.permitted(self.vm(*pair), op):
+                return
+            self.busy.add(pair)
+            self.enable()
+
+            def finished(_):
+                self.busy.discard(pair)
+                self.enable()
+                self.refresh()
+                if pair in self.tabs and op in (
+                    "snapshot",
+                    "restore",
+                    "delete-snapshot",
+                ):
+                    self.tabs[pair].update_details()
+
+            def fail(reason):
+                self.busy.discard(pair)
+                self.enable()
+                self.error(reason)
+                self.refresh()
+
+            self.async_call(
+                lambda: services.action(h, n, op, value, uuid=uid), finished, fail
+            )
+
+        if op in ("off", "reset", "undefine", "restart", "shutdown"):
+            verb = ACTIONS[op]
+            body = {
+                "undefine": "The definition will be removed. Its storage will be retained.",
+                "shutdown": "The guest will be asked to shut down.",
+                "restart": "The guest will be asked to restart.",
+            }.get(op, "Unsaved work will be lost.")
+            if not confirm(
+                self,
+                f"{verb} ‘{n}’ on ‘{h}’?",
+                body,
+                verb,
+                op in ("off", "reset", "undefine"),
+            ):
+                return
+        if op == "snapshot":
+            result = form(
+                self,
+                "Snapshot " + n,
+                [("Name", time.strftime("snapshot-%Y%m%d-%H%M%S"))],
+            )
+            if result:
+                run(result[0])
+        elif op == "clone":
+            result = form(
+                self,
+                "Full clone · " + n,
+                [
+                    ("New VM", n + "-copy"),
+                    (
+                        "Guest identity",
+                        [
+                            "Unchanged",
+                            "Isolated Linux guest-agent boot",
+                            "Offline virt-sysprep",
+                        ],
+                    ),
+                ],
+                "Clone",
+            )
+            if result:
+                run(
+                    (
+                        result[0],
+                        {
+                            "Unchanged": False,
+                            "Isolated Linux guest-agent boot": "agent",
+                            "Offline virt-sysprep": "sysprep",
+                        }[result[1]],
+                    )
+                )
+        elif op in ("restore", "delete-snapshot", "settings"):
+
+            def loaded(data):
+                xml, snaps = data
+                if op == "settings":
+                    root = ET.fromstring(xml)
+                    key = "backup:" + h + root.findtext("uuid")
+                    from .hardware import Hardware
+
+                    value = Hardware(self, xml, store.get(key)).edit()
+                    if value and message(
+                        self, f"Apply hardware changes to {h} / {n}?", True
+                    ):
+                        run(value)
+                else:
+                    if not snaps:
+                        return message(self, "No snapshots")
+                    result = form(
+                        self, op + " · " + n, [("Snapshot", [s["name"] for s in snaps])]
+                    )
+                    if result and confirm(
+                        self,
+                        f"{ACTIONS[op]} ‘{result[0]}’ on {h} / {n}?",
+                        "Changes can be lost.",
+                        ACTIONS[op],
+                    ):
+                        run(result[0])
+
+            self.async_call(lambda: services.details(self.hosts[h], n, uid), loaded)
+        else:
+            run()
+
+    def resources(self, kind):
+        h = self.host
+        data = self.info.get(h)
+        if not isinstance(data, dict):
+            return message(self, data or "Connect to this host first")
+        if kind == "Resources":
+            return document(self, h, json.dumps(data, indent=2))
+        if kind == "Templates":
+            names = [
+                v["name"]
+                for v in data["vms"]
+                if v["name"].lower().startswith("template")
+                or [h, v["name"]] in store.get("templates", [])
+                or [h, v["uuid"]] in store.get("templates", [])
+            ]
+            if not names:
+                return message(
+                    self, "Open a machine and choose Machine Actions → Toggle Template."
+                )
+
+            def select(metadata):
+                r = form(self, "Deploy template", [("Source", names)], "Continue")
+                if not r:
+                    return
+                if r[0] in metadata:
+                    report = json.dumps(metadata[r[0]], indent=2)
+                    if not message(
+                        self,
+                        "RTD template metadata\n" + report + "\nContinue cloning?",
+                        True,
+                    ):
+                        return
+                self.dispatch(
+                    "clone",
+                    (h, next(v["uuid"] for v in data["vms"] if v["name"] == r[0])),
+                )
+
+            self.async_call(lambda: rtd.templates(self.hosts[h]), select)
+            return
+        from .resources import Resources
+
+        Resources(self, h, kind).present()
+
+    def new(self):
+        self.safe(lambda: wizard.Wizard(self, self.host).present_wizard())
+
+    def add_host(self):
+        r = form(
+            self,
+            "Add host · OpenSSH agent or configured alias",
+            [
+                ("Friendly alias", "server"),
+                ("Hostname or SSH alias", ""),
+                ("Username (optional)", ""),
+                ("SSH port (optional)", ""),
+                ("Scope", ["system", "session"]),
+                ("Override libvirt URI", ""),
+            ],
+            "Test and add",
+        )
+        if not r:
+            return
+
+        name, hostname, user, port, scope, override = r
+        uri = (
+            override
+            or "qemu+ssh://"
+            + (user + "@" if user else "")
+            + hostname
+            + (":" + port if port else "")
+            + "/"
+            + scope
+        )
+
+        def success(data):
+            store.add(name, uri)
+            self.hosts = store.hosts()
+            self.offline.discard(name)
+            self.info[name] = data
+            self.show_host(name)
+            self.rebuild()
+            message(
+                self,
+                f"Connected • {data['cpus']} CPUs • {data['memory']} MiB • KVM: {data['kvm']}",
+            )
+
+        self.async_call(lambda: services.inventory(uri), success)
+
+    def connection(self, enabled):
+        if enabled:
+            self.offline.discard(self.host)
+        else:
+            self.offline.add(self.host)
+            self.info.pop(self.host, None)
+        self.rebuild()
+        self.refresh()
+
+    def ssh(self):
+        uri = self.hosts[self.host]
+        if not transport.address(uri):
+            return message(self, "Select an SSH host first.")
+        terminal = console.terminal(uri)
+        terminal.ssh_title = "SSH · " + self.host
+        self.tab(terminal, terminal.ssh_title)
+
+    def profiles(self, target=None):
+        names = sorted(p.name for p in store.PROFILES.glob("*.yaml"))
+        if not names:
+            return message(self, "Save a profile in New VM or import YAML from File.")
+        r = form(self, "Quick deployment", [("Profile", names)], "Review")
+        if r:
+            self.safe(
+                lambda: wizard.Wizard(
+                    self,
+                    self.host,
+                    profile.load(store.PROFILES / r[0]),
+                    rerun_target=target,
+                ).present_wizard()
+            )
+
+    def import_profile(self):
+        path = choose(self, "Import profile")
+        if path:
+            wizard.Wizard(self, self.host, profile.load(path)).present_wizard()
+
+    def export_profile(self):
+        names = sorted(p.name for p in store.PROFILES.glob("*.yaml"))
+        if not names:
+            return message(self, "Save a profile first.")
+        r = form(self, "Export profile", [("Profile", names)])
+        if r:
+            path = choose(self, "Export YAML", True)
+            if path:
+                Path(path).write_text(profile.dump(profile.load(store.PROFILES / r[0])))
+
+    def scripts(self):
+        names = sorted(
+            p.name
+            for p in store.SCRIPTS.iterdir()
+            if p.is_file() and not p.is_symlink()
+        )
+        if not names:
+            return message(
+                self, "Choose New Virtual Machine → Account & Setup → Add Script."
+            )
+        r = form(self, "Scripts", [("Script", names)])
+        if r:
+            document(self, r[0], (store.SCRIPTS / r[0]).read_text())
+
+    def iso(self):
+        r = form(
+            self,
+            "ISO library · amd64",
+            [
+                ("Target", [self.host] + [h for h in self.hosts if h != self.host]),
+                (
+                    "Action",
+                    [
+                        "Download Ubuntu Server 24.04",
+                        "Download Ubuntu Server 22.04",
+                        "Download Debian 13",
+                        "Inspect cached media",
+                    ],
+                ),
+            ],
+            "Continue",
+        )
+        if r:
+            if r[1].startswith("Inspect"):
+                self.async_call(
+                    lambda: transport.media(self.hosts[r[0]]),
+                    lambda rows: document(
+                        self,
+                        "Cached ISO images",
+                        json.dumps(rows, indent=2) if rows else "No managed images",
+                    ),
+                )
+                return
+            p = profile.Profile(
+                schema_version=1,
+                name="media",
+                distribution="debian" if "Debian" in r[1] else "ubuntu",
+                host=r[0],
+                version=r[1].split()[-1],
+                password_ref="keyring://rtd/unused",
+            )
+            self.async_call(lambda: services.submit(p, download=True), self.started)
+
+    def started(self, result):
+        task = result["task"]
+        self.pending_task = str(task)
+        self.activity.show()
+        self.v.set_position(max(180, self.v.get_allocated_height() - 180))
+        self.notify(f"Task {task} submitted. Follow progress in Activity.", task=task)
+        self.poll()
+
+    def logs(self, i):
+        r = store.tasks(i)[0]
+        if r["state"] == "running" and r["label"].startswith("Download "):
+            choice = form(
+                self,
+                "Download control",
+                [("Action", ["Show details", "pause", "resume", "cancel"])],
+            )
+            if not choice:
+                return
+            if choice[0] != "Show details":
+                self.async_call(
+                    lambda: transport.control(r["uri"], r["job"], choice[0])
+                )
+                return
+        document(self, r["label"], r["detail"])
+
+    def export_logs(self):
+        path = choose(self, "Export tasks", True)
+        if path:
+            Path(path).write_text(json.dumps(store.tasks(), indent=2))
+
+    def preferences(self):
+        r = form(self, "Preferences", [("Appearance", ["System", "Light", "Dark"])])
+        if r:
+            self.theme(r[0])
+
+    def help(self):
+        document(
+            self,
+            "Getting started",
+            "Select a host or machine in the sidebar. Use Machine Actions for power, snapshots and cloning.\n\nAdd host uses a verified SSH alias or user@hostname. Configure known_hosts first.\nChoose New Virtual Machine and set guest credentials in Account & Setup.\nUse Ubuntu Server 24.04, an active storage pool and a network with internet access.\nSelect a task to inspect installation events.\n\nThis experimental build is for disposable guests only.",
+        )
+
+
+def main():
+    if os.geteuid() == 0:
+        raise SystemExit("Run the workstation as a regular user")
+    libvirt.registerErrorHandler(lambda *_: None, None)
+    app = Window()
+    app.present()
+    Gtk.main()

@@ -1,0 +1,387 @@
+import re
+import secrets
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+from contextlib import closing
+
+from . import providers, store, transport
+
+STATES = [
+    "Unknown",
+    "Running",
+    "Blocked",
+    "Paused",
+    "Shutting down",
+    "Stopped",
+    "Crashed",
+    "Suspended",
+]
+POWER = {
+    "start": "create",
+    "pause": "suspend",
+    "resume": "resume",
+    "shutdown": "shutdown",
+    "off": "destroy",
+    "restart": "reboot",
+    "reset": "reset",
+    "undefine": "undefine",
+}
+
+
+def inventory(uri):
+    with closing(transport.connect(uri)) as conn:
+        info = conn.getInfo()
+        data = dict(
+            arch=info[0],
+            memory=info[1],
+            cpus=info[2],
+            free=conn.getFreeMemory() // 1048576,
+            kvm="type='kvm'" in conn.getCapabilities(),
+            vms=[],
+            networks=[],
+            pools=[],
+        )
+        for d in conn.listAllDomains():
+            state, maximum, ram, cpu, ns = d.info()
+            data["vms"].append(
+                dict(
+                    name=d.name(),
+                    uuid=d.UUIDString(),
+                    state=STATES[state],
+                    cpu=cpu,
+                    memory=ram // 1024,
+                    time_ns=ns,
+                    sample_ns=time.monotonic_ns(),
+                )
+            )
+        for net in conn.listAllNetworks():
+            xml = ET.fromstring(net.XMLDesc(0))
+            mode = xml.find("forward")
+            ip = xml.find("ip")
+            summary = (
+                mode.get("mode", "routed").upper() if mode is not None else "Isolated"
+            )
+            if ip is not None:
+                summary += " · " + ip.get("address", "")
+            data["networks"].append(
+                dict(
+                    name=net.name(),
+                    summary=summary,
+                    active=bool(net.isActive()),
+                    autostart=bool(net.autostart()),
+                )
+            )
+        for pool in conn.listAllStoragePools():
+            state, size, used, free = pool.info()
+            data["pools"].append(
+                dict(
+                    name=pool.name(),
+                    active=bool(pool.isActive()),
+                    autostart=bool(pool.autostart()),
+                    capacity=size,
+                    used=used,
+                    free=free,
+                )
+            )
+        return data
+
+
+def track(host, label, fn):
+    i = store.start(host, label)
+    try:
+        result = fn()
+    except Exception as exc:
+        store.finish(i, "failed", str(exc)[:500])
+        raise
+    store.finish(i, "completed", "Completed")
+    return result
+
+
+def submit(
+    p, trust=False, download=False, reviewed=None, rerun=False, expected_uuid=None
+):
+    uri = store.hosts()[p.host]
+    if rerun:
+        jobs = providers.script_jobs(p, store.SCRIPTS, trust)
+        if not jobs:
+            raise ValueError("No scripts in profile")
+        with closing(transport.connect(uri)) as conn:
+            uuid = domain(conn, p.name, expected_uuid, "automate").UUIDString()
+        data = p.model_dump() | dict(
+            id=secrets.token_hex(16),
+            post_install=jobs,
+            uuid=uuid,
+            rerun=True,
+            baseline_snapshot=False,
+        )
+    elif download:
+        data = p.model_dump() | dict(id=secrets.token_hex(16), download=True)
+    else:
+        data = providers.plan(p, store.SCRIPTS, trust)
+    if reviewed is not None and reviewed != data["post_install"]:
+        raise ValueError("Script changed after review; please review again")
+    i = store.start(
+        p.host,
+        (
+            "Download " + p.version
+            if download
+            else ("Automate " if rerun else "Deploy ") + p.name
+        ),
+        data["id"],
+    )
+    try:
+        transport.launch(uri, data)
+    except (subprocess.TimeoutExpired, RuntimeError) as exc:
+        reason = f"Submission unconfirmed for task {i}. Check Activity and the host before submitting again."
+        store.finish(i, "unconfirmed", reason)
+        raise RuntimeError(reason) from exc
+    except Exception:
+        store.finish(i, "failed", "Could not launch target worker")
+        raise
+    return {"task": i}
+
+
+ALLOWED_STATES = {
+    "start": {"Stopped"},
+    "pause": {"Running"},
+    "resume": {"Paused"},
+    "shutdown": {"Running"},
+    "restart": {"Running"},
+    "off": {"Running", "Paused"},
+    "reset": {"Running", "Paused"},
+    "console": {"Running", "Paused"},
+    "serial": {"Running", "Paused"},
+    "settings": {"Stopped"},
+    "clone": {"Stopped"},
+    "undefine": {"Stopped"},
+    "snapshot": {"Running", "Paused", "Stopped"},
+    "restore": {"Running", "Paused", "Stopped"},
+    "delete-snapshot": {"Running", "Paused", "Stopped"},
+    "automate": {"Running"},
+}
+
+
+def permitted(vm, op):
+    return bool(
+        vm and vm["state"] in ALLOWED_STATES.get(op, ()) and vm.get("writable", True)
+    )
+
+
+def domain(c, name, uuid=None, op=None):
+    if uuid is None:
+        return c.lookupByName(name)
+    d = c.lookupByUUIDString(uuid)
+    if d.name() != name or d.UUIDString() != uuid:
+        raise ValueError("Machine identity has changed. Refresh and select it again.")
+    if op and not permitted({"state": STATES[d.info()[0]]}, op):
+        raise ValueError("Machine state or permissions changed. Refresh and try again.")
+    return d
+
+
+def details(uri, name, uuid=None):
+    with closing(transport.connect(uri)) as c:
+        d = domain(c, name, uuid)
+        xml = d.XMLDesc(2 if d.isPersistent() else 0)
+        snaps = []
+        for s in d.listAllSnapshots():
+            root = ET.fromstring(s.getXMLDesc())
+            snaps.append(
+                dict(
+                    name=s.getName(),
+                    parent=root.findtext("parent/name"),
+                    created=root.findtext("creationTime"),
+                    current=bool(s.isCurrent()),
+                    description=root.findtext("description"),
+                    memory=root.find("memory").get("snapshot", "unknown")
+                    if root.find("memory") is not None
+                    else "unknown",
+                )
+            )
+        return xml, snaps
+
+
+def valid(name):
+    if not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", name):
+        raise ValueError("Invalid name")
+    return name
+
+
+def action(host, name, op, value=None, *, uuid=None):
+    uri = store.hosts()[host]
+
+    def perform():
+        with closing(transport.connect(uri)) as c:
+            d = domain(c, name, uuid, op)
+            if op in POWER:
+                if op == "undefine" and d.isActive():
+                    raise ValueError("Shut down first")
+                return getattr(d, POWER[op])()
+            if op == "snapshot":
+                d.snapshotCreateXML(
+                    f"<domainsnapshot><name>{valid(value)}</name></domainsnapshot>"
+                )
+            elif op == "restore":
+                d.revertToSnapshot(d.snapshotLookupByName(value))
+            elif op == "delete-snapshot":
+                d.snapshotLookupByName(value).delete()
+            elif op == "settings":
+                if d.isActive():
+                    raise ValueError("Shut down before editing hardware")
+                root = ET.fromstring(value)
+                if (
+                    root.findtext("uuid") != d.UUIDString()
+                    or root.findtext("name") != name
+                ):
+                    raise ValueError("Cannot change VM identity")
+                store.put("backup:" + host + d.UUIDString(), d.XMLDesc(2))
+                c.defineXMLFlags(value, 1)
+            elif op == "clone":
+                if d.isActive():
+                    raise ValueError("Shut down the source first")
+                new, custom = value
+                valid(new)
+                args = [
+                    "virt-clone",
+                    "--connect",
+                    transport.connect_uri(uri),
+                    "--original",
+                    name,
+                    "--name",
+                    new,
+                    "--auto-clone",
+                ]
+                if name.startswith("-"):
+                    raise ValueError("Invalid source")
+                if subprocess.run(args, capture_output=True).returncode:
+                    raise RuntimeError(
+                        "Clone failed; check source disks and available space"
+                    )
+                if custom == "agent":
+                    job = secrets.token_hex(16)
+                    task = store.start(host, "Personalize " + new, job)
+                    try:
+                        transport.launch(
+                            uri,
+                            dict(
+                                id=job,
+                                name=new,
+                                uuid=c.lookupByName(new).UUIDString(),
+                                personalize=True,
+                            ),
+                        )
+                    except Exception:
+                        store.finish(
+                            task,
+                            "failed",
+                            "Clone exists; identity worker launch failed",
+                        )
+                        raise
+                    return {"task": task}
+                if custom in (True, "sysprep"):
+                    args = [
+                        "virt-sysprep",
+                        "-c",
+                        transport.target_uri(uri),
+                        "-d",
+                        new,
+                        "--operations",
+                        "machine-id,ssh-hostkeys,net-hwaddr,dhcp-client-state,hostname",
+                        "--hostname",
+                        new,
+                    ]
+                    if transport.address(uri):
+                        import shlex
+
+                        args = transport.ssh(uri) + [shlex.join(args)]
+                    if subprocess.run(args, capture_output=True).returncode:
+                        raise RuntimeError(
+                            "Clone exists but sysprep failed; keep it stopped"
+                        )
+            else:
+                raise ValueError("Unknown operation")
+
+    return track(host, op + " " + name, perform)
+
+
+def resource(host, kind, name, op, value=None):
+    def perform():
+        with closing(transport.connect(store.hosts()[host])) as c:
+            network = kind == "Networks"
+            if op == "define":
+                valid(name)
+                if network:
+                    import ipaddress
+
+                    xml = ET.Element("network")
+                    ET.SubElement(xml, "name").text = name
+                    mode, source = value
+                    if mode == "bridge":
+                        ET.SubElement(xml, "forward", mode="bridge")
+                        ET.SubElement(xml, "bridge", name=valid(source))
+                    else:
+                        subnet = ipaddress.IPv4Network(source)
+                        if not 16 <= subnet.prefixlen <= 29:
+                            raise ValueError("Use /16 to /29")
+                        if mode == "nat":
+                            ET.SubElement(xml, "forward", mode="nat")
+                        ip = ET.SubElement(
+                            xml,
+                            "ip",
+                            address=str(subnet[1]),
+                            netmask=str(subnet.netmask),
+                        )
+                        ET.SubElement(
+                            ET.SubElement(ip, "dhcp"),
+                            "range",
+                            start=str(subnet[2]),
+                            end=str(subnet[-2]),
+                        )
+                    if name in [n.name() for n in c.listAllNetworks()]:
+                        raise ValueError("Network already exists")
+                    c.networkDefineXML(ET.tostring(xml, encoding="unicode"))
+                else:
+                    if not re.fullmatch(
+                        "/[a-zA-Z0-9_./-]+", value
+                    ) or ".." in value.split("/"):
+                        raise ValueError("Invalid directory")
+                    if name in [p.name() for p in c.listAllStoragePools()]:
+                        raise ValueError("Pool already exists")
+                    c.storagePoolDefineXML(
+                        f"<pool type='dir'><name>{name}</name><target><path>{value}</path></target></pool>",
+                        0,
+                    )
+                return
+            obj = (
+                c.networkLookupByName(name)
+                if network
+                else c.storagePoolLookupByName(name)
+            )
+            if op == "start":
+                obj.create()
+            elif op == "autostart":
+                obj.setAutostart(
+                    bool(value) if value is not None else not obj.autostart()
+                )
+            elif op == "xml":
+                return obj.XMLDesc(0)
+            elif not network and op == "volumes":
+                return (
+                    "\n".join(
+                        f"{v.name()}   {v.info()[1] / 2**30:.2f} GiB"
+                        for v in obj.listAllVolumes()
+                    )
+                    or "No volumes"
+                )
+            elif not network and op == "create":
+                label, size = value
+                if not 1 <= int(size) <= 65536:
+                    raise ValueError("Invalid capacity")
+                obj.createXML(
+                    f"<volume><name>{valid(label)}</name><capacity unit='GiB'>{int(size)}</capacity><target><format type='qcow2'/></target></volume>",
+                    0,
+                )
+            else:
+                raise ValueError("Invalid action")
+
+    return track(host, op + " " + name, perform)

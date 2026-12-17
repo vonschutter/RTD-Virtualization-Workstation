@@ -1,0 +1,15 @@
+.rtd .rail {background-color:alpha(@theme_fg_color,.035);}
+.rtd treeview.rail {background-color:transparent;}
+.rtd treeview.rail:selected {background-color:@theme_selected_bg_color;color:@theme_selected_fg_color;}
+.rtd treeview.rail:hover:not(:selected) {background-color:alpha(@theme_fg_color,.08);}
+.rtd .page-title {font-size:1.55em;font-weight:800;}
+.rtd .heading {font-weight:bold;font-size:1.1em;}
+.rtd .muted {opacity:.82;}
+.rtd .card {border:1px solid alpha(@theme_fg_color,.15);border-radius:12px;padding:16px;background-color:@theme_base_color;}
+.rtd .section {padding:8px 14px;border-top:1px solid alpha(@theme_fg_color,.12);}
+.rtd .warning {color:@warning_color;font-weight:bold;}
+.rtd .machine-row {padding:10px;border-radius:8px;}
+.rtd .steps {font-weight:bold;opacity:.8;}
+.rtd .notice {background:alpha(@theme_selected_bg_color,.1);padding:8px 14px;}
+.rtd notebook header {padding:0;}
+.rtd .linked button {padding:5px 16px;}

@@ -1,0 +1,468 @@
+"""Inventory navigation and contextual commands. Only an active tab owns global VM actions."""
+
+from . import services, store, wizard
+from .widgets import (
+    Gdk,
+    GLib,
+    Gtk,
+    button,
+    describe,
+    document,
+    icon_button,
+    menu_button,
+    message,
+)
+
+ACTIONS = {
+    "start": "Start",
+    "resume": "Resume",
+    "pause": "Pause",
+    "console": "Open Console",
+    "serial": "Serial Terminal",
+    "shutdown": "Shut Down",
+    "restart": "Restart",
+    "off": "Force Power Off",
+    "reset": "Reset",
+    "settings": "Machine Settings",
+    "snapshot": "Take Snapshot",
+    "restore": "Restore Snapshot",
+    "delete-snapshot": "Delete Snapshot",
+    "clone": "Clone",
+    "automate": "Run Scripts Again",
+    "undefine": "Remove Definition",
+}
+
+
+def machine_menu(target, activate, toggle):
+    menu = Gtk.Menu()
+    buttons = {}
+    for title, group in (
+        (None, ("console", "serial", "settings", "clone", "automate")),
+        ("Snapshots", ("snapshot", "restore", "delete-snapshot")),
+        ("Power", ("start", "resume", "pause", "shutdown", "restart", "off", "reset")),
+        (None, ("undefine",)),
+    ):
+        section = menu
+        if title:
+            parent = Gtk.MenuItem(label=title)
+            section = Gtk.Menu()
+            parent.set_submenu(section)
+            menu.append(parent)
+        elif buttons:
+            menu.append(Gtk.SeparatorMenuItem())
+        for op in group:
+            if op == "off":
+                section.append(Gtk.SeparatorMenuItem())
+            item = Gtk.MenuItem(
+                label=ACTIONS[op]
+                + (
+                    "…"
+                    if op not in ("start", "resume", "pause", "console", "serial")
+                    else ""
+                )
+            )
+            item.connect("activate", lambda _, op=op: activate(op, target))
+            buttons[op] = item
+            section.append(item)
+    menu.append(Gtk.SeparatorMenuItem())
+    for key, title in [
+        ("favorites", "Toggle Favorite"),
+        ("templates", "Toggle Template"),
+    ]:
+        item = Gtk.MenuItem(label=title)
+        item.connect("activate", lambda _, k=key: toggle(k, target))
+        menu.append(item)
+    menu.show_all()
+    return menu, buttons
+
+
+class Navigation:
+    def setup_navigation(self):
+        self.history = store.get("recent", [])
+        self.collapsed = set(store.get("collapsed", []))
+        self.tree_signature = None
+        self.refreshing_tree = False
+        self.compact = False
+        self.ssh_title = None
+        self.host_view = None
+        self.tasks = []
+        self.busy = set()
+        self.header = Gtk.HeaderBar(show_close_button=True, title="Virtual Machines")
+        self.set_titlebar(self.header)
+        self.header.pack_start(
+            icon_button("sidebar-show-symbolic", "Toggle Sidebar (F9)", self.toggle_nav)
+        )
+        self.app_menu = menu_button(
+            "Main Menu",
+            "open-menu-symbolic",
+            [
+                ("New Virtual Machine…", self.new),
+                ("Add Host…", self.add_host),
+                ("Open Profile…", self.profiles),
+                ("Import Profile…", lambda: self.safe(self.import_profile)),
+                ("Export Profile…", lambda: self.safe(self.export_profile)),
+                None,
+                ("ISO Library…", self.iso),
+                ("Guest Scripts…", self.scripts),
+                ("Credentials…", lambda: self.safe(lambda: wizard.credentials(self))),
+                None,
+                ("Refresh", self.refresh),
+                ("Full Screen", self.fullscreen_toggle),
+                ("Preferences…", self.preferences),
+                ("Keyboard Shortcuts", self.shortcuts),
+                ("Help", self.help),
+                (
+                    "About",
+                    lambda: message(
+                        self,
+                        "RTD Virtualization Workstation · 0.2.0\nExperimental KVM workstation",
+                    ),
+                ),
+                ("Quit", self.close),
+            ],
+        )
+        self.header.pack_end(self.app_menu)
+        self.activity_button = describe(
+            button("Activity", self.toggle_activity, "view-list-symbolic"),
+            "Show or Hide Activity (F8)",
+        )
+        self.header.pack_end(self.activity_button)
+        self.machine_actions = Gtk.MenuButton()
+        self.machine_actions.set_image(
+            Gtk.Image.new_from_icon_name("view-more-symbolic", Gtk.IconSize.BUTTON)
+        )
+        describe(self.machine_actions, "Machine Actions")
+        self.header.pack_end(self.machine_actions)
+        self.primary = button("", self.primary_action, style="suggested-action")
+        self.header.pack_end(self.primary)
+        self.tree.set_activate_on_single_click(True)
+        self.tree.set_enable_search(False)
+        self.tree.get_accessible().set_name("Hosts and virtual machines")
+        self.tree.connect("row-expanded", self.branch, False)
+        self.tree.connect("row-collapsed", self.branch, True)
+        self.connect("key-press-event", self.key_pressed)
+        self.connect("size-allocate", self.adapt)
+        self.nav_preference = store.get("nav", True)
+        self.activity_preference = store.get("activity", False)
+        self.log.set_activate_on_single_click(True)
+        self.log.get_accessible().set_name("Recent tasks and results")
+
+    def adapt(self, widget, rect):
+        compact = rect.width < 940
+        if compact != self.compact:
+            self.compact = compact
+            self.nav.set_visible(not compact and self.nav_preference)
+            self.activity.set_visible(not compact and self.activity_preference)
+            self.enable()
+
+    def toggle_nav(self):
+        self.nav.set_visible(not self.nav.get_visible())
+        if not self.compact:
+            self.nav_preference = self.nav.get_visible()
+
+    def toggle_activity(self):
+        self.activity.set_visible(not self.activity.get_visible())
+        if self.activity.get_visible():
+            self.v.set_position(
+                min(
+                    self.v.get_position(), max(180, self.v.get_allocated_height() - 180)
+                )
+            )
+        if not self.compact:
+            self.activity_preference = self.activity.get_visible()
+
+    def shortcuts(self):
+        document(
+            self,
+            "Keyboard Shortcuts",
+            "Ctrl+N    New virtual machine\nCtrl+F    Search inventory\nCtrl+W    Close tab\nCtrl+Page Up / Down    Switch tabs\nF5    Refresh\nF8    Activity\nF9    Sidebar\nF11    Full screen\n\nRelease guest input with Ctrl+Alt before using workstation shortcuts.",
+        )
+
+    def key_pressed(self, widget, event):
+        focus = self.get_focus()
+        if focus and any(
+            type(w).__name__ in ("Display", "Terminal") for w in ancestors(focus)
+        ):
+            return False
+        key = Gdk.keyval_to_lower(event.keyval)
+        ctrl = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
+        if ctrl and key == Gdk.KEY_f:
+            self.nav.show()
+            self.search.grab_focus()
+        elif ctrl and key == Gdk.KEY_n:
+            self.new()
+        elif ctrl and key == Gdk.KEY_w and self.pages.get_current_page() > 0:
+            self.pages.get_nth_page(self.pages.get_current_page()).close_tab()
+        elif ctrl and key == Gdk.KEY_Page_Up:
+            self.pages.prev_page()
+        elif ctrl and key == Gdk.KEY_Page_Down:
+            self.pages.next_page()
+        elif key == Gdk.KEY_F5:
+            self.refresh()
+        elif key == Gdk.KEY_F8:
+            self.toggle_activity()
+        elif key == Gdk.KEY_F9:
+            self.toggle_nav()
+        elif key == Gdk.KEY_F11:
+            self.fullscreen_toggle()
+        else:
+            return False
+        return True
+
+    def vm(self, h, uuid):
+        data = self.info.get(h)
+        if isinstance(data, dict) and h not in self.offline:
+            return next((v for v in data["vms"] if v["uuid"] == uuid), None)
+
+    def enable(self):
+        pair = self.selected
+        vm = self.vm(*pair) if pair else None
+        self.machine_actions.set_visible(bool(pair))
+        self.machine_actions.set_sensitive(bool(vm) and pair not in self.busy)
+        if getattr(self, "menu_target", object()) != pair:
+            self.menu_target = pair
+            menu, self.buttons = machine_menu(pair, self.dispatch, self.toggle)
+            self.machine_actions.set_popup(menu)
+        for op, w in self.buttons.items():
+            w.set_sensitive(services.permitted(vm, op) and pair not in self.busy)
+        self.primary.hide()
+        if pair:
+            page = self.tabs.get(pair)
+            self.header.set_title(vm["name"] if vm else "Machine Unavailable")
+            self.header.set_subtitle(
+                pair[0]
+                + "  ·  "
+                + (vm["state"] if vm else "Reconnect or refresh the host")
+            )
+            if not vm:
+                return
+            op = {"Stopped": "start", "Paused": "resume", "Running": "console"}.get(
+                vm["state"]
+            )
+            if op and services.permitted(vm, op):
+                title = (
+                    "Full Screen"
+                    if op == "console"
+                    and page
+                    and page.view.get_visible_child_name() == "Console"
+                    and page.connected
+                    else ACTIONS[op]
+                )
+                self.primary.set_label(title)
+                self.primary.set_sensitive(pair not in self.busy)
+                describe(self.primary, f"{title} · {vm['name']} on {pair[0]}")
+                self.primary.show()
+        else:
+            self.header.set_title(
+                self.ssh_title or self.host_view or "Virtual Machines"
+            )
+            self.header.set_subtitle(None)
+
+    def primary_action(self):
+        if not self.selected:
+            return
+        vm = self.vm(*self.selected)
+        if not vm:
+            return
+        if self.primary.get_label() == "Full Screen":
+            return self.fullscreen_toggle()
+        op = {"Stopped": "start", "Paused": "resume", "Running": "console"}.get(
+            vm["state"]
+        )
+        if op:
+            self.dispatch(op, self.selected)
+
+    def dispatch(self, op, pair):
+        if not pair or pair in self.busy or not services.permitted(self.vm(*pair), op):
+            return
+        self.safe(lambda: self.vm_action(op, pair))
+
+    def branch(self, tree, it, path, collapsed):
+        if self.refreshing_tree or self.search.get_text():
+            return
+        key = tree.get_model()[it][1] or "favorites"
+        if collapsed:
+            self.collapsed.add(key)
+        else:
+            self.collapsed.discard(key)
+
+    def sync_selection(self):
+        selection = self.tree.get_selection()
+        selection.unselect_all()
+
+        def match(m, path, it):
+            _, h, kind, uid = m[it]
+            if (self.selected and kind == "vm" and (h, uid) == self.selected) or (
+                not self.selected
+                and (
+                    (kind == "host" and h == self.host_view)
+                    or (kind == "home" and not self.host_view)
+                )
+            ):
+                selection.select_iter(it)
+                return True
+
+        self.tree.get_model().foreach(match)
+
+    def rebuild(self):
+        query = self.search.get_text().casefold().strip()
+        favorites = store.get("favorites", [])
+        rows = [(None, "Overview", "", "home", "")]
+        groups = []
+        starred = []
+        for h in self.hosts:
+            data = self.info.get(h)
+            online = isinstance(data, dict)
+            name = "Local Computer" if h == "local" else h
+            children = []
+            if online:
+                for v in sorted(data["vms"], key=lambda x: x["name"].casefold()):
+                    if (
+                        query
+                        not in (v["name"] + " " + name + " " + v["state"]).casefold()
+                    ):
+                        continue
+                    row = (h, v["name"] + "   ·   " + v["state"], h, "vm", v["uuid"])
+                    children.append(row)
+                    if [h, v["uuid"]] in favorites or [h, v["name"]] in favorites:
+                        starred.append(
+                            ("@star", v["name"] + "   ·   " + h, h, "vm", v["uuid"])
+                        )
+            if not query or children or query in name.casefold():
+                groups.append(
+                    (
+                        None,
+                        name
+                        + (
+                            ""
+                            if online
+                            else "   ·   "
+                            + (
+                                "Offline"
+                                if data or h in self.offline
+                                else "Connecting…"
+                            )
+                        ),
+                        h,
+                        "host",
+                        "",
+                    )
+                )
+                groups.extend(children)
+        if starred:
+            rows.extend([(None, "Favorites", "", "favorites", ""), *starred])
+        rows.extend(groups)
+        if query and not groups:
+            rows.append((None, "No matching machines", "", "empty", ""))
+        if rows != self.tree_signature:
+            self.tree_signature = rows
+            self.refreshing_tree = True
+            adj = self.tree.get_property("vadjustment")
+            y = adj.get_value() if adj else 0
+            model = self.tree.get_model()
+            model.clear()
+            parents = {}
+            for parent, name, h, kind, uid in rows:
+                it = model.append(parents.get(parent), [name, h, kind, uid])
+                if kind in ("host", "favorites"):
+                    parents[h or "@star"] = it
+            for key, it in parents.items():
+                if (
+                    query
+                    or (key if key != "@star" else "favorites") not in self.collapsed
+                ):
+                    self.tree.expand_row(model.get_path(it), False)
+            self.refreshing_tree = False
+            self.sync_selection()
+            if adj and not query:
+                GLib.idle_add(adj.set_value, y)
+        self.enable()
+        self.dashboard()
+        for pair, page in self.tabs.items():
+            vm = self.vm(*pair)
+            if vm and vm["name"] != page.name_:
+                page.name_ = vm["name"]
+                page.heading.set_text(page.name_)
+                title = page.name_ + " · " + pair[0]
+                page.tab_label.set_text(title)
+                describe(page.close_button, "Close " + title)
+            page.summary.set_text(
+                self.describe(vm, pair[0])
+                if vm
+                else "Machine unavailable. Reconnect or refresh this host."
+            )
+            page.chart.sample(vm)
+            page.perf.set_text(self.stats(vm) if vm else "Unavailable")
+            page.settings.set_sensitive(services.permitted(vm, "settings"))
+            page.settings.set_tooltip_text(
+                "Machine Settings"
+                if services.permitted(vm, "settings")
+                else "Shut down this machine before changing hardware."
+            )
+            for op, w in page.controls.items():
+                w.set_sensitive(services.permitted(vm, op))
+
+    def clicked(self, tree, event):
+        if event.button != 3:
+            return False
+        hit = tree.get_path_at_pos(int(event.x), int(event.y))
+        if not hit:
+            return True
+        _, h, kind, uid = tree.get_model()[hit[0]]
+        if kind != "vm":
+            return True
+        pair = (h, uid)
+        menu, items = machine_menu(pair, self.dispatch, self.toggle)
+        for op, w in items.items():
+            w.set_sensitive(
+                services.permitted(self.vm(*pair), op) and pair not in self.busy
+            )
+        menu.popup_at_pointer(event)
+        return True
+
+    def toggle(self, key, pair):
+        if not pair:
+            return
+        vm = self.vm(*pair)
+        if not vm:
+            return
+        items = store.get(key, [])
+        candidates = [list(pair), [pair[0], vm["name"]]]
+        if any(c in items for c in candidates):
+            items = [i for i in items if i not in candidates]
+        else:
+            items.append(list(pair))
+        store.put(key, items)
+        self.rebuild()
+
+    def activate(self, tree, path, column):
+        _, h, kind, uid = tree.get_model()[path]
+        if kind == "vm":
+            self.open_vm(h, uid)
+        elif kind in ("host", "home"):
+            self.host_view = h or None
+            if h:
+                self.host = h
+            self.pages.set_current_page(0)
+            self.selected = None
+            self.dashboard()
+            self.enable()
+            self.sync_selection()
+        if self.compact:
+            self.nav.hide()
+
+    def switched(self, tabs, page, index):
+        self.ssh_title = getattr(page, "ssh_title", None)
+        self.selected = getattr(page, "pair", None)
+        if self.selected:
+            self.host = self.selected[0]
+        elif index == 0 and self.host_view:
+            self.host = self.host_view
+        self.sync_selection()
+        self.enable()
+
+
+def ancestors(w):
+    while w:
+        yield w
+        w = w.get_parent()

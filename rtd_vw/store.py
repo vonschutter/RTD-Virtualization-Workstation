@@ -1,0 +1,108 @@
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import time
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+from . import transport
+
+ROOT = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "rtd-vw"
+SCRIPTS = ROOT / "scripts"
+PROFILES = ROOT / "profiles"
+
+
+@contextmanager
+def db():
+    for path in (ROOT, SCRIPTS, PROFILES):
+        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with closing(sqlite3.connect(ROOT / "history.db", timeout=10)) as c, c:
+        c.row_factory = sqlite3.Row
+        c.executescript("""create table if not exists prefs(k text primary key,v text);
+        create table if not exists tasks(id integer primary key,started real,updated real,host text,label text,state text,detail text,job text,uri text);
+        create table if not exists hosts(name text primary key,uri text);
+        insert or ignore into hosts values('local','qemu:///system');""")
+        yield c
+
+
+def get(key, default=None):
+    with db() as c:
+        row = c.execute("select v from prefs where k=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else default
+
+
+def put(key, value):
+    with db() as c:
+        c.execute("insert or replace into prefs values(?,?)", (key, json.dumps(value)))
+
+
+def hosts():
+    with db() as c:
+        return dict(c.execute("select * from hosts"))
+
+
+def add(name, uri):
+    if not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", name):
+        raise ValueError("Invalid host alias")
+    transport.address(uri)
+    with db() as c:
+        c.execute("insert into hosts values(?,?)", (name, uri))
+
+
+def start(host, label, job=None):
+    now = time.time()
+    uri = hosts()[host]
+    with db() as c:
+        return c.execute(
+            "insert into tasks(started,updated,host,label,state,detail,job,uri) values(?,?,?,?,?,?,?,?)",
+            (now, now, host, label, "running", "Starting", job, uri),
+        ).lastrowid
+
+
+def finish(i, state, detail, updated=None):
+    with db() as c:
+        c.execute(
+            "update tasks set updated=?,state=?,detail=? where id=?",
+            (updated or time.time(), state, detail, i),
+        )
+
+
+def tasks(i=None):
+    with db() as c:
+        rows = c.execute(
+            "select * from tasks order by id desc limit 200"
+            if i is None
+            else "select * from tasks where id=?",
+            () if i is None else (i,),
+        )
+        return [dict(row) for row in rows]
+
+
+def sync():
+    with db() as c:
+        rows = c.execute(
+            "select * from tasks where job is not null and state in ('running','unconfirmed')"
+        ).fetchall()
+    for row in rows:
+        try:
+            lines = transport.events(row["uri"], row["job"])
+        except (OSError, ValueError, subprocess.SubprocessError):
+            if not row["detail"].endswith("Unable to poll target; reconnecting"):
+                finish(
+                    row["id"],
+                    row["state"],
+                    row["detail"] + "\nUnable to poll target; reconnecting",
+                )
+            continue
+        if lines:
+            finish(
+                row["id"],
+                lines[-1][1],
+                "\n".join(
+                    time.strftime("%H:%M:%S", time.localtime(t)) + "  " + msg
+                    for t, state, msg in lines
+                ),
+                updated=lines[-1][0],
+            )
