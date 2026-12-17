@@ -8,7 +8,23 @@ Experimental native Linux manager for local and SSH-connected KVM/QEMU. The GTK 
 
 ## Install for GNOME or KDE
 
-From the checkout on an x86-64 Debian/Ubuntu, Fedora or openSUSE/SUSE system, run:
+On x86-64 Debian/Ubuntu, Fedora or openSUSE/SUSE, choose **one** of these commands. Only run a downloaded script if you trust its source.
+
+**With curl:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/vonschutter/RTD-Virtualization-Workstation/master/install.sh | bash
+```
+
+**With wget:**
+
+```bash
+wget -qO- https://raw.githubusercontent.com/vonschutter/RTD-Virtualization-Workstation/master/install.sh | bash
+```
+
+Both commands work without an existing checkout. The script uses sudo when needed, installs Git and CA certificates if Git is missing, shallow-clones the master branch into a private temporary directory, runs the installer, then removes the checkout on success or failure. You can also download the script, inspect it and run `bash install.sh`.
+
+**From an existing checkout** (uses your local files without cloning):
 
 ```bash
 sudo ./install.sh

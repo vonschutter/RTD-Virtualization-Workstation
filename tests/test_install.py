@@ -2,6 +2,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 
 def test_staged_install_and_upgrade(tmp_path):
     checkout = Path(__file__).resolve().parents[1]
@@ -136,3 +138,125 @@ def test_ubuntu_cd_key_fingerprint():
         for line in result.stdout.splitlines()
         if line.startswith("fpr:")
     ] == ["843938DF228D22F7B3742BC0D94AA3F0EFE21092"]
+
+
+def test_stream_and_download_clone_current_sources(tmp_path):
+    import shutil
+
+    checkout = Path(__file__).resolve().parents[1]
+    mirror = tmp_path / "test mirror"
+    mirror.mkdir()
+    env = dict(
+        os.environ,
+        HOME=str(tmp_path),
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_ALLOW_PROTOCOL="file",
+        GIT_CONFIG_GLOBAL=os.devnull,
+    )
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=mirror, env=env)
+
+    git("init", "-q", "-b", "master")
+    # Use the working files, including changes not published to GitHub.
+    for name in (
+        ".gitignore",
+        "README.md",
+        "install.sh",
+        "rtd-workstation",
+        "rtd-vw.desktop",
+        "profile.schema.json",
+        "pyproject.toml",
+    ):
+        shutil.copy2(checkout / name, mirror / name)
+    for name in ("rtd_vw", "packaging", "examples", "tools", "tests", "docs", "image"):
+        shutil.copytree(
+            checkout / name, mirror / name, ignore=shutil.ignore_patterns("__pycache__")
+        )
+    git("add", ".")
+    git(
+        "-c",
+        "user.name=Installer Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "fixture",
+    )
+    scratch = tmp_path / "temporary files"
+    scratch.mkdir()
+    env.update(
+        TMPDIR=str(scratch),
+        GIT_CONFIG_COUNT="1",
+        GIT_CONFIG_KEY_0=f"url.{mirror.as_uri()}.insteadOf",
+        GIT_CONFIG_VALUE_0="https://github.com/vonschutter/RTD-Virtualization-Workstation.git",
+    )
+    downloaded = tmp_path / "download.sh"
+    shutil.copy2(checkout / "install.sh", downloaded)
+    for mode in ("pipe", "file"):
+        stage = tmp_path / mode
+        cmd = ["bash"] if mode == "pipe" else ["bash", str(downloaded)]
+        subprocess.run(
+            cmd,
+            input=downloaded.read_bytes() if mode == "pipe" else None,
+            cwd=tmp_path,
+            env=dict(env, DESTDIR=str(stage)),
+            check=True,
+        )
+        assert (stage / "usr/local/share/applications/rtd-vw.desktop").is_file()
+        assert not list(scratch.iterdir())
+
+    env["GIT_CONFIG_KEY_0"] = f"url.{(tmp_path / 'missing').as_uri()}.insteadOf"
+    result = subprocess.run(
+        ["bash"],
+        input=downloaded.read_bytes(),
+        cwd=tmp_path,
+        env=dict(env, DESTDIR=str(tmp_path / "failed")),
+        check=False,
+    )
+    assert result.returncode != 0 and not list(scratch.iterdir())
+
+
+@pytest.mark.parametrize("manager", ["apt-get", "dnf", "zypper"])
+def test_bootstrap_installs_git_and_propagates_child_failure(tmp_path, manager):
+    checkout = Path(__file__).resolve().parents[1]
+    script = (checkout / "install.sh").read_bytes()
+    directory = tmp_path / manager
+    directory.mkdir()
+    for tool in ("mktemp", "rm", "mkdir", "chmod", "cp"):
+        (directory / tool).symlink_to("/usr/bin/" + tool)
+
+    def executable(name, text):
+        path = directory / name
+        path.write_text("#!/bin/bash\nset -eu\n" + text)
+        path.chmod(0o755)
+
+    executable("sudo", 'shift; exec "$@"')
+    executable(
+        manager,
+        """echo "$*" >> actions
+if [[ $* == *install* ]]; then cp mock-git git; fi
+""",
+    )
+    executable(
+        "mock-git",
+        """dest=${!#}
+mkdir -p "$dest/packaging" "$dest/rtd_vw"
+: > "$dest/packaging/prerequisites.sh"
+: > "$dest/rtd_vw/__main__.py"
+echo 'exit 37' > "$dest/install.sh"
+""",
+    )
+    result = subprocess.run(
+        ["/bin/bash"],
+        input=script,
+        cwd=directory,
+        env={"PATH": str(directory), "TMPDIR": str(directory)},
+        check=False,
+    )
+    assert result.returncode == 37
+    actions = (directory / "actions").read_text()
+    assert "git" in actions and "ca-certificates" in actions
+    assert not list(directory.glob("rtd-workstation.*"))
