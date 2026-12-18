@@ -16,6 +16,8 @@ rtd-workstation = "rtd_vw.desktop:main"
 [tool.setuptools.package-data]
 rtd_vw = ["ssh-strict","*.css"]
 [tool.setuptools.data-files]
+"share/doc/rtd-vw" = ["HELP.md"]
+"share/doc/rtd-vw/docs" = ["docs/*.png"]
 "share/applications" = ["rtd-vw.desktop"]
 
 [tool.setuptools]

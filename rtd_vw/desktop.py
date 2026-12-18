@@ -1373,11 +1373,15 @@ class Window(Navigation, Gtk.Window):
         defaults.preferences(self)
 
     def help(self):
-        document(
-            self,
-            "Getting started",
-            "Select a host or machine in the sidebar. Use Machine Actions for power, snapshots and cloning.\n\nAdd host uses a verified SSH alias or user@hostname. Configure known_hosts first.\nChoose New Virtual Machine for automatic setup or interactive ISO boot. Set defaults in Preferences. Use Create Template in the menu, then Deploy Template on the overview.\nUse Ubuntu Server 24.04, an active storage pool and a network with internet access.\nSelect a task to inspect installation events.\n\nIn a SPICE console, open Console Options for clipboard, USB, sound and extra monitors. Clipboard and automatic monitor configuration require the SPICE guest agent in a graphical session.\n\nThis experimental build is for disposable guests only.",
-        )
+        from .help_viewer import Guide
+
+        def open_guide():
+            if getattr(self, "guide", None) is None:
+                self.guide = Guide(self)
+                self.guide.connect("destroy", lambda *_: setattr(self, "guide", None))
+            self.guide.present()
+
+        self.safe(open_guide)
 
 
 def main():

@@ -356,3 +356,32 @@ def test_preferences_separate_password_from_global_defaults(workstation, monkeyp
     assert secrets == {"guest": "temporary-test-secret"}
     assert "temporary-test-secret" not in str(prefs)
     assert prefs["account"]["username"] == "tester" and prefs["sizes"]["M"][0] == 6
+
+
+def test_offline_help_and_search(workstation, monkeypatch):
+    from types import SimpleNamespace
+    from rtd_vw.widgets import Gdk, Gtk
+    from rtd_vw import help_viewer
+
+    window = workstation
+    window.help()
+    guide = window.guide
+    assert not guide.get_modal()
+    assert window.key_pressed(window, SimpleNamespace(keyval=Gdk.KEY_F1, state=0))
+    assert window.guide is guide
+    assert guide.index.get_selected_row().topic[0] == "Start here"
+    guide.search.set_text("DEPLOY template")
+    assert guide.index.get_selected_row().topic[0] == "Deploy a template or clone"
+    preview = next(w for w in guide.page.get_children() if isinstance(w, Gtk.Button))
+    opened = []
+    monkeypatch.setattr(Gtk.Dialog, "run", lambda d: opened.append(d.get_title()))
+    preview.clicked()
+    assert opened and "Deployment" in opened[0]
+    guide.search.set_text("no-such-topic")
+    assert not guide.index.get_children()
+    assert guide.page.get_children()[0].get_text() == "No matching topics"
+    assert guide.key_pressed(guide, SimpleNamespace(keyval=Gdk.KEY_Escape, state=0))
+    assert len(guide.index.get_children()) == len(guide.topics)
+    assert help_viewer.inline("**A & B** <tag>") == "<b>A &amp; B</b> &lt;tag&gt;"
+    guide.destroy()
+    assert window.guide is None

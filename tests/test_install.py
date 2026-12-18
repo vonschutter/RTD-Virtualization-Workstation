@@ -23,6 +23,8 @@ def test_staged_install_and_upgrade(tmp_path):
             "Exec=/opt/rtd-virtualization-workstation/rtd-workstation\n"
             in menu.read_text()
         )
+        assert (app / "HELP.md").read_bytes() == (checkout / "HELP.md").read_bytes()
+        assert (app / "docs/desktop.png").is_file()
         assert (app / "rtd_vw/console.py").read_bytes() == (
             checkout / "rtd_vw/console.py"
         ).read_bytes()
@@ -168,6 +170,7 @@ def test_stream_and_download_clone_current_sources(tmp_path):
     for name in (
         ".gitignore",
         "README.md",
+        "HELP.md",
         "install.sh",
         "rtd-workstation",
         "rtd-vw.desktop",
@@ -301,3 +304,17 @@ if [[ $1 == -I ]]; then exit "$PROBE_STATUS"; fi
         [launcher], cwd=tmp_path, env=dict(env, PROBE_STATUS="0"), check=True
     )
     assert calls.read_text().splitlines()[-3:] == ["-I -", "-I -", "-P -m rtd_vw"]
+
+
+def test_guide_topics_and_local_screenshots():
+    import re
+
+    root = Path(__file__).resolve().parents[1]
+    source = (root / "HELP.md").read_text()
+    topics = re.findall(r"^## (.+)$", source, re.MULTILINE)
+    assert len(topics) == len(set(topics)) and "Start here" in topics
+    images = re.findall(r"^!\[[^]]+\]\((.+)\)$", source, re.MULTILINE)
+    assert images
+    for name in images:
+        assert re.fullmatch(r"docs/[\w-]+\.png", name)
+        assert (root / name).read_bytes().startswith(b"\x89PNG")

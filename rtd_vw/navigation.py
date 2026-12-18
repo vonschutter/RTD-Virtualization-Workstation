@@ -177,7 +177,7 @@ class Navigation:
         document(
             self,
             "Keyboard Shortcuts",
-            "Ctrl+N    New virtual machine\nCtrl+F    Search inventory\nCtrl+W    Close tab\nCtrl+Page Up / Down    Switch tabs\nF5    Refresh\nF8    Activity\nF9    Sidebar\nF11    Full screen\n\nRelease guest input with Ctrl+Alt before using workstation shortcuts.",
+            "F1    Workstation Help\nCtrl+N    New virtual machine\nCtrl+F    Search inventory\nCtrl+W    Close tab\nCtrl+Page Up / Down    Switch tabs\nF5    Refresh\nF8    Activity\nF9    Sidebar\nF11    Full screen\n\nRelease guest input with Ctrl+Alt before using workstation shortcuts.",
         )
 
     def key_pressed(self, widget, event):
@@ -199,6 +199,8 @@ class Navigation:
             self.pages.prev_page()
         elif ctrl and key == Gdk.KEY_Page_Down:
             self.pages.next_page()
+        elif key == Gdk.KEY_F1:
+            self.help()
         elif key == Gdk.KEY_F5:
             self.refresh()
         elif key == Gdk.KEY_F8:

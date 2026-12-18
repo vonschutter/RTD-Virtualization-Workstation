@@ -6,6 +6,12 @@ Experimental native Linux manager for local and SSH-connected KVM/QEMU. The GTK 
 
 [Overview](docs/desktop.png) · [Machine workspace](docs/machine.png) · [Setup assistant](docs/new-machine.png) — screenshots use a sample inventory.
 
+## Workstation Help
+
+Open **☰ → Help** or press **F1** outside a guest display or terminal. The [illustrated user guide](HELP.md) works offline and stays open alongside the workstation. Press **Ctrl+F** to search across topics, then select a result. Click a screenshot to inspect it at full size. **Escape** clears the search or closes the guide.
+
+[Preview the Help window](docs/help.png) · [Install Ubuntu](HELP.md#install-ubuntu-automatically) · [Deploy a template](HELP.md#deploy-a-template-or-clone) · [Troubleshooting](HELP.md#troubleshoot-common-problems)
+
 ## Install for GNOME or KDE
 
 On x86-64 Debian/Ubuntu, Fedora or openSUSE/SUSE, choose **one** of these commands. Only run a downloaded script if you trust its source.
