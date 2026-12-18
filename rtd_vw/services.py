@@ -1,3 +1,5 @@
+"""Share inventory and checked machine operations between the desktop and CLI."""
+
 import re
 import secrets
 import subprocess
@@ -29,6 +31,36 @@ POWER = {
 }
 
 
+def attributes(xml, name):
+    root = ET.fromstring(xml)
+    match = re.fullmatch(
+        r"RTD:(server|vdi):([a-z]+):(building|manual|ready)", root.findtext("title", "")
+    )
+    if match:
+        return dict(template_role=match[1], os=match[2], template_stage=match[3])
+    identity = root.find("./metadata/{*}libosinfo/{*}os")
+    hint = (
+        (identity.get("id", "") if identity is not None else "") + " " + name
+    ).lower()
+    for family in (
+        "opensuse",
+        "sles",
+        "ubuntu",
+        "debian",
+        "fedora",
+        "windows",
+        "centos",
+        "rocky",
+        "almalinux",
+        "rhel",
+        "archlinux",
+        "freebsd",
+    ):
+        if family in hint:
+            return dict(os=family)
+    return dict(os="windows" if re.search(r"\bwin\d", hint) else "unknown")
+
+
 def inventory(uri):
     with closing(transport.connect(uri)) as conn:
         info = conn.getInfo()
@@ -47,6 +79,7 @@ def inventory(uri):
             data["vms"].append(
                 dict(
                     name=d.name(),
+                    **attributes(d.XMLDesc(0), d.name()),
                     uuid=d.UUIDString(),
                     state=STATES[state],
                     cpu=cpu,
@@ -99,7 +132,14 @@ def track(host, label, fn):
 
 
 def submit(
-    p, trust=False, download=False, reviewed=None, rerun=False, expected_uuid=None
+    p,
+    trust=False,
+    download=False,
+    reviewed=None,
+    rerun=False,
+    expected_uuid=None,
+    override=None,
+    commands="",
 ):
     uri = store.hosts()[p.host]
     if rerun:
@@ -118,7 +158,9 @@ def submit(
     elif download:
         data = p.model_dump() | dict(id=secrets.token_hex(16), download=True)
     else:
-        data = providers.plan(p, store.SCRIPTS, trust)
+        data = providers.plan(
+            p, store.SCRIPTS, trust, override=override, commands=commands
+        )
     if reviewed is not None and reviewed != data["post_install"]:
         raise ValueError("Script changed after review; please review again")
     i = store.start(
@@ -164,7 +206,10 @@ ALLOWED_STATES = {
 
 def permitted(vm, op):
     return bool(
-        vm and vm["state"] in ALLOWED_STATES.get(op, ()) and vm.get("writable", True)
+        vm
+        and not (op == "clone" and vm.get("template_stage") == "building")
+        and vm["state"] in ALLOWED_STATES.get(op, ())
+        and vm.get("writable", True)
     )
 
 
@@ -207,6 +252,40 @@ def valid(name):
     return name
 
 
+def prepare_clone(conn, source, clone, size):
+    xml = clone.XMLDesc(0)
+    root = ET.fromstring(xml)
+    marked = attributes(xml, clone.name()).get("template_stage")
+    if source.UUIDString() == clone.UUIDString() or clone.isActive():
+        raise ValueError("Expected an independent stopped clone")
+    if marked:
+        root.remove(root.find("title"))
+    if size:
+        from .hardware import resize
+
+        cpu, ram, disk = size
+        resize(root, cpu, ram)
+        boot = root.find("./devices/disk[@device='disk']")
+        if (
+            boot is None
+            or boot.find("readonly") is not None
+            or boot.find("shareable") is not None
+        ):
+            raise ValueError("Clone needs a writable, private boot disk")
+        paths = "./devices/disk[@device='disk']/source"
+        path = boot.find("source").get("file")
+        if not path or any(
+            n.get("file") == path
+            for n in ET.fromstring(source.XMLDesc(0)).findall(paths)
+        ):
+            raise ValueError("Cannot grow an unmanaged or shared disk")
+        volume = conn.storageVolLookupByPath(path)
+        if volume.info()[1] < disk * 2**30:
+            volume.resize(disk * 2**30, 0)
+    if size or marked:
+        conn.defineXML(ET.tostring(root, encoding="unicode"))
+
+
 def action(host, name, op, value=None, *, uuid=None):
     uri = store.hosts()[host]
 
@@ -239,7 +318,9 @@ def action(host, name, op, value=None, *, uuid=None):
             elif op == "clone":
                 if d.isActive():
                     raise ValueError("Shut down the source first")
-                new, custom = value
+                new, custom, *sizes = value
+                if attributes(d.XMLDesc(0), name).get("template_stage") == "building":
+                    raise ValueError("Template has not finished installation")
                 valid(new)
                 args = [
                     "virt-clone",
@@ -257,6 +338,14 @@ def action(host, name, op, value=None, *, uuid=None):
                     raise RuntimeError(
                         "Clone failed; check source disks and available space"
                     )
+                try:
+                    prepare_clone(
+                        c, d, c.lookupByName(new), sizes[0] if sizes else None
+                    )
+                except Exception as exc:
+                    raise RuntimeError(
+                        f"Clone {new} exists but setup failed: {exc}"
+                    ) from exc
                 if custom == "agent":
                     job = secrets.token_hex(16)
                     task = store.start(host, "Personalize " + new, job)

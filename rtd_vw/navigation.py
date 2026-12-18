@@ -97,6 +97,8 @@ class Navigation:
             "open-menu-symbolic",
             [
                 ("New Virtual Machine…", self.new),
+                ("Create Template…", self.new_template),
+                ("Deploy Template…", self.deploy_template),
                 ("Add Host…", self.add_host),
                 ("Open Profile…", self.profiles),
                 ("Import Profile…", lambda: self.safe(self.import_profile)),
@@ -115,7 +117,7 @@ class Navigation:
                     "About",
                     lambda: message(
                         self,
-                        "RTD Virtualization Workstation · 0.3.0\nExperimental KVM workstation",
+                        "RTD Virtualization Workstation · 0.4.0\nExperimental KVM workstation",
                     ),
                 ),
                 ("Quit", self.close),
@@ -311,6 +313,8 @@ class Navigation:
         rows = [(None, "Overview", "", "home", "")]
         groups = []
         starred = []
+        templates = []
+        marked = store.get("templates", [])
         for h in self.hosts:
             data = self.info.get(h)
             online = isinstance(data, dict)
@@ -318,12 +322,33 @@ class Navigation:
             children = []
             if online:
                 for v in sorted(data["vms"], key=lambda x: x["name"].casefold()):
+                    v["is_template"] = bool(
+                        v.get("template_role") not in (None, "none")
+                        or v["name"].lower().startswith("template")
+                        or [h, v["uuid"]] in marked
+                        or [h, v["name"]] in marked
+                    )
                     if (
                         query
                         not in (v["name"] + " " + name + " " + v["state"]).casefold()
                     ):
                         continue
                     row = (h, v["name"] + "   ·   " + v["state"], h, "vm", v["uuid"])
+                    if v["is_template"]:
+                        templates.append(
+                            (
+                                "@templates",
+                                v["name"]
+                                + " · "
+                                + h
+                                + " · "
+                                + v.get("template_stage", v["state"]),
+                                h,
+                                "vm",
+                                v["uuid"],
+                            )
+                        )
+                        continue
                     children.append(row)
                     if [h, v["uuid"]] in favorites or [h, v["name"]] in favorites:
                         starred.append(
@@ -353,7 +378,11 @@ class Navigation:
         if starred:
             rows.extend([(None, "Favorites", "", "favorites", ""), *starred])
         rows.extend(groups)
-        if query and not groups:
+        if templates or not query:
+            rows.extend(
+                [(None, "Templates", "@templates", "templates", ""), *templates]
+            )
+        if query and not groups and not templates:
             rows.append((None, "No matching machines", "", "empty", ""))
         if rows != self.tree_signature:
             self.tree_signature = rows
@@ -365,7 +394,7 @@ class Navigation:
             parents = {}
             for parent, name, h, kind, uid in rows:
                 it = model.append(parents.get(parent), [name, h, kind, uid])
-                if kind in ("host", "favorites"):
+                if kind in ("host", "favorites", "templates"):
                     parents[h or "@star"] = it
             for key, it in parents.items():
                 if (
@@ -440,6 +469,8 @@ class Navigation:
         _, h, kind, uid = tree.get_model()[path]
         if kind == "vm":
             self.open_vm(h, uid)
+        elif kind == "templates":
+            self.deploy_template()
         elif kind in ("host", "home"):
             self.host_view = h or None
             if h:

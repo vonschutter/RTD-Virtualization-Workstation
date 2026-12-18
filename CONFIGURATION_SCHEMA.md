@@ -6,16 +6,22 @@ See [Ubuntu example](examples/ubuntu-dev.yaml), [Debian override](examples/debia
 
 |Fields|Meaning|
 |---|---|
-|schema_version, name, password_ref|Required: integer 1, DNS host label (also guest hostname), keyring://rtd/NAME. Keyring service rtd-vw, account NAME.|
+|schema_version, name, password_ref|Required: integer 1 and DNS host label (also guest hostname). Optional password reference defaults to keyring://rtd/guest; ignored for manual boot. Keyring service rtd-vw, account NAME.|
+|template_role|none (regular VM), server or vdi. Templates cannot autostart. See [server example](examples/server-template.yaml).|
+|install_mode|auto (default) or manual. [Interactive boot](examples/interactive.yaml) excludes post-install jobs and baseline snapshots.|
+|ssh_keys|List of OpenSSH public keys for built-in Linux installations. Never supply private keys.|
+|devices|Additional hardware list: each entry has kind and optionally a string value. disk requires GiB as a string, network/bridge require a name. user, sound, rng, watchdog and controller have no value.|
 |host, description, autostart|Inventory alias (default local), optional domain description, libvirt autostart.|
-|distribution, version, media, sha256|Quote the release string. Use official for the signed catalog, otherwise an absolute target .iso path or HTTPS .iso URL plus a trusted 64-digit SHA-256. No embedded URL credentials.|
+|distribution, version, media, sha256|Quote the release string. Use official for the signed catalog or pinned vendor build, otherwise an absolute target .iso path or HTTPS .iso URL plus a trusted 64-digit SHA-256. No embedded URL credentials.|
 |sockets, cores, threads, cpu, memory_mib|Topology multiplies to vCPU count; host-passthrough by default.|
-|pool, disk_gib, format, bus|One new managed disk. QCOW2 for internal snapshots.|
+|pool, disk_gib, format, bus|Primary managed disk. QCOW2 for internal snapshots.|
 |network_type, network, nic|network = libvirt network, bridge = host bridge, user = unprivileged user networking (source ignored).|
 |monitors|Integer 1–4, default 1. More than one requires SPICE and configures Virtio video outputs.|
 |firmware, tpm, display|bios, uefi or secure; optional emulator TPM; spice or vnc through libvirt graphics sockets.|
-|username, timezone, locale, keyboard, packages|Non-root user, IANA zone, installer locale, keyboard layout, array of package names. Explicit localization/packages for Ubuntu, Debian and Fedora.|
+|username, timezone, locale, keyboard, packages|Non-root user, IANA zone, installer locale, keyboard layout, array of package names. Package names apply to Linux; Windows locale and time zone support depends on media and mappings.|
 |post_install, baseline_snapshot|Ordered guest jobs; optional snapshot named baseline after all jobs pass.|
+
+Sizes expand to numeric hardware values. Desktop preferences, one-off answers and inline commands are not embedded in YAML.
 
 A child may specify `extends: base.yaml` in the same directory. Parent files must independently validate. The child replaces whole fields including arrays. Cycles, parent symlinks and path traversal are rejected. Saving via the GUI flattens inheritance.
 

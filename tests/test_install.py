@@ -1,3 +1,5 @@
+"""Stage local and streamed installs to check packaging without changing the host."""
+
 import os
 import subprocess
 from pathlib import Path
@@ -12,7 +14,11 @@ def test_staged_install_and_upgrade(tmp_path):
     app = stage / "opt/rtd-virtualization-workstation"
     menu = stage / "usr/local/share/applications/rtd-vw.desktop"
     for attempt in range(2):
-        subprocess.run([checkout / "install.sh"], cwd=tmp_path, env=env, check=True)
+        log = subprocess.check_output(
+            [checkout / "install.sh"], cwd=tmp_path, env=env, text=True
+        )
+        assert "Remaining:" in log and "100%  Complete" in log
+        assert "Install packages" not in log
         assert (
             "Exec=/opt/rtd-virtualization-workstation/rtd-workstation\n"
             in menu.read_text()

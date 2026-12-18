@@ -1,8 +1,13 @@
+"""Build installer inputs at submission time so secrets stay out of profiles."""
+
+import base64
 import secrets
 import subprocess
 
 import keyring
 import yaml
+
+from . import answers
 
 
 def password(ref):
@@ -29,6 +34,16 @@ def packages(p):
     return sorted(
         set(
             ["qemu-guest-agent", *p.packages]
+            + (
+                ["ubuntu-desktop"]
+                if p.template_role == "vdi" and p.distribution == "ubuntu"
+                else []
+            )
+            + (
+                ["task-gnome-desktop"]
+                if p.template_role == "vdi" and p.distribution == "debian"
+                else []
+            )
             + (["spice-vdagent"] if p.display == "spice" else [])
             + (
                 ["ansible"]
@@ -58,6 +73,12 @@ def ubuntu(p, secret=None):
             ]
         },
     )
+    if any(d.kind == "disk" for d in p.devices):
+        install["storage"]["layout"]["match"] = {
+            "path": "/dev/vda" if p.bus == "virtio" else "/dev/sda"
+        }
+    if p.ssh_keys:
+        install["ssh"]["authorized-keys"] = p.ssh_keys
     return "#cloud-config\n" + yaml.safe_dump({"autoinstall": install}, sort_keys=False)
 
 
@@ -78,21 +99,55 @@ def script_jobs(p, scripts, trust=False):
     return jobs
 
 
-def plan(p, scripts, trust=False):
+def plan(p, scripts, trust=False, override=None, commands=""):
     jobs = script_jobs(p, scripts, trust)
-    secret = password(p.password_ref)
+    if (override or commands) and not trust:
+        raise ValueError("Review and trust the custom installation content first")
     data = p.model_dump() | {"post_install": jobs, "id": secrets.token_hex(16)}
-    if p.distribution == "ubuntu":
-        data["seed"] = ubuntu(p, secret)
-    elif p.distribution in RENDERERS:
-        data["answer"] = RENDERERS[p.distribution](p, secret)
+    if p.install_mode == "manual":
+        return data
+    if commands.strip() and not override:
+        jobs.insert(0, command_job(p, commands))
+    if override is not None:
+        if not override.strip() or len(override.encode()) > 1024 * 1024:
+            raise ValueError("Provide a nonempty answer file up to 1 MiB")
+        document = override
+        data["custom_answer"] = True
     else:
-        data["password"] = secret
+        document = RENDERERS[p.distribution](p, password(p.password_ref))
+    data["answer_name"] = answers.filename(p)
+    data["seed" if p.distribution == "ubuntu" else "answer"] = document
     return data
+
+
+def command_job(p, text):
+    if len(text.encode()) > 24576 or "\0" in text:
+        raise ValueError(
+            "Provide up to 24 KiB of post-install commands without NUL characters."
+        )
+    return dict(
+        name="Initial setup",
+        type="powershell" if p.distribution == "windows" else "bash",
+        content=text,
+        source="Preferences",
+        timeout_seconds=1800,
+        retries=0,
+    )
 
 
 def debian(p, secret=None):
     """Debian Installer reads /preseed.cfg automatically from the initrd."""
+    late = "touch /target/etc/rtd-installed"
+    if p.ssh_keys:
+        encoded = base64.b64encode(("\n".join(p.ssh_keys) + "\n").encode()).decode()
+        directory = f"/home/{p.username}/.ssh"
+        late += f"; in-target sh -c 'mkdir -p {directory}; echo {encoded} | base64 -d > {directory}/authorized_keys; chown -R {p.username} {directory}; chmod 700 {directory}; chmod 600 {directory}/authorized_keys'"
+    disk = "vda" if p.bus == "virtio" else "sda"
+    partition = (
+        f"d-i partman-auto/disk string /dev/{disk}"
+        if any(d.kind == "disk" for d in p.devices)
+        else ""
+    )
     return f"""d-i debian-installer/locale string {p.locale}
 d-i keyboard-configuration/xkb-keymap select {p.keyboard}
 d-i netcfg/choose_interface select auto
@@ -109,6 +164,7 @@ d-i passwd/username string {p.username}
 d-i passwd/user-password-crypted password {password_hash(secret)}
 d-i clock-setup/utc boolean true
 d-i time/zone string {p.timezone}
+{partition}
 d-i partman-auto/method string regular
 d-i partman-auto/choose_recipe select atomic
 d-i partman-partitioning/confirm_write_new_label boolean true
@@ -123,12 +179,17 @@ d-i pkgsel/upgrade select none
 popularity-contest popularity-contest/participate boolean false
 d-i grub-installer/only_debian boolean true
 d-i grub-installer/bootdev string default
-d-i preseed/late_command string touch /target/etc/rtd-installed
+d-i preseed/late_command string {late}
 d-i finish-install/reboot_in_progress note
 """
 
 
 def fedora(p, secret=None):
+    keys = "\n".join(
+        f'sshkey --username={p.username} "{" ".join(key.split()[:2])}"'
+        for key in p.ssh_keys
+    )
+    disk = "vda" if p.bus == "virtio" else "sda"
     return f"""#version=F{p.version}
 text
 cdrom
@@ -138,6 +199,8 @@ timezone {p.timezone} --utc
 network --bootproto=dhcp --device=link --activate --hostname={p.name}
 rootpw --lock
 user --name={p.username} --groups=wheel --iscrypted --password={password_hash(secret)}
+{keys}
+ignoredisk --only-use={disk}
 zerombr
 clearpart --all --initlabel
 autopart
@@ -145,7 +208,7 @@ services --enabled=sshd,qemu-guest-agent
 firewall --enabled --service=ssh
 reboot
 %packages
-@core
+{"@^graphical-server-environment" if p.template_role == "vdi" else "@core"}
 openssh-server
 {chr(10).join(packages(p))}
 %end
@@ -155,4 +218,15 @@ touch /etc/rtd-installed
 """
 
 
-RENDERERS = {"ubuntu": ubuntu, "debian": debian, "fedora": fedora}
+def suse(p, secret=None):
+    return answers.suse(p, password_hash(secret), packages(p))
+
+
+RENDERERS = {
+    "ubuntu": ubuntu,
+    "debian": debian,
+    "fedora": fedora,
+    "sles": suse,
+    "opensuse": suse,
+    "windows": answers.windows,
+}

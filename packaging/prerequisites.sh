@@ -181,6 +181,7 @@ ensure_prerequisites() {
         check_prerequisites "$python"
         return
     fi
+    if declare -F install_progress >/dev/null; then install_progress 1; fi
     echo "Installing RTD prerequisites for ${PRETTY_NAME:-$family} with $manager…"
     install_packages "${packages[@]}"
     check_native_python
@@ -208,5 +209,6 @@ ensure_prerequisites() {
         mkdir -p "$app"
         gpg --batch --yes --dearmor --output "$app/ubuntu-cd.gpg" packaging/ubuntu-cd.asc
     fi
+    if declare -F install_progress >/dev/null; then install_progress 2; fi
     check_prerequisites "$python"
 }

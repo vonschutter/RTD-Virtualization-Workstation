@@ -32,3 +32,10 @@ Ubuntu 26.04, Python 3.14, libvirt 12, virt-install 5.1, KVM. Fresh HOME and XDG
 ## Remaining verification
 
 Do not extrapolate loopback SSH to a separate production server. System-daemon installation, real desktop keyring interaction, LDAP/polkit restrictions, Windows and SUSE media, Fedora DVD, Ansible Pull, offline sysprep, firmware/TPM, cancellation under real network failure, independent hosts, live migration and clean OS package installation have not been qualified. For new tests create a new unprivileged session with isolated HOME, XDG_RUNTIME_DIR, XDG_CONFIG_HOME, XDG_CACHE_HOME, XDG_DATA_HOME and XDG_STATE_HOME. Ensure the private socket exists and inventory is empty before creating a pool. Use fresh keys and passwords. Never point destructive tests at qemu:///system on a shared workstation.
+
+## 0.4.0 workflow verification
+
+- 73 tests passed. Automated coverage includes native answer generation, XML and JSON parsing, auxiliary CD creation, one-off overrides, manual boot without keyring access, cache integrity, hardware arguments, template grouping, size selection and clone disk guards.
+- In an isolated KVM session, started an interactive server template with two disks and RNG, stopped it and ran virt-clone. The clone had 4 vCPUs, 6128 MiB RAM and a 10 GiB primary disk, with no template marker. The source retained 2 vCPUs, 4096 MiB RAM and an 8 GiB primary disk. This checks boot, not OS installation.
+- Repeated SPICE and VNC detach, reattach and forced reconnect checks locally and over pinned loopback SSH. The [console capture](docs/console.png) shows an actual Debian installer boot menu over SPICE. The [overview](docs/desktop.png), [assistant](docs/new-machine.png) and [preferences](docs/preferences.png) use isolated sample data. Earlier captures are historical.
+- Full Fedora, openSUSE, SLES and Windows installations and physical host upgrades remain unverified. For each new medium, check the selected disk, installed locale, key access, agent, post-install exit status, template shutdown and clone identity before qualifying it.

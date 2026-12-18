@@ -272,3 +272,87 @@ def test_closing_or_disconnecting_cancels_console_retries(workstation, monkeypat
     assert viewer.timer
     w.connection(False)
     assert viewer.closed and not viewer.timer and page.viewer is None
+
+
+def test_templates_sizes_and_custom_setup(workstation, monkeypatch, tmp_path):
+    from rtd_vw import defaults, store, wizard
+
+    w = workstation
+    store.put(
+        "installation",
+        dict(
+            account=defaults.ACCOUNT | dict(username="alice"),
+            commands="echo installed",
+            sizes={"M": [3, 5120, 48]},
+        ),
+    )
+    w.toggle("templates", ("lab", "lab-id"))
+    rows = [row for row in w.tree_signature if row[4] == "lab-id"]
+    assert len(rows) == 1 and rows[0][0] == "@templates"
+    assert w.vm("lab", "lab-id")["is_template"]
+    d = wizard.Wizard(w, "local", template=True)
+    try:
+        assert d.model().template_role == "server" and d.model().username == "alice"
+        assert d.setup_commands() == "echo installed"
+        d.size.set_active(1)
+        assert [d.value(k) for k in ("cores", "memory_mib", "disk_gib")] == [
+            3,
+            5120,
+            48,
+        ]
+        d.set_value("distribution", "fedora")
+        assert d.model().media == "official" and d.model().disk_gib == 48
+        path = tmp_path / "answer.cfg"
+        path.write_text("custom setup")
+        monkeypatch.setattr(wizard, "choose", lambda *_: str(path))
+        d.choose_answer()
+        path.write_text("unreviewed")
+        assert d.override == "custom setup" and not d.setup_commands()
+        d.go(1)
+        d.go(2)
+        assert d.tabs.get_current_page() == 3
+        d.go(2)
+        assert d.tabs.get_current_page() == 1
+        d.set_value("install_mode", "manual")
+        assert d.override is None and d.skip_setup() and not d.model().post_install
+    finally:
+        d.destroy()
+
+
+def test_preferences_separate_password_from_global_defaults(workstation, monkeypatch):
+    import keyring
+    from rtd_vw import defaults, store
+    from rtd_vw.widgets import Gtk
+
+    secrets = {}
+    monkeypatch.setattr(keyring, "get_password", lambda *_: None)
+    monkeypatch.setattr(
+        keyring,
+        "set_password",
+        lambda service, ref, value: secrets.update({ref: value}),
+    )
+
+    def save(dialog):
+        def fill(widget):
+            name = widget.get_accessible().get_name()
+            if isinstance(widget, Gtk.Entry):
+                if name in ("New password", "Confirm password"):
+                    widget.set_text("temporary-test-secret")
+                if name == "Username":
+                    widget.set_text("tester")
+                if name == "M vCPUs":
+                    widget.set_value(6)
+            if isinstance(widget, Gtk.Container):
+                for child in widget.get_children():
+                    fill(child)
+
+        fill(dialog)
+        return 1
+
+    monkeypatch.setattr(Gtk.Dialog, "run", save)
+    monkeypatch.setattr(defaults, "message", lambda parent, reason: pytest.fail(reason))
+    workstation.preferences()
+    prefs = store.get("installation", {})
+    assert secrets == {"guest": "temporary-test-secret"}
+    assert "temporary-test-secret" not in str(prefs)
+    assert prefs["account"]["username"] == "tester" and prefs["sizes"]["M"][0] == 6

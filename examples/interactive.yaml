@@ -1,0 +1,7 @@
+# Boot a verified Debian installer in Console without sending an answer or credentials.
+schema_version: 1
+name: debian-interactive
+distribution: debian
+version: "13"
+install_mode: manual
+media: official

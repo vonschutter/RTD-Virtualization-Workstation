@@ -5,7 +5,7 @@ from pathlib import Path
 import keyring
 from pydantic import ValidationError
 
-from . import profile, providers, services, store, transport
+from . import answers, defaults, profile, providers, services, store, transport
 from .widgets import (
     Gtk,
     box,
@@ -14,6 +14,7 @@ from .widgets import (
     choose,
     combo,
     confirm,
+    content,
     detail,
     document,
     editor,
@@ -35,10 +36,12 @@ OS_NAMES = {
     "windows": "Windows",
 }
 VERSIONS = dict(
-    ubuntu="24.04", debian="13", fedora="41", opensuse="15.6", sles="15", windows="11"
+    ubuntu="24.04", debian="13", fedora="44", opensuse="16.0", sles="15", windows="11"
 )
 TESTED = {("ubuntu", "24.04"), ("debian", "13")}
 LABELS = dict(
+    install_mode="Installation",
+    template_role="Create as",
     host="Host",
     name="Machine name",
     description="Description",
@@ -65,6 +68,12 @@ LABELS = dict(
     timezone="Time zone",
 )
 OPTIONS = {
+    "install_mode": {"auto": "Auto install", "manual": "Boot ISO · interactive setup"},
+    "template_role": {
+        "none": "Virtual machine",
+        "server": "Server template",
+        "vdi": "Desktop template (VDI)",
+    },
     "distribution": OS_NAMES,
     "display": {"spice": "SPICE", "vnc": "VNC"},
     "network_type": {
@@ -77,7 +86,16 @@ OPTIONS = {
 STEPS = [
     (
         "Machine",
-        ["host", "name", "distribution", "version", "media", "sha256"],
+        [
+            "host",
+            "template_role",
+            "name",
+            "distribution",
+            "version",
+            "install_mode",
+            "media",
+            "sha256",
+        ],
         ["description"],
     ),
     (
@@ -137,16 +155,29 @@ def credentials(parent, ref="keyring://rtd/guest"):
 
 
 class Wizard(Gtk.Dialog):
-    def __init__(self, parent, host, initial=None, rerun_target=None):
+    def __init__(self, parent, host, initial=None, rerun_target=None, template=False):
         super().__init__(
-            title="Run Scripts Again" if rerun_target else "New Virtual Machine",
+            title="Run Scripts Again"
+            if rerun_target
+            else "Create Template"
+            if template
+            else "New Virtual Machine",
             transient_for=parent,
             modal=True,
         )
         self.get_style_context().add_class("rtd")
         self.parent_window = parent
         self.rerun = rerun_target
-        self.set_default_size(710, 520)
+        self.set_default_size(735, 660)
+        self.prefs = defaults.settings()
+        self.override = None
+        self.devices = []
+        self.commands = {
+            key: editor("" if initial else self.prefs[key])
+            for key in ("commands", "windows_commands")
+        }
+        self.keys = editor()
+        self.sizes = defaults.choices()
         self.fields = {}
         self.rows = {}
         self.errors = {}
@@ -172,9 +203,21 @@ class Wizard(Gtk.Dialog):
             else:
                 group = card()
                 pack(page, group)
+                if i == 1:
+                    self.size = combo(["Custom", *self.sizes])
+                    self.size.connect("changed", self.apply_size)
+                    pack(group, spread(label("T-Shirt size"), self.size))
                 for key in keys:
                     self.field(group, key)
                 if i == 0:
+                    self.answer_label = detail("")
+                    self.answer_bar = pack(
+                        box(),
+                        button("Custom Answer File…", self.choose_answer),
+                        button("Use Built-in", self.clear_answer),
+                        self.answer_label,
+                    )
+                    pack(page, self.answer_bar)
                     self.qualification = detail("")
                     self.media_buttons = pack(
                         box(),
@@ -188,7 +231,13 @@ class Wizard(Gtk.Dialog):
                     )
                 if i == 1:
                     self.capacity = detail("")
-                    pack(page, self.capacity)
+                    self.device_list = box(True, 4)
+                    pack(
+                        page,
+                        self.capacity,
+                        self.device_list,
+                        button("Add Hardware…", self.add_device),
+                    )
                 if i == 2:
                     pack(
                         group,
@@ -211,11 +260,23 @@ class Wizard(Gtk.Dialog):
                     self.field(more, key)
                 pack(page, exp)
                 if i == 2:
+                    for title, w in [
+                        ("SSH public keys · one per line", self.keys),
+                        ("Post-install commands · Bash", self.commands["commands"]),
+                        (
+                            "Post-install commands · PowerShell",
+                            self.commands["windows_commands"],
+                        ),
+                    ]:
+                        frame = scroll(w)
+                        frame.set_size_request(-1, 85)
+                        w.get_accessible().set_name(title)
+                        pack(page, card(label(title, "heading"), frame))
                     self.list = detail("")
                     pack(
                         more,
                         detail(
-                            "Separate package names with spaces. Custom packages and localization require Ubuntu, Debian or Fedora."
+                            "Separate package names with spaces. Windows uses installer language packs, not Linux packages."
                         ),
                     )
                     pack(
@@ -258,10 +319,11 @@ class Wizard(Gtk.Dialog):
             )
         data = parent.info.get(host)
         used = {v["name"] for v in data["vms"]} if isinstance(data, dict) else set()
-        suggested = "ubuntu-dev"
+        base = "ubuntu-base" if template else "ubuntu-dev"
+        suggested = base
         suffix = 2
         while suggested in used:
-            suggested = f"ubuntu-dev-{suffix}"
+            suggested = f"{base}-{suffix}"
             suffix += 1
         self.apply_profile(
             initial
@@ -269,7 +331,8 @@ class Wizard(Gtk.Dialog):
                 schema_version=1,
                 host=host,
                 name=suggested,
-                password_ref="keyring://rtd/guest",
+                template_role="server" if template else "none",
+                **self.prefs["account"],
             ),
             fresh=initial is None,
         )
@@ -279,6 +342,115 @@ class Wizard(Gtk.Dialog):
             self.go(3)
         elif initial:
             self.advance_to_review()
+
+    def apply_size(self, w):
+        size = self.sizes.get(read(w))
+        if not size or self.loading:
+            return
+        self.loading = True
+        try:
+            for k, v in zip(
+                ("cores", "memory_mib", "disk_gib", "sockets", "threads"), [*size, 1, 1]
+            ):
+                self.set_value(k, v)
+                self.dirty.add(k)
+        finally:
+            self.loading = False
+        self.update_summary()
+
+    def add_device(self):
+        names = {
+            "Additional disk": "disk",
+            "Virtual network": "network",
+            "Host bridge": "bridge",
+            "User-mode network": "user",
+            "Sound card": "sound",
+            "Random number generator": "rng",
+            "Watchdog": "watchdog",
+            "VirtIO SCSI controller": "controller",
+        }
+        result = form(self, "Add Hardware", [("Device", list(names))], "Continue")
+        if not result:
+            return
+        kind = names[result[0]]
+        value = ""
+        if kind in ("disk", "network", "bridge"):
+            field = {
+                "disk": ("Size (GiB)", "20"),
+                "network": ("Network", self.value("network")),
+                "bridge": ("Bridge", "br0"),
+            }[kind]
+            result = form(self, "Add Hardware", [field], "Add")
+            if not result:
+                return
+            value = result[0]
+        try:
+            if kind not in ("disk", "network", "bridge", "user") and any(
+                d.kind == kind for d in self.devices
+            ):
+                raise ValueError("This device is already included.")
+            self.devices.append(profile.Device(kind=kind, value=value))
+            self.show_devices()
+        except ValueError as exc:
+            message(self, str(exc))
+
+    def show_devices(self):
+        for row in self.device_list.get_children():
+            row.destroy()
+
+        def remove(i):
+            self.devices.pop(i)
+            self.show_devices()
+
+        for i, d in enumerate(self.devices):
+            pack(
+                self.device_list,
+                spread(
+                    label(
+                        d.kind.title()
+                        + " "
+                        + d.value
+                        + (" GiB" if d.kind == "disk" else "")
+                    ),
+                    button("Remove", lambda i=i: remove(i)),
+                ),
+            )
+        self.device_list.show_all()
+
+    def choose_answer(self):
+        path = choose(self, "Select a trusted UTF-8 installer answer file")
+        if not path:
+            return
+        try:
+            with Path(path).open("rb") as f:
+                raw = f.read(1048577)
+            if not raw.strip() or len(raw) > 1048576 or b"\0" in raw:
+                raise ValueError("Choose a nonempty text file up to 1 MiB.")
+            self.override = raw.decode("utf-8-sig")
+            self.answer_label.set_text(Path(path).name)
+            self.answer_label.set_ellipsize(3)
+            self.answer_label.set_max_width_chars(32)
+            self.update_summary()
+        except (ValueError, OSError) as exc:
+            message(self, str(exc))
+
+    def clear_answer(self):
+        self.override = None
+        self.answer_label.set_text("Built-in definition")
+
+    def skip_setup(self):
+        return self.value("install_mode") == "manual" or self.override is not None
+
+    def setup_commands(self):
+        if self.skip_setup() or self.rerun:
+            return ""
+        return content(
+            self.commands[
+                "windows_commands"
+                if self.value("distribution") == "windows"
+                else "commands"
+            ]
+        ).strip()
 
     def field(self, group, key):
         spec = self.schema[key]
@@ -353,6 +525,10 @@ class Wizard(Gtk.Dialog):
     def changed(self, w, key):
         if self.loading:
             return
+        if key in ("cores", "threads", "sockets", "memory_mib", "disk_gib"):
+            self.size.set_active(0)
+        if key in ("distribution", "install_mode", "version"):
+            self.clear_answer()
         self.dirty.add(key)
         self.errors[key].hide()
         w.get_accessible().set_description("")
@@ -361,6 +537,18 @@ class Wizard(Gtk.Dialog):
 
     def update_summary(self):
         val = self.value
+        self.answer_bar.set_visible(val("install_mode") == "auto")
+        self.automatic.set_sensitive(
+            val("distribution") not in ("windows", "sles")
+            or self.automatic.get_active()
+        )
+        win = val("distribution") == "windows"
+        for w, show in [
+            (self.keys, not win),
+            (self.commands["commands"], not win),
+            (self.commands["windows_commands"], win),
+        ]:
+            w.get_parent().get_parent().set_visible(show)
         self.overview.set_text(
             f"{val('host')}   /   {val('name')}     ·     {val('cores') * val('sockets') * val('threads')} vCPU     ·     {val('memory_mib') / 1024:g} GiB memory     ·     {val('disk_gib')} GiB disk"
         )
@@ -420,7 +608,16 @@ class Wizard(Gtk.Dialog):
             return
         system = self.value("distribution")
         win = system == "windows"
+        info = self.parent_window.info.get(self.value("host"))
+        used = {v["name"] for v in info["vms"]} if isinstance(info, dict) else set()
+        base = system + ("-base" if self.value("template_role") != "none" else "-dev")
+        name = base
+        suffix = 2
+        while name in used:
+            name = f"{base}-{suffix}"
+            suffix += 1
         defaults = dict(
+            name=name,
             version=VERSIONS[system],
             firmware="secure" if win else "bios",
             tpm=win,
@@ -428,7 +625,9 @@ class Wizard(Gtk.Dialog):
             nic="e1000e" if win else "virtio",
             disk_gib=80 if win else 40,
             memory_mib=8192 if win else 4096,
-            media="official" if system in ("ubuntu", "debian") else "",
+            media="official"
+            if system in ("ubuntu", "debian", "fedora", "opensuse")
+            else "",
         )
         self.loading = True
         try:
@@ -453,6 +652,11 @@ class Wizard(Gtk.Dialog):
         self.dirty = set() if fresh else set(self.fields)
         if not fresh and p.version == VERSIONS[p.distribution]:
             self.dirty.discard("version")
+        self.clear_answer()
+        self.devices = list(p.devices)
+        self.show_devices()
+        self.keys.get_buffer().set_text("\n".join(p.ssh_keys))
+        self.size.set_active(0)
         self.jobs = list(p.post_install)
         self.show_jobs()
         self.loading = False
@@ -575,7 +779,19 @@ class Wizard(Gtk.Dialog):
             data["network"] = data["network"] or "default"
         if data["media"] == "official":
             data["sha256"] = ""
-        return dict(schema_version=1, post_install=self.jobs, **data)
+        data["ssh_keys"] = (
+            defaults.lines(content(self.keys))
+            if data["distribution"] != "windows"
+            else []
+        )
+        if self.skip_setup():
+            data.update(defaults.ACCOUNT, packages=[], baseline_snapshot=False)
+        return dict(
+            schema_version=1,
+            devices=self.devices,
+            post_install=[] if self.skip_setup() else self.jobs,
+            **data,
+        )
 
     def model(self):
         return profile.Profile.model_validate(self.draft())
@@ -627,7 +843,14 @@ class Wizard(Gtk.Dialog):
                     f"Choose an active storage pool on {h}, or activate one in Storage Pools.",
                 )
                 return False
-            if pools[data["pool"]]["free"] < data["disk_gib"] * 2**30:
+            if (
+                pools[data["pool"]]["free"]
+                < (
+                    data["disk_gib"]
+                    + sum(int(d.value) for d in self.devices if d.kind == "disk")
+                )
+                * 2**30
+            ):
                 self.invalid(
                     "disk_gib",
                     "Not enough free space. Reduce the disk size or choose another pool.",
@@ -646,13 +869,21 @@ class Wizard(Gtk.Dialog):
         try:
             profile.Profile(
                 schema_version=1,
-                post_install=self.jobs if through >= 2 else [],
+                post_install=data["post_install"] if through >= 2 else [],
+                devices=self.devices if through >= 1 else [],
+                ssh_keys=data["ssh_keys"] if through >= 2 else [],
                 **partial,
             )
         except ValidationError as exc:
             err = exc.errors(include_input=False)[0]
             text = err["msg"].removeprefix("Value error, ")
             key = next(iter(err["loc"]), None)
+            if key == "ssh_keys":
+                self.go(2)
+                self.problem.set_text("Enter a valid SSH public key on each line.")
+                self.problem.show()
+                self.keys.grab_focus()
+                return False
             if not key:
                 key = next(
                     (
@@ -687,13 +918,23 @@ class Wizard(Gtk.Dialog):
         return True
 
     def go(self, index):
+        if index == 2 and self.skip_setup():
+            index = 1 if self.tabs.get_current_page() == 3 else 3
         self.tabs.set_current_page(index)
         self.step_label.set_text(
-            f"Step {index + 1} of 4" if not self.rerun else "Existing machine"
+            f"Step {index + 1 - int(index == 3 and self.skip_setup())} of {4 - int(self.skip_setup())}"
+            if not self.rerun
+            else "Existing machine"
         )
         self.back.set_visible(index > 0 and not self.rerun)
         self.forward.set_label(
-            ("Run Scripts Again" if self.rerun else "Create Virtual Machine")
+            (
+                "Run Scripts Again"
+                if self.rerun
+                else "Create Template"
+                if self.value("template_role") != "none"
+                else "Create Virtual Machine"
+            )
             if index == 3
             else "Next"
         )
@@ -731,6 +972,26 @@ class Wizard(Gtk.Dialog):
                 + ("Yes" if p.baseline_snapshot else "No"),
             ),
         ]
+        role = OPTIONS["template_role"][p.template_role]
+        mode = (
+            "Interactive ISO boot"
+            if p.install_mode == "manual"
+            else "Custom: " + self.answer_label.get_text()
+            if self.override
+            else answers.filename(p)
+        )
+        rows[0] = (role, rows[0][1] + "\n" + mode)
+        if p.devices:
+            rows[1] = (
+                "Resources",
+                rows[1][1]
+                + "\n"
+                + ", ".join(d.kind + " " + d.value for d in p.devices),
+            )
+        if self.skip_setup():
+            rows.pop()
+        else:
+            rows[2] = (rows[2][0], rows[2][1] + f" · {len(p.ssh_keys)} SSH keys")
         if self.rerun:
             pack(
                 self.review_area,
@@ -750,7 +1011,14 @@ class Wizard(Gtk.Dialog):
                         detail(summary),
                     ),
                 )
-        if self.jobs:
+        if self.setup_commands():
+            pack(
+                self.review_area,
+                detail(
+                    "Post-install commands will be reviewed before launch and are not saved to YAML."
+                ),
+            )
+        if p.post_install:
             pack(
                 self.review_area,
                 card(
@@ -758,14 +1026,14 @@ class Wizard(Gtk.Dialog):
                     detail(self.list.get_text()),
                 ),
             )
-        if not self.rerun:
+        if not self.rerun and self.override is None:
             self.preview.get_buffer().set_text(
                 profile.dump(p)
                 + "\n"
                 + (
                     providers.RENDERERS[p.distribution](p)
-                    if p.distribution in providers.RENDERERS
-                    else "Target libosinfo creates the answer file."
+                    if p.install_mode == "auto"
+                    else "Interactive installation; no answer file."
                 )
             )
             pack(
@@ -824,6 +1092,18 @@ class Wizard(Gtk.Dialog):
         if self.rerun and not self.jobs:
             raise ValueError("This profile has no guest scripts.")
         jobs = providers.script_jobs(p, store.SCRIPTS, True)
+        commands = self.setup_commands()
+        override = self.override
+        if override is not None and not confirm(
+            self,
+            "Trust this answer file?",
+            f"{self.answer_label.get_text()} replaces all setup defaults and can erase guest disks and execute commands. Use only a file you have reviewed.",
+            "Trust and Install",
+            False,
+        ):
+            return
+        if commands:
+            jobs.insert(0, providers.command_job(p, commands))
         if jobs:
             for job in jobs:
                 document(self, job["name"], job.get("content", job["source"]))
@@ -868,6 +1148,8 @@ class Wizard(Gtk.Dialog):
                 p,
                 True,
                 reviewed=jobs,
+                commands=commands,
+                override=override,
                 rerun=bool(self.rerun),
                 expected_uuid=self.rerun[1] if self.rerun else None,
             ),

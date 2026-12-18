@@ -1,3 +1,5 @@
+"""Send target jobs through verified SSH or local stdin without exposing arguments."""
+
 import json
 import re
 import shlex

@@ -22,6 +22,28 @@
 
 set -euo pipefail
 umask 022
+# Print phase boundaries, not estimated download times. Keep logged output readable.
+install_progress() {
+    local index=$1 n remaining='' bar='' percent
+    local -a steps=('Check system' 'Install packages' 'Verify runtime' 'Copy workstation' 'Register desktop menu' 'Complete')
+    if [[ -n ${DESTDIR:-} ]]; then
+        steps=('Check staging path' 'Copy workstation' 'Register desktop menu' 'Complete')
+        if (( index >= 3 )); then index=$((index - 2)); fi
+    fi
+    if (( index == 0 )); then
+        printf '\n  RTD Virtualization Workstation  |  Installer\n  --------------------------------------------\n'
+    fi
+    percent=$((100 * index / (${#steps[@]} - 1)))
+    for ((n=0; n<25; n++)); do
+        if (( n * 4 < percent )); then bar+='#'; else bar+='-'; fi
+    done
+    for ((n=index+1; n<${#steps[@]}; n++)); do
+        remaining+="${remaining:+ → }${steps[n]}"
+    done
+    printf '\n  [%s] %3d%%  %s\n' "$bar" "$percent" "${steps[index]}"
+    if [[ -n $remaining ]]; then printf '  Remaining: %s\n' "$remaining"; fi
+}
+
 # Capture at top level: stdin has no source path. Never trust a checkout
 # just because it happens to be in the caller's current working directory.
 script=${BASH_SOURCE[0]:-}
@@ -116,6 +138,7 @@ bootstrap() {
         exit 1
     fi
 
+    if [[ ${1:-} != --check ]]; then install_progress 0; fi
     if [[ -z $root ]]; then
         export PATH=/usr/sbin:/usr/bin:/sbin:/bin
         # shellcheck source=packaging/prerequisites.sh
@@ -125,6 +148,7 @@ bootstrap() {
         if [[ ${1:-} == --check ]]; then exit 0; fi
     fi
 
+    install_progress 3
     # Copy the working sources, not Git metadata, virtual environments, caches,
     # downloaded packages or unrelated files from the developer's checkout.
     mkdir -p -- "$app" "$applications"
@@ -136,6 +160,7 @@ bootstrap() {
         install -D -m 755 -- "$file" "$app/$file"
     done
 
+    install_progress 4
     # One XDG desktop entry serves both GNOME and KDE. Leave the packaged
     # desktop template in the installation unchanged.
     entry=$(mktemp "$applications/.rtd-vw.XXXXXX.desktop")
@@ -149,5 +174,6 @@ bootstrap() {
     if [[ -z $root ]] && command -v update-desktop-database >/dev/null; then
         update-desktop-database "$applications" || echo "Could not refresh the desktop cache." >&2
     fi
+    install_progress 5
     printf 'Installed in %s\nMenu entry: %s/rtd-vw.desktop\n' "$app" "$applications"
 }

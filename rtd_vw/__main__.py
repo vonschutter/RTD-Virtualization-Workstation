@@ -1,3 +1,5 @@
+"""Route terminal arguments to the CLI so headless operations need no display."""
+
 import sys
 
 if len(sys.argv) > 1:

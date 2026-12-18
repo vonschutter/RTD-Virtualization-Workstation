@@ -1,3 +1,5 @@
+"""Persist host settings and task history so detached jobs survive UI restarts."""
+
 import json
 import os
 import re

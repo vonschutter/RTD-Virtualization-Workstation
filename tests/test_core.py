@@ -1,3 +1,5 @@
+"""Exercise plans and service boundaries without modifying real guests."""
+
 import hashlib
 import json
 from pathlib import Path
@@ -300,3 +302,136 @@ def test_unconfirmed_launch_reconciles_without_resubmitting(isolated, monkeypatc
     )
     store.sync()
     assert store.tasks()[0]["state"] == "running"
+
+
+@pytest.mark.parametrize(
+    "dist,version,filename",
+    [
+        ("ubuntu", "24.04", "user-data"),
+        ("debian", "13", "preseed.cfg"),
+        ("fedora", "44", "kickstart.cfg"),
+        ("opensuse", "15.6", "autoyast.xml"),
+        ("opensuse", "16.0", "agama.json"),
+        ("sles", "15", "autoyast.xml"),
+        ("windows", "11", "Autounattend.xml"),
+    ],
+)
+def test_native_answers(dist, version, filename, tmp_path, monkeypatch):
+    import xml.etree.ElementTree as ET
+
+    monkeypatch.setattr(providers, "password", lambda ref: "secret<&>")
+    p = guest(
+        distribution=dist,
+        version=version,
+        username="alice",
+        locale="de_DE.UTF-8",
+        keyboard="de",
+        template_role="vdi",
+        ssh_keys=["ssh-ed25519 AAAA test"],
+        media="/os.iso",
+        sha256="b" * 64,
+    )
+    plan = providers.plan(p, tmp_path, True, commands="echo review")
+    assert plan["answer_name"] == filename
+    doc = plan.get("answer", plan.get("seed"))
+    assert "alice" in doc and "secret<&>" not in doc
+    assert plan["post_install"][0]["type"] == (
+        "powershell" if dist == "windows" else "bash"
+    )
+    if filename.endswith(".xml"):
+        ET.fromstring(doc)
+    if filename == "agama.json":
+        assert json.loads(doc)["user"]["sshPublicKeys"] == p.ssh_keys
+    if filename == "user-data":
+        assert (
+            yaml.safe_load(doc)["autoinstall"]["ssh"]["authorized-keys"] == p.ssh_keys
+        )
+    aux = filename.endswith((".xml", ".json")) or filename == "user-data"
+    iso = target.seed_iso(plan, tmp_path) if aux else None
+    args = target.command(
+        plan | dict(uri="qemu:///session"), p.media, iso, tmp_path / filename
+    )
+    assert f"title=RTD:vdi:{dist}:building" in args
+    assert doc not in str(args) and "--unattended" not in args
+    if aux:
+        assert iso.is_file() and str(iso) in str(args)
+
+
+def test_bypass_keyring_and_separate_hardware(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        providers, "password", lambda *_: pytest.fail("unexpected keyring lookup")
+    )
+    p = guest(
+        install_mode="manual",
+        devices=[
+            {"kind": "disk", "value": "35"},
+            {"kind": "bridge", "value": "br0"},
+            {"kind": "rng"},
+        ],
+    )
+    data = providers.plan(p, tmp_path)
+    assert "answer" not in data and "seed" not in data
+    args = target.command(data | dict(uri="qemu:///session"), "/boot.iso")
+    assert "--cdrom" in args and "--wait=-1" not in args and "--location" not in args
+    assert (
+        args.count("--disk") == 2
+        and "bridge=br0,model=virtio" in args
+        and "--rng" in args
+    )
+    with pytest.raises(ValueError):
+        providers.plan(guest(), tmp_path, override="custom")
+    plan = providers.plan(
+        guest(), tmp_path, True, override="custom", commands="ignored"
+    )
+    assert (
+        plan["seed"] == "custom" and plan["custom_answer"] and not plan["post_install"]
+    )
+
+
+def test_reuse_verified_catalog_without_network(tmp_path, monkeypatch):
+    digest = hashlib.sha256(b"known").hexdigest()
+    iso = tmp_path / (digest + ".iso")
+    iso.write_bytes(b"known")
+    meta = iso.with_suffix(".json")
+    meta.write_text(
+        json.dumps(dict(distribution="ubuntu", version="24.04", official=True))
+    )
+    monkeypatch.setattr(
+        target, "official", lambda *_: pytest.fail("unexpected catalog request")
+    )
+    assert target.acquire(guest().model_dump(), tmp_path, lambda *_: None) == iso
+    iso.write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="checksum"):
+        target.acquire(guest().model_dump(), tmp_path, lambda *_: None)
+
+
+def test_template_state_and_clone_size():
+    from unittest.mock import Mock
+    import xml.etree.ElementTree as ET
+
+    base = """<domain><title>RTD:server:debian:building</title><vcpu>2</vcpu><memory unit="MiB">2048</memory><devices><disk device="disk"><source file="/base"/></disk></devices></domain>"""
+    assert not services.permitted(
+        services.attributes(base, "base") | {"state": "Stopped"}, "clone"
+    )
+    conn, source, clone = Mock(), Mock(), Mock()
+    source.XMLDesc.return_value = base
+    clone.isActive.return_value = False
+    clone.XMLDesc.return_value = base.replace("building", "ready").replace(
+        "/base", "/copy"
+    )
+    vol = conn.storageVolLookupByPath.return_value
+    vol.info.return_value = (0, 40 * 2**30)
+    services.prepare_clone(conn, source, clone, [4, 8192, 80])
+    conn.storageVolLookupByPath.assert_called_once_with("/copy")
+    vol.resize.assert_called_once_with(80 * 2**30, 0)
+    root = ET.fromstring(conn.defineXML.call_args.args[0])
+    assert (
+        root.find("title") is None
+        and root.findtext("vcpu") == "4"
+        and root.findtext("memory") == "8192"
+    )
+    services.prepare_clone(conn, source, clone, [1, 2048, 24])
+    assert vol.resize.call_count == 1
+    clone.XMLDesc.return_value = base
+    with pytest.raises(ValueError, match="shared"):
+        services.prepare_clone(conn, source, clone, [4, 8192, 100])

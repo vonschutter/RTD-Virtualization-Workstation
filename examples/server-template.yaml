@@ -1,0 +1,11 @@
+# Install a reusable Ubuntu base; resolve the credential from the desktop keyring.
+schema_version: 1
+name: ubuntu-base
+template_role: server
+distribution: ubuntu
+version: "24.04"
+install_mode: auto
+media: official
+password_ref: keyring://rtd/guest
+devices:
+  - kind: rng

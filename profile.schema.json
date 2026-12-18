@@ -1,5 +1,34 @@
 {
   "$defs": {
+    "Device": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "disk",
+            "network",
+            "bridge",
+            "user",
+            "sound",
+            "rng",
+            "watchdog",
+            "controller"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "value": {
+          "default": "",
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "Device",
+      "type": "object"
+    },
     "Script": {
       "additionalProperties": false,
       "properties": {
@@ -64,6 +93,43 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$",
       "title": "Host",
       "type": "string"
+    },
+    "template_role": {
+      "default": "none",
+      "enum": [
+        "none",
+        "server",
+        "vdi"
+      ],
+      "title": "Template Role",
+      "type": "string"
+    },
+    "install_mode": {
+      "default": "auto",
+      "enum": [
+        "auto",
+        "manual"
+      ],
+      "title": "Install Mode",
+      "type": "string"
+    },
+    "ssh_keys": {
+      "default": [],
+      "items": {
+        "maxLength": 8192,
+        "pattern": "^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-[a-zA-Z0-9@.-]+) [A-Za-z0-9+/]+={0,3}( [^\\r\\n]*)?$",
+        "type": "string"
+      },
+      "title": "Ssh Keys",
+      "type": "array"
+    },
+    "devices": {
+      "items": {
+        "$ref": "#/$defs/Device"
+      },
+      "maxItems": 32,
+      "title": "Devices",
+      "type": "array"
     },
     "description": {
       "default": "",
@@ -241,6 +307,7 @@
       "type": "string"
     },
     "password_ref": {
+      "default": "keyring://rtd/guest",
       "pattern": "^keyring://rtd/[a-zA-Z0-9_.-]+$",
       "title": "Password Ref",
       "type": "string"
@@ -287,8 +354,7 @@
   },
   "required": [
     "schema_version",
-    "name",
-    "password_ref"
+    "name"
   ],
   "title": "Profile",
   "type": "object"

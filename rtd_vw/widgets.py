@@ -1,3 +1,5 @@
+"""Share accessible controls so desktop dialogs behave consistently."""
+
 import gi
 
 gi.require_version("Gtk", "3.0")

@@ -1,2 +1,3 @@
 #!/bin/sh
+# Require known SSH hosts and noninteractive authentication for libvirt connections.
 exec ssh -o StrictHostKeyChecking=yes -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=12 "$@"

@@ -1,4 +1,5 @@
 #!/bin/sh
+# Stage an isolated Debian package so builds never modify the live installation.
 set -eu
 cd "$(dirname "$0")/.."
 stage=$(mktemp -d)
@@ -19,7 +20,7 @@ install -D -m 644 packaging/prerequisites.sh "$stage/usr/lib/rtd-vw/packaging/pr
 ln -s ../lib/rtd-vw/rtd-workstation "$stage/usr/bin/rtd-workstation"
 cat >"$stage/DEBIAN/control" <<'CONTROL'
 Package: rtd-vw
-Version: 0.3.0
+Version: 0.4.0
 Section: admin
 Priority: optional
 Architecture: all
@@ -31,4 +32,4 @@ Description: RTD Virtualization Workstation (experimental)
 CONTROL
 chmod -R go-w "$stage"
 chmod 755 "$stage"
-dpkg-deb --root-owner-group --build "$stage" dist/rtd-vw_0.3.0_all.deb
+dpkg-deb --root-owner-group --build "$stage" dist/rtd-vw_0.4.0_all.deb

@@ -77,3 +77,7 @@ The GNOME HIG informs the direction; the proposed workflows, priorities and acce
 - [Boxed lists](https://developer.gnome.org/hig/patterns/containers/boxed-lists.html), [text fields](https://developer.gnome.org/hig/patterns/controls/text-fields.html) and [dialogs](https://developer.gnome.org/hig/patterns/feedback/dialogs.html)
 - [Placeholder pages](https://developer.gnome.org/hig/patterns/feedback/placeholders.html), [banners](https://developer.gnome.org/hig/patterns/feedback/banners.html) and [progress bars](https://developer.gnome.org/hig/patterns/feedback/progress-bars.html)
 - [Keyboard](https://developer.gnome.org/hig/guidelines/keyboard.html), [accessibility](https://developer.gnome.org/hig/guidelines/accessibility.html) and [adaptive layouts](https://developer.gnome.org/hig/guidelines/adaptive.html)
+
+## 0.4.0 workflow update
+
+The [overview](docs/desktop.png) now places Deploy Template next to New Virtual Machine, distinguishes host and guest types visually and groups templates separately. The [console](docs/console.png) uses one bottom bar. Global [defaults](docs/preferences.png) and [sizes](docs/sizes.png) live in Preferences. [Creation](docs/new-machine.png) skips account entry for interactive boot and custom answers. [Hardware](docs/resources.png) is editable before creation. See the [walkthrough](README.md#create-and-deploy-templates).

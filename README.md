@@ -32,7 +32,7 @@ sudo ./install.sh
 
 The [installer](install.sh) detects the distribution and installs [prerequisites](packaging/prerequisites.sh) using APT, DNF or Zypper. This includes the desktop bindings, QEMU/libvirt, media and cloning tools, SPICE, UEFI and software TPM support. It needs accessible package repositories and a distribution providing Python 3.11+, PyGObject 3.42+ and libvirt 9+. Derivatives need equivalent packages in their enabled repositories. If the distribution’s Python libraries are too old, the installer uses PyPI wheels in a private virtual environment with access to the system GTK bindings.
 
-Run `./install.sh --check` without sudo for a read-only runtime check. The installer does not change group membership, start services, configure storage or provision remote hosts. Local KVM requires hardware virtualization, access to the libvirt service and a configured pool and network. A nonempty `DESTDIR` stages files only and skips host changes.
+The installer shows the current phase and remaining steps. Progress measures completed phases, not download time. Run `./install.sh --check` without sudo for a read-only runtime check. The installer does not change group membership, start services, configure storage or provision remote hosts. Local KVM requires hardware virtualization, access to the libvirt service and a configured pool and network. A nonempty `DESTDIR` stages files only and skips host changes.
 
 Search for **RTD Virtualization Workstation** in the application menu. Launch it as your regular user, not with sudo. The installer copies the project to `/opt/rtd-virtualization-workstation` and registers `/usr/local/share/applications/rtd-vw.desktop` for all users. It skips Git metadata, virtual environments, caches and builds. Run the same command after updating the checkout to refresh the installation. User settings and VMs are not copied or changed.
 
@@ -52,6 +52,24 @@ On Ubuntu 26.04, you can instead install the Debian package from [dist](dist/) a
 
 A target needs KVM, a running libvirt QEMU driver, permissions to manage domains and storage, an active directory pool, a reachable network, Python 3.11+, python3-libvirt, virt-install, osinfo-db, xorriso, cpio, GnuPG and gpgv. Official Ubuntu downloads use the target’s Ubuntu archive keyring or the Ubuntu CD signing key installed by this script under `/opt/rtd-virtualization-workstation`. The latter is checked against fingerprint `843938DF228D22F7B3742BC0D94AA3F0EFE21092` and is not added to system trust. For Secure Boot/TPM install suitable OVMF firmware and swtpm. Remote access uses the desktop OpenSSH agent or an SSH config alias; verify and provision known_hosts first. No password prompts or unattended key acceptance. For SSH hosts the same user must be able to run the target tools noninteractively.
 
+## Create and deploy templates
+
+![Overview with local and remote hosts, operating system badges and a separate Templates group](docs/desktop.png)
+
+1. Open **☰ → Preferences**. In [Auto Install](docs/preferences.png), set the guest username, password, language, keyboard and time zone. **Keys & Commands** accepts one SSH public key per line, plus separate Bash and PowerShell commands. These defaults apply to new drafts on every host. Profiles keep their own values. Passwords live in the desktop keyring; leave the password fields blank to keep an existing credential. No shared password, keys or commands ship with the application. Do not put secrets in command text.
+2. Choose **☰ → Create Template**. Pick a **Server template** or **Desktop template (VDI)** and a unique name. VDI requests desktop packages on supported Linux auto installs. The [assistant](docs/new-machine.png) checks the selected host’s ISO store, rechecks the digest, and downloads missing official media. Use **ISO Library** to explicitly refresh a signed catalog. For licensed Windows or SLES media supply a target path or HTTPS URL and SHA-256.
+3. In [Resources](docs/resources.png), choose a size or enter your own values. **Add Hardware** adds disks, network adapters, sound, random number generation, a watchdog or a SCSI controller. SPICE already includes a sound card. Configure the five presets under [Preferences → T-Shirt Sizes](docs/sizes.png).
+4. Check [Account & Setup](docs/account.png) and the [review](docs/review.png), then create the template. An automated template waits for guest-agent verification and shutdown before it becomes ready. Inspect **Activity** for errors. To reuse an ordinary VM as a template, choose **Machine Actions → Toggle Template**. Templates appear under **Templates**, not in Recent Machines or Favorites. Folded badges distinguish templates from ordinary guests.
+5. On the overview, select [Deploy Template](docs/deployment.png). Choose the source, then a new name, identity policy and size. Deployment makes a full clone on the source host. Keep the source size or choose a preset: CPU and RAM change, but the first managed disk only grows. Expand partitions and filesystems in the clone as needed. **Unchanged** copies guest identity and credentials. Use the isolated Linux guest-agent or offline sysprep option where appropriate; review network settings and credentials before first use.
+
+## Choose an installation mode
+
+The same options apply to **New Virtual Machine** and **Create Template**.
+
+- **Auto install** uses the [OS-specific definition](SUPPORTED_OPERATING_SYSTEMS.md). Edit account, keys, localization and commands for this guest without changing your defaults. Review commands before approving administrator access. Inline commands are not exported with YAML; use a script library reference for a reusable job.
+- **Custom Answer File** reads one trusted UTF-8 file (up to 1 MiB) on the desktop. It replaces the built-in answer and skips the account and automation page. The file can erase guest disks and execute commands. Provide the right format for the selected OS, including guest-agent installation. Its contents are not saved to a profile or shown in the redacted preview. Changing OS, release or mode clears the selection.
+- **Boot ISO · interactive setup** sends no answer, credentials or scripts. Open **Console** to complete setup. Activity confirms boot, not a successful installation. Eject the ISO after setup and shut down before cloning. A system-pool staging copy can remain until you remove it after checking it is unused.
+
 ## First deployment
 
 1. Select **Local Computer** for the system daemon, or **Add Host** for an SSH host or URI override (such as `qemu:///session`). Check **Storage pools** and **Networks** on the host page.
@@ -67,7 +85,9 @@ A target needs KVM, a running libvirt QEMU driver, permissions to manage domains
 
 Open a running machine’s **Console** and select **Console Options** below the display. Local and SSH connections use the same controls. No public graphics port is required.
 
-![1797540654759](image/README/1797540654759.png)
+Reconnect, Serial Terminal, display controls and the Ctrl+Alt release hint share the bottom bar. The keyboard icon sends Ctrl+Alt+Delete.
+
+![Debian installer over a loopback SSH SPICE connection](docs/console.png)
 
 - **Share Clipboard While Focused** is off by default. Enable it only for a trusted guest, then focus its display. Clipboard integration requires a graphical guest login with a running SPICE agent; a text-only server console is not a desktop clipboard.
 - **USB Devices…** lets you select individual devices on the workstation. Unmount storage first. Deselect to return a device to the workstation. Reconnection releases redirected devices; select them again if needed.
@@ -91,6 +111,10 @@ rtd-vw vm list --host lab
 rtd-vw iso download ubuntu --version 24.04 --host lab
 rtd-vw iso list --host lab
 rtd-vw profile validate examples/ubuntu-dev.yaml
+rtd-vw profile validate examples/interactive.yaml
+rtd-vw deploy --profile examples/server-template.yaml
+# Once the template is ready and stopped:
+rtd-vw vm clone ubuntu-base --name lab-01 --tshirt-size M --guest-identity
 rtd-vw deploy --profile examples/ubuntu-dev.yaml
 rtd-vw task list
 rtd-vw task logs 1

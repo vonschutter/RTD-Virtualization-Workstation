@@ -1,5 +1,8 @@
+"""Coordinate GTK workspaces and async host work to keep the console responsive."""
+
 import json
 import os
+import subprocess
 import threading
 import time
 import traceback
@@ -8,7 +11,7 @@ from pathlib import Path
 
 import libvirt
 
-from . import console, profile, rtd, services, store, transport, wizard
+from . import console, defaults, icons, profile, rtd, services, store, transport, wizard
 from .metrics import Usage
 from .navigation import ACTIONS, Navigation
 from .widgets import (
@@ -69,6 +72,7 @@ class Window(Navigation, Gtk.Window):
         self.host = store.get("last", "local")
         self.offline = set(store.get("offline", []))
         self.info = {}
+        self.rtd_cache = {}
         self.pending = set()
         self.tabs = {}
         self.restore_tabs = store.get("uuid-tabs", [])
@@ -96,11 +100,14 @@ class Window(Navigation, Gtk.Window):
             model=Gtk.TreeStore(str, str, str, str), headers_visible=False
         )
         self.tree.get_style_context().add_class("rail")
-        self.tree.append_column(
-            Gtk.TreeViewColumn(
-                "Inventory", Gtk.CellRendererText(ypad=7, xpad=4, ellipsize=3), text=0
-            )
-        )
+        column = Gtk.TreeViewColumn("Inventory")
+        icon = Gtk.CellRendererPixbuf(xpad=3)
+        column.pack_start(icon, False)
+        column.set_cell_data_func(icon, self.inventory_icon)
+        caption = Gtk.CellRendererText(ypad=7, xpad=4, ellipsize=3)
+        column.pack_start(caption, True)
+        column.add_attribute(caption, "text", 0)
+        self.tree.append_column(column)
         self.tree.set_tooltip_column(0)
         self.tree.connect("row-activated", self.activate)
         self.tree.connect("button-press-event", self.clicked)
@@ -331,6 +338,24 @@ class Window(Navigation, Gtk.Window):
             self.async_call(lambda: (store.sync(), store.tasks())[1], synced, failed)
         return True
 
+    def host_inventory(self, uri):
+        data = services.inventory(uri)
+        # Read RTD-Setup metadata once per host per minute, not every UI tick.
+        stamp, metadata = self.rtd_cache.get(uri, (0, {}))
+        if time.monotonic() - stamp > 60 or not stamp:
+            try:
+                metadata = rtd.templates(uri)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
+            self.rtd_cache[uri] = (time.monotonic(), metadata)
+        for vm in data["vms"]:
+            if vm["name"] in metadata:
+                item = metadata[vm["name"]]
+                vm.setdefault("template_role", str(item.get("role") or "server"))
+                if vm["os"] == "unknown":
+                    vm["os"] = str(item.get("os_family") or "unknown").lower()
+        return data
+
     def refresh(self):
         if not self.get_visible():
             return False
@@ -351,8 +376,29 @@ class Window(Navigation, Gtk.Window):
                         if any(v["uuid"] == pair[1] for v in data["vms"]):
                             self.open_vm(*pair)
 
-            self.async_call(lambda uri=uri: services.inventory(uri), got, got)
+            self.async_call(lambda uri=uri: self.host_inventory(uri), got, got)
         return True
+
+    def inventory_icon(self, column, cell, model, it, *_):
+        _, h, kind, uid = model[it]
+        if kind == "vm":
+            vm = self.vm(h, uid) or {}
+            cell.set_property(
+                "pixbuf",
+                icons.guest(vm.get("os", "unknown"), vm.get("is_template", False)),
+            )
+        else:
+            cell.set_property(
+                "icon-name",
+                {
+                    "home": "view-grid-symbolic",
+                    "favorites": "starred-symbolic",
+                    "templates": "folder-templates-symbolic",
+                    "host": "computer-symbolic"
+                    if h == "local"
+                    else "network-server-symbolic",
+                }.get(kind, "system-search-symbolic"),
+            )
 
     def dashboard(self):
         host = self.host_view
@@ -362,6 +408,7 @@ class Window(Navigation, Gtk.Window):
             for h, data in self.info.items()
             if isinstance(data, dict) and (not host or h == host)
             for v in data["vms"]
+            if not v.get("is_template")
         ]
 
         def recent(item):
@@ -403,11 +450,19 @@ class Window(Navigation, Gtk.Window):
             self.home,
             spread(
                 label(host or "Virtual Machines", "page-title"),
-                button(
-                    "New Virtual Machine",
-                    self.new,
-                    "list-add-symbolic",
-                    "suggested-action",
+                pack(
+                    box(),
+                    button(
+                        "Deploy Template",
+                        self.deploy_template,
+                        "folder-templates-symbolic",
+                    ),
+                    button(
+                        "New Virtual Machine",
+                        self.new,
+                        "list-add-symbolic",
+                        "suggested-action",
+                    ),
                 ),
             ),
         )
@@ -429,7 +484,13 @@ class Window(Navigation, Gtk.Window):
                 inner = spread(
                     pack(
                         box(True, 3),
-                        title,
+                        pack(
+                            box(),
+                            Gtk.Image.new_from_pixbuf(
+                                icons.guest(v.get("os", "unknown"))
+                            ),
+                            title,
+                        ),
                         label(
                             f"{h}   ·   {v['cpu']} vCPU   ·   {v['memory'] / 1024:g} GiB",
                             "muted",
@@ -572,7 +633,7 @@ class Window(Navigation, Gtk.Window):
     def update_memory(data, info, bar):
         ram = data["memory"]
         info.set_text(
-            f"{len(data['vms'])} machines   ·   {data['cpus']} CPUs   ·   {data['free'] / 1024:.1f} of {ram / 1024:.1f} GiB free"
+            f"{sum(not v.get('is_template') for v in data['vms'])} machines   ·   {data['cpus']} CPUs   ·   {data['free'] / 1024:.1f} of {ram / 1024:.1f} GiB free"
         )
         bar.set_fraction(max(0, min(1, 1 - data["free"] / max(1, ram))))
 
@@ -742,7 +803,7 @@ class Window(Navigation, Gtk.Window):
                     ),
                 )
                 body = box(True, 4)
-                controls = box()
+                controls = box(False, 3)
 
                 def detach():
                     if page.detached:
@@ -757,6 +818,9 @@ class Window(Navigation, Gtk.Window):
                     def reattach(*_):
                         page.detached = None
                         window.remove(body)
+                        body.remove(controls)
+                        bar.pack_start(controls, True, True, 0)
+                        bar.show_all()
                         graphical.pack_start(body, True, True, 0)
                         graphical.show_all()
                         describe(move, "Move Display to New Window")
@@ -764,6 +828,8 @@ class Window(Navigation, Gtk.Window):
                         return False
 
                     window.connect("delete-event", reattach)
+                    bar.remove(controls)
+                    pack(body, controls)
                     graphical.remove(body)
                     window.add(body)
                     describe(move, "Return Display to Tab")
@@ -775,7 +841,9 @@ class Window(Navigation, Gtk.Window):
                 )
                 pack(
                     controls,
-                    button("Send Ctrl+Alt+Delete", view.cad, style="flat"),
+                    icon_button(
+                        "input-keyboard-symbolic", "Send Ctrl+Alt+Delete", view.cad
+                    ),
                     button("Fit", view.fit, style="flat"),
                     icon_button(
                         "camera-photo-symbolic",
@@ -792,7 +860,8 @@ class Window(Navigation, Gtk.Window):
                 frame.add(view)
                 controls.pack_start(view.status, True, True, 0)
                 body.pack_start(frame, True, True, 0)
-                pack(body, controls)
+                bar.pack_start(controls, True, True, 0)
+                bar.show_all()
                 graphical.pack_start(body, True, True, 0)
                 page.controls["console"].set_label("Reconnect")
                 page.console_body = body
@@ -809,12 +878,11 @@ class Window(Navigation, Gtk.Window):
         page.controls["console"] = button(
             "Connect Display", lambda: display(True), style="flat"
         )
-        page.controls["serial"] = button("Serial Terminal", attach, style="flat")
-        pack(
-            screen,
-            spread(pack(box(), *page.controls.values()), detail("Release: Ctrl+Alt")),
-        )
         screen.pack_start(displays, True, True, 0)
+        page.controls["serial"] = button("Serial Terminal", attach, style="flat")
+        bar = pack(box(False, 3), *page.controls.values())
+        bar.pack_end(detail("Release: Ctrl+Alt"), False, False, 4)
+        pack(screen, bar)
 
         def update():
             def loaded(data):
@@ -975,11 +1043,26 @@ class Window(Navigation, Gtk.Window):
             if result:
                 run(result[0])
         elif op == "clone":
+            if vm.get("template_stage") == "manual" and not confirm(
+                self,
+                "Installation complete?",
+                "Check that setup is finished and the installer ISO is ejected.",
+                "Continue",
+                False,
+            ):
+                return
+            sizes = defaults.choices()
+            template = vm.get("is_template")
             result = form(
                 self,
-                "Full clone · " + n,
+                ("Deploy Template · " if template else "Full clone · ") + n,
                 [
-                    ("New VM", n + "-copy"),
+                    (
+                        "New VM",
+                        ("vm-" + n.removeprefix("template-") + "-01")
+                        if template
+                        else n + "-copy",
+                    ),
                     (
                         "Guest identity",
                         [
@@ -988,8 +1071,9 @@ class Window(Navigation, Gtk.Window):
                             "Offline virt-sysprep",
                         ],
                     ),
+                    ("T-Shirt size", ["Keep source size", *sizes]),
                 ],
-                "Clone",
+                "Deploy" if template else "Clone",
             )
             if result:
                 run(
@@ -1000,6 +1084,7 @@ class Window(Navigation, Gtk.Window):
                             "Isolated Linux guest-agent boot": "agent",
                             "Offline virt-sysprep": "sysprep",
                         }[result[1]],
+                        sizes.get(result[2]),
                     )
                 )
         elif op in ("restore", "delete-snapshot", "settings"):
@@ -1042,40 +1127,58 @@ class Window(Navigation, Gtk.Window):
         if kind == "Resources":
             return document(self, h, json.dumps(data, indent=2))
         if kind == "Templates":
-            names = [
-                v["name"]
-                for v in data["vms"]
-                if v["name"].lower().startswith("template")
-                or [h, v["name"]] in store.get("templates", [])
-                or [h, v["uuid"]] in store.get("templates", [])
-            ]
-            if not names:
-                return message(
-                    self, "Open a machine and choose Machine Actions → Toggle Template."
-                )
-
-            def select(metadata):
-                r = form(self, "Deploy template", [("Source", names)], "Continue")
-                if not r:
-                    return
-                if r[0] in metadata:
-                    report = json.dumps(metadata[r[0]], indent=2)
-                    if not message(
-                        self,
-                        "RTD template metadata\n" + report + "\nContinue cloning?",
-                        True,
-                    ):
-                        return
-                self.dispatch(
-                    "clone",
-                    (h, next(v["uuid"] for v in data["vms"] if v["name"] == r[0])),
-                )
-
-            self.async_call(lambda: rtd.templates(self.hosts[h]), select)
-            return
+            return self.deploy_template(h)
         from .resources import Resources
 
         Resources(self, h, kind).present()
+
+    def new_template(self):
+        self.safe(
+            lambda: wizard.Wizard(self, self.host, template=True).present_wizard()
+        )
+
+    def deploy_template(self, host=None):
+        sources = {
+            f"{v['name']} · {h} · {v.get('template_role', 'VM').upper()} · {v['state']}": (
+                h,
+                v,
+            )
+            for h, data in self.info.items()
+            if isinstance(data, dict) and (not host or host == h)
+            for v in data["vms"]
+            if v.get("is_template")
+        }
+        if not sources:
+            if confirm(
+                self,
+                "Create your first template?",
+                "Create a server or desktop template, or mark a VM using Machine Actions → Toggle Template.",
+                "Create Template",
+                False,
+            ):
+                self.new_template()
+            return
+        result = form(self, "Deploy Template", [("Source", list(sources))], "Continue")
+        if not result:
+            return
+        h, v = sources[result[0]]
+        if not services.permitted(v, "clone"):
+            return message(
+                self, "Finish installation and shut down the template before deploying."
+            )
+
+        def select(metadata):
+            if v["name"] in metadata and not message(
+                self,
+                "RTD template metadata\n"
+                + json.dumps(metadata[v["name"]], indent=2)
+                + "\nContinue cloning?",
+                True,
+            ):
+                return
+            self.dispatch("clone", (h, v["uuid"]))
+
+        self.async_call(lambda: rtd.templates(self.hosts[h]), select)
 
     def new(self):
         self.safe(lambda: wizard.Wizard(self, self.host).present_wizard())
@@ -1120,7 +1223,7 @@ class Window(Navigation, Gtk.Window):
                 f"Connected • {data['cpus']} CPUs • {data['memory']} MiB • KVM: {data['kvm']}",
             )
 
-        self.async_call(lambda: services.inventory(uri), success)
+        self.async_call(lambda: self.host_inventory(uri), success)
 
     def connection(self, enabled):
         if enabled:
@@ -1206,6 +1309,9 @@ class Window(Navigation, Gtk.Window):
                         "Download Ubuntu Server 24.04",
                         "Download Ubuntu Server 22.04",
                         "Download Debian 13",
+                        "Download Fedora Server 44",
+                        "Download openSUSE Leap 15.6",
+                        "Download openSUSE Leap 16.0",
                         "Inspect cached media",
                     ],
                 ),
@@ -1226,7 +1332,7 @@ class Window(Navigation, Gtk.Window):
             p = profile.Profile(
                 schema_version=1,
                 name="media",
-                distribution="debian" if "Debian" in r[1] else "ubuntu",
+                distribution=r[1].split()[1].lower(),
                 host=r[0],
                 version=r[1].split()[-1],
                 password_ref="keyring://rtd/unused",
@@ -1264,15 +1370,13 @@ class Window(Navigation, Gtk.Window):
             Path(path).write_text(json.dumps(store.tasks(), indent=2))
 
     def preferences(self):
-        r = form(self, "Preferences", [("Appearance", ["System", "Light", "Dark"])])
-        if r:
-            self.theme(r[0])
+        defaults.preferences(self)
 
     def help(self):
         document(
             self,
             "Getting started",
-            "Select a host or machine in the sidebar. Use Machine Actions for power, snapshots and cloning.\n\nAdd host uses a verified SSH alias or user@hostname. Configure known_hosts first.\nChoose New Virtual Machine and set guest credentials in Account & Setup.\nUse Ubuntu Server 24.04, an active storage pool and a network with internet access.\nSelect a task to inspect installation events.\n\nIn a SPICE console, open Console Options for clipboard, USB, sound and extra monitors. Clipboard and automatic monitor configuration require the SPICE guest agent in a graphical session.\n\nThis experimental build is for disposable guests only.",
+            "Select a host or machine in the sidebar. Use Machine Actions for power, snapshots and cloning.\n\nAdd host uses a verified SSH alias or user@hostname. Configure known_hosts first.\nChoose New Virtual Machine for automatic setup or interactive ISO boot. Set defaults in Preferences. Use Create Template in the menu, then Deploy Template on the overview.\nUse Ubuntu Server 24.04, an active storage pool and a network with internet access.\nSelect a task to inspect installation events.\n\nIn a SPICE console, open Console Options for clipboard, USB, sound and extra monitors. Clipboard and automatic monitor configuration require the SPICE guest agent in a graphical session.\n\nThis experimental build is for disposable guests only.",
         )
 
 

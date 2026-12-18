@@ -11,6 +11,15 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")]
 
 
+SIZES = {
+    "XS": [1, 2048, 24],
+    "S": [2, 4096, 40],
+    "M": [4, 8192, 80],
+    "L": [8, 16384, 160],
+    "XL": [16, 32768, 320],
+}
+
+
 class Model(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
 
@@ -31,10 +40,41 @@ class Script(Model):
         return self
 
 
+class Device(Model):
+    kind: Literal[
+        "disk", "network", "bridge", "user", "sound", "rng", "watchdog", "controller"
+    ]
+    value: str = ""
+
+    @model_validator(mode="after")
+    def check(self):
+        if self.kind == "disk":
+            if not self.value.isdecimal() or not 1 <= int(self.value) <= 65536:
+                raise ValueError("Disk size must be 1–65536 GiB")
+        elif self.kind in ("network", "bridge"):
+            if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", self.value):
+                raise ValueError("Enter a network or bridge name")
+        elif self.value:
+            raise ValueError("No value needed for this device")
+        return self
+
+
 class Profile(Model):
     schema_version: Literal[1]
     name: Name
     host: Name = "local"
+    template_role: Literal["none", "server", "vdi"] = "none"
+    install_mode: Literal["auto", "manual"] = "auto"
+    ssh_keys: list[
+        Annotated[
+            str,
+            Field(
+                pattern=r"^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-[a-zA-Z0-9@.-]+) [A-Za-z0-9+/]+={0,3}( [^\r\n]*)?$",
+                max_length=8192,
+            ),
+        ]
+    ] = []
+    devices: list[Device] = Field(default_factory=list, max_length=32)
     description: str = Field(default="", max_length=256, pattern=r"^[^\n\r\x00]*$")
     distribution: Literal[
         "ubuntu", "debian", "fedora", "opensuse", "sles", "windows"
@@ -63,7 +103,9 @@ class Profile(Model):
     monitors: int = Field(default=1, ge=1, le=4)
     autostart: bool = False
     username: str = Field(default="rtduser", pattern=r"^[a-z][a-z0-9_-]{0,30}$")
-    password_ref: str = Field(pattern=r"^keyring://rtd/[a-zA-Z0-9_.-]+$")
+    password_ref: str = Field(
+        default="keyring://rtd/guest", pattern=r"^keyring://rtd/[a-zA-Z0-9_.-]+$"
+    )
     timezone: str = "Etc/UTC"
     keyboard: Name = "us"
     locale: Name = "en_US.UTF-8"
@@ -104,13 +146,20 @@ class Profile(Model):
                 ("ubuntu", "22.04"),
                 ("ubuntu", "24.04"),
                 ("debian", "13"),
+                ("fedora", "44"),
+                ("opensuse", "15.6"),
+                ("opensuse", "16.0"),
             ):
                 raise ValueError(
-                    "Official catalog: Ubuntu Server 22.04/24.04 or Debian 13"
+                    "Official catalog: Ubuntu Server 22.04/24.04, Debian 13, Fedora 44 or Leap 15.6/16.0"
                 )
         elif not self.sha256 or ".." in self.media.split("/"):
             raise ValueError("Supply safe media path and SHA-256")
-        if self.distribution == "ubuntu" and self.version not in ("22.04", "24.04"):
+        if (
+            self.install_mode == "auto"
+            and self.distribution == "ubuntu"
+            and self.version not in ("22.04", "24.04")
+        ):
             raise ValueError("Ubuntu Server adapter expects 22.04 or 24.04")
         if self.distribution == "windows" and any(
             step.type != "powershell" for step in self.post_install
@@ -120,15 +169,14 @@ class Profile(Model):
             step.type == "powershell" for step in self.post_install
         ):
             raise ValueError("PowerShell requires Windows")
-        if self.distribution not in ("ubuntu", "debian", "fedora") and (
-            self.packages
-            or self.timezone != "Etc/UTC"
-            or self.keyboard != "us"
-            or self.locale != "en_US.UTF-8"
+        if self.install_mode == "manual" and (
+            self.post_install or self.baseline_snapshot
         ):
             raise ValueError(
-                "Custom packages and localization require Ubuntu, Debian or Fedora"
+                "Manual boot cannot run scripts or take an automatic snapshot"
             )
+        if self.template_role != "none" and self.autostart:
+            raise ValueError("Disable autostart for a template")
         if self.baseline_snapshot and self.format != "qcow2":
             raise ValueError("Baseline requires qcow2")
         return self

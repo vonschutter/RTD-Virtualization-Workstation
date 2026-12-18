@@ -1,3 +1,5 @@
+"""Expose workstation services to scripts without duplicating deployment logic."""
+
 import argparse
 import json
 import sys
@@ -50,6 +52,12 @@ def parser():
             if op in ("snapshot", "restore", "delete-snapshot", "clone"):
                 cmd.add_argument("--name", required=True)
             if op == "clone":
+                cmd.add_argument(
+                    "--tshirt-size",
+                    type=str.upper,
+                    choices=profile.SIZES,
+                    help="Use a configured size without shrinking the clone disk",
+                )
                 identity = cmd.add_mutually_exclusive_group()
                 identity.add_argument("--sysprep", action="store_true")
                 identity.add_argument("--guest-identity", action="store_true")
@@ -104,7 +112,13 @@ def dispatch(a):
     if a.op == "snapshots":
         return services.details(hosts[a.host], a.target)[1]
     value = (
-        (a.name, "agent" if a.guest_identity else a.sysprep)
+        (
+            a.name,
+            "agent" if a.guest_identity else a.sysprep,
+            store.get("installation", {})
+            .get("sizes", profile.SIZES)
+            .get(a.tshirt_size),
+        )
         if a.op == "clone"
         else getattr(a, "name", None)
     )
