@@ -184,7 +184,7 @@ This walkthrough creates a regular Ubuntu Server guest. Use a disposable machine
 
 ## Use RTD auto-install presets
 
-1. Open **☰ → Create Template** to make a reusable base, or **New Virtual Machine** for a single VM. Select **Auto install**. Choose **RTD auto-install preset** on the Machine page.
+1. Open **☰ → Template Manager** and choose a recipe and **Create Template** to make a reusable base, or **New Virtual Machine** for a single VM. Select **Auto install**. Choose **RTD auto-install preset** on the Machine page.
 2. Select a server workload or desktop. The assistant suggests the OS, release, machine name and configured S or M size. For templates it also selects Server or VDI. The regular VM workflow keeps a regular VM. You can adjust resources before creation.
 3. Check the package summary below the media options. Leave verified downloads enabled for supported media. For Windows, RHEL, Zorin and Kali, provide the matching installer ISO and trusted SHA-256. Fedora desktop packages require internet access. Check that the release still provides the requested desktop.
 4. On **Account & Setup**, review the username, password reference and SSH keys. Expand localization to check the full name and Linux group. Review the rendered configuration and expected installation disk before submitting.
@@ -213,13 +213,21 @@ These are package and installer recipes, not production service configurations. 
 
 A template is a reusable base guest. Prepare a **Server template** for services or a **Desktop template (VDI)** for graphical workstations. Supported Linux VDI answers request desktop packages.
 
-1. Open **☰ → Create Template**. Select the host and role. Use a descriptive name such as `ubuntu-base`. Choose the installer and installation mode.
-2. Leave official media enabled where available, or supply a verified ISO. Choose a modest base disk size. Clones can grow their disk but cannot shrink it through the size menu.
-3. Choose hardware, account settings and any common packages. Avoid personal keys, production secrets and fixed host-specific network settings in a reusable image.
-4. Confirm the role and host in **Review**. Choose **Create Template**. Follow Activity. Automatic setup checks the guest agent, runs approved jobs and shuts down the template before marking it ready.
-5. Expand **Templates** in the sidebar. A folded badge indicates a template. A building template cannot be cloned. For a manual build, finish setup, verify the disk boots without the ISO, then shut down the guest yourself.
+![Template Manager showing unattended server recipes](docs/templates.png)
+
+1. Open **☰ → Template Manager**. Choose **Servers** or **Desktops (VDI)**. Select a row and click **Create Template**. The Installation column shows which unattended answer file will be generated from your preferences. For a build from scratch, choose **Custom Template** instead. It starts in interactive ISO mode; you can also switch to Auto install and select a custom answer file.
+2. Select a connected host. Keep the proposed name or enter a descriptive suffix. The wizard adds the OS and role, for example `Template_Debian_VDI_KDE`. The built-in installer uses hyphens instead of underscores in the guest hostname.
+3. Leave official media enabled where available, or supply a verified ISO. Choose a modest base disk size. Clones can grow their disk but cannot shrink it through the size menu.
+4. Choose hardware, account settings and any common packages. Avoid personal keys, production secrets and fixed host-specific network settings in a reusable image.
+5. Confirm the role and host in **Review**. Choose **Create Template**. Follow Activity. Automatic setup checks the guest agent, runs approved jobs and shuts down the template before marking it ready.
+6. Expand **Templates** in the sidebar. A folded badge indicates a template. A building template cannot be cloned. For a manual build, finish setup, verify the disk boots without the ISO, then shut down the guest yourself.
 
 ![Machine page with the server template role selected](docs/new-machine.png)
+
+### Remove a template
+
+1. Shut down the template. Open **☰ → Template Manager → Installed**. Select the template and verify the host. A running or read-only guest cannot be removed here.
+2. Choose **Remove** and check the confirmation. Removing the definition also removes libvirt snapshot metadata. The disk files, existing full clones and installation recipes remain. Manage leftover volumes separately in **Storage Pools**.
 
 ### Reuse an existing machine
 
@@ -228,8 +236,8 @@ A template is a reusable base guest. Prepare a **Server template** for services 
 
 ## Deploy a template or clone
 
-1. Choose **Deploy Template** on the overview. Select the correct source name, host and role. Check any RTD metadata, then continue. For an ordinary stopped machine, use **Machine Actions → Clone**.
-2. Enter a unique VM name. The full copy is created on the source host. Make sure the pool has room for all source disks and any requested growth.
+1. Choose **Deploy Template** on the overview. On **Installed**, check the source name and host, then choose **Deploy**. Check any RTD metadata, then continue. For an ordinary stopped machine, use **Machine Actions → Clone**.
+2. Accept the suggested VM name or enter your own. For example, `Template_Ubuntu_Server_LAMP` becomes `ubuntu-server-lamp-01`. The number increases if needed. Names starting with `template` in any capitalization are reserved. The full copy is created on the source host. Make sure the pool has room for all source disks and any requested growth.
 3. Choose a guest identity policy. **Unchanged** copies in-guest identity. Keep duplicates off shared networks. **Isolated Linux guest-agent boot** personalizes a compatible systemd guest with network links down. **Offline virt-sysprep** needs the appropriate libguestfs tools on the host.
 4. Keep the source allocation or choose a **T-Shirt size**. CPU and memory follow the preset. The first private managed disk grows only when the requested size is larger. Extra disks are not scaled.
 5. Choose **Deploy** or **Clone**. Check Activity for completion, including personalization. If a later step fails, the clone may already exist. Inspect it before retrying.

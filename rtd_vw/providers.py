@@ -80,7 +80,7 @@ def ubuntu(p, secret=None):
         keyboard=dict(layout=p.keyboard),
         timezone=p.timezone,
         identity=dict(
-            hostname=p.name.lower(),
+            hostname=p.hostname.lower(),
             username=p.username,
             realname=p.full_name or p.username,
             password=hashed,
@@ -201,8 +201,8 @@ def debian(p, secret=None):
     return f"""d-i debian-installer/locale string {p.locale}
 d-i keyboard-configuration/xkb-keymap select {p.keyboard}
 d-i netcfg/choose_interface select auto
-d-i netcfg/get_hostname string {p.name}
-d-i netcfg/hostname string {p.name}
+d-i netcfg/get_hostname string {p.hostname}
+d-i netcfg/hostname string {p.hostname}
 d-i netcfg/get_domain string localdomain
 d-i mirror/country string manual
 d-i mirror/http/hostname string {mirror}
@@ -256,7 +256,7 @@ cdrom
 lang {p.locale}
 keyboard {p.keyboard}
 timezone {p.timezone} --utc
-network --bootproto=dhcp --device=link --activate --hostname={p.name}
+network --bootproto=dhcp --device=link --activate --hostname={p.hostname}
 rootpw --lock
 user --name={p.username} --gecos="{p.full_name or p.username}" --groups={p.group} --iscrypted --password={password_hash(secret)}
 {keys}

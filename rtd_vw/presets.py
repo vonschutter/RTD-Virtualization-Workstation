@@ -1,5 +1,6 @@
 """RTD-Setup 8c2b20a VM menu recipes, expressed as guest packages, not host shell."""
 
+import re
 from dataclasses import dataclass
 
 
@@ -152,3 +153,40 @@ add(
     role="vdi",
     environment="@^workstation-product-environment",
 )
+
+
+def template_name(system, role, preset="", custom=""):
+    """Match VM Tool's Template_OS_Server/VDI labels, including custom builds."""
+    os_label = {"opensuse": "SUSE", "rhel": "RHEL", "sles": "SLES"}.get(
+        system, system.capitalize()
+    )
+    category = "VDI" if role == "vdi" else "Server"
+    base = f"Template_{os_label}_{category}"
+    if custom:
+        if custom.startswith(base + "_") or custom == base:
+            return custom
+        custom = re.sub(r"^(?:template[_.-]*)+", "", custom, flags=re.I)
+        return base + ("_" + custom if custom else "")
+    if preset:
+        label = CATALOG[preset].title.split(" · ")[-1].removesuffix(" Server")
+        if label != "Server":
+            base += "_" + label.replace(" ", "_")
+    return base
+
+
+def suggest(base, used, *, clone=False):
+    """Strip legacy timestamps and internal suffixes before numbering new guests."""
+    if clone:
+        base = base.split("__")[0]
+        base = re.sub(r"^(?:template[_.-]*)+", "", base, flags=re.I)
+        base = re.sub(r"_\d{4}(?:-\d{2}){4}$", "", base)
+        base = re.sub("[^a-z0-9]+", "-", base.lower()).strip("-") or "guest"
+        if base.startswith("template"):
+            base = "guest-" + base
+    index = 1
+    while True:
+        suffix = f"-{index:02}" if clone else (f"-{index}" if index > 1 else "")
+        name = base[: 63 - len(suffix)].rstrip("-_") + suffix
+        if name not in used:
+            return name
+        index += 1

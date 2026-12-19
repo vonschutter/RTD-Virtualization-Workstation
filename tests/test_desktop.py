@@ -420,3 +420,48 @@ def test_preset_switches_and_overrides(workstation, monkeypatch, tmp_path):
         assert not d.model().preset
     finally:
         d.destroy()
+
+
+def test_manager_recipes_and_custom(workstation, monkeypatch):
+    from rtd_vw import templates, presets, wizard
+
+    drafts = []
+    monkeypatch.setattr(
+        wizard.Wizard,
+        "present_wizard",
+        lambda d: (drafts.append(d.model()), d.destroy()),
+    )
+    for index, action in [(0, 1), (1, 1), (1, 2)]:
+        manager = templates.Manager(workstation)
+        manager.tabs.set_current_page(index)
+        assert sum(len(t.get_model()) for t in manager.views[:2]) == len(
+            presets.CATALOG
+        )
+        assert not manager.remove.get_sensitive()
+        monkeypatch.setattr(manager, "run", lambda: action)
+        manager.present_manager()
+    assert drafts[0].name == "Template_Ubuntu_Server"
+    assert drafts[1].name == "Template_Ubuntu_VDI_GNOME"
+    assert drafts[0].preset and drafts[1].preset
+    assert drafts[2].install_mode == "manual" and not drafts[2].preset
+    assert drafts[2].template_role == "vdi"
+
+
+def test_manager_targets_stopped_template(workstation, monkeypatch):
+    from rtd_vw import templates
+
+    w = workstation
+    for host in w.hosts:
+        w.info[host]["vms"][0]["name"] = "Template_Debian_Server_Print"
+    w.rebuild()
+    calls = []
+    monkeypatch.setattr(w, "dispatch", lambda *args: calls.append(args))
+    monkeypatch.setattr(w, "deploy_source", lambda h, vm: calls.append((h, vm["uuid"])))
+    for action in (templates.Manager.REMOVE, templates.Manager.DEPLOY):
+        manager = templates.Manager(w, installed=True)
+        assert not manager.remove.get_sensitive() and not manager.deploy.get_sensitive()
+        manager.views[2].get_selection().select_path(1)
+        assert manager.remove.get_sensitive() and manager.deploy.get_sensitive()
+        monkeypatch.setattr(manager, "run", lambda: action)
+        manager.present_manager()
+    assert calls == [("undefine", ("lab", "lab-id")), ("lab", "lab-id")]

@@ -7,6 +7,8 @@ import time
 import xml.etree.ElementTree as ET
 from contextlib import closing
 
+import libvirt
+
 from . import providers, store, transport
 
 STATES = [
@@ -254,6 +256,12 @@ def valid(name):
     return name
 
 
+def clone_name(name):
+    if name.lower().startswith("template"):
+        raise ValueError("Choose a VM name that does not start with Template.")
+    return valid(name)
+
+
 def prepare_clone(conn, source, clone, size):
     xml = clone.XMLDesc(0)
     root = ET.fromstring(xml)
@@ -297,6 +305,12 @@ def action(host, name, op, value=None, *, uuid=None):
             if op in POWER:
                 if op == "undefine" and d.isActive():
                     raise ValueError("Shut down first")
+                if op == "undefine" and value == "template":
+                    # Baseline snapshots and UEFI variables prevent a plain undefine.
+                    flags = libvirt.VIR_DOMAIN_UNDEFINE_SNAPSHOTS_METADATA
+                    if ET.fromstring(d.XMLDesc(0)).find("./os/nvram") is not None:
+                        flags |= libvirt.VIR_DOMAIN_UNDEFINE_KEEP_NVRAM
+                    return d.undefineFlags(flags)
                 return getattr(d, POWER[op])()
             if op == "snapshot":
                 d.snapshotCreateXML(
@@ -323,7 +337,7 @@ def action(host, name, op, value=None, *, uuid=None):
                 new, custom, *sizes = value
                 if attributes(d.XMLDesc(0), name).get("template_stage") == "building":
                     raise ValueError("Template has not finished installation")
-                valid(new)
+                clone_name(new)
                 args = [
                     "virt-clone",
                     "--connect",

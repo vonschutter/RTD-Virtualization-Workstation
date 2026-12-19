@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .presets import CATALOG
+from .presets import CATALOG, template_name
 
 Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")]
 
@@ -134,6 +134,11 @@ class Profile(Model):
         return CATALOG.get(self.preset)
 
     @property
+    def hostname(self):
+        # Libvirt permits RTD's underscores; unattended guest hostnames do not.
+        return re.sub(r"[_.]+", "-", self.name).rstrip("-")
+
+    @property
     def group(self):
         rpm = self.distribution in ("fedora", "rhel", "opensuse", "sles")
         if self.user_group in ("", "sudo", "wheel"):
@@ -157,7 +162,17 @@ class Profile(Model):
                 raise ValueError("Choose the matching Windows release")
         if self.display != "spice" and self.monitors != 1:
             raise ValueError("Multiple monitors require SPICE")
-        if not re.fullmatch("[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?", self.name):
+        if self.template_role != "none":
+            self.name = template_name(
+                self.distribution, self.template_role, custom=self.name
+            )
+            if len(self.name) > 63:
+                raise ValueError(
+                    "Shorten the template name to 63 characters including the RTD prefix"
+                )
+        elif self.name.lower().startswith("template"):
+            raise ValueError("Names beginning with Template are reserved for templates")
+        elif not re.fullmatch("[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?", self.name):
             raise ValueError("Use a DNS hostname as VM name")
         if self.username in (
             "root",

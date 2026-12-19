@@ -78,10 +78,12 @@ New drafts use available RTD account settings and one local SSH public key by de
 ![Overview with local and remote hosts, operating system badges and a separate Templates group](docs/desktop.png)
 
 1. Open **☰ → Preferences**. In [Auto Install](docs/preferences.png), set the guest username, password, language, keyboard and time zone. **Keys & Commands** accepts one SSH public key per line, plus separate Bash and PowerShell commands. These defaults apply to new drafts on every host. Profiles keep their own values. New passwords live in the desktop keyring; leave the password fields blank to keep an existing credential. No shared password, keys or commands ship with the application. Do not put secrets in command text.
-2. Choose **☰ → Create Template**. Pick a **Server template** or **Desktop template (VDI)** and a unique name. VDI requests desktop packages on supported Linux auto installs. The [assistant](docs/new-machine.png) checks the selected host’s ISO store, rechecks the digest, and downloads missing official media. Use **ISO Library** to explicitly refresh a signed catalog. For licensed Windows or SLES media supply a target path or HTTPS URL and SHA-256.
+2. Open **☰ → [Template Manager](docs/templates.png)**. Choose **Servers** or **Desktops (VDI)**, select a preset and click **Create Template**. For interactive ISO setup with full hardware controls, choose **Custom Template** instead. Names follow the RTD pattern, such as `Template_Ubuntu_Server_LAMP`. VDI requests desktop packages on supported Linux auto installs. The [assistant](docs/new-machine.png) checks the selected host’s ISO store, rechecks the digest, and downloads missing official media. Use **ISO Library** to explicitly refresh a signed catalog. For licensed Windows or SLES media supply a target path or HTTPS URL and SHA-256.
 3. In [Resources](docs/resources.png), choose a size or enter your own values. **Add Hardware** adds disks, network adapters, sound, random number generation, a watchdog or a SCSI controller. SPICE already includes a sound card. Configure the five presets under [Preferences → T-Shirt Sizes](docs/sizes.png).
 4. Check [Account & Setup](docs/account.png) and the [review](docs/review.png), then create the template. An automated template waits for guest-agent verification and shutdown before it becomes ready. Inspect **Activity** for errors. To reuse an ordinary VM as a template, choose **Machine Actions → Toggle Template**. Templates appear under **Templates**, not in Recent Machines or Favorites. Folded badges distinguish templates from ordinary guests.
-5. On the overview, select [Deploy Template](docs/deployment.png). Choose the source, then a new name, identity policy and size. Deployment makes a full clone on the source host. Keep the source size or choose a preset: CPU and RAM change, but the first managed disk only grows. Expand partitions and filesystems in the clone as needed. **Unchanged** copies guest identity and credentials. Use the isolated Linux guest-agent or offline sysprep option where appropriate; review network settings and credentials before first use.
+5. On the overview, select [Deploy Template](docs/deployment.png). On **Installed**, select the source and click **Deploy**. Keep the suggested name (for example `ubuntu-server-lamp-01`) or enter a unique name that does not start with `template`. Choose an identity policy and size. Deployment makes a full clone on the source host. Keep the source size or choose a preset: CPU and RAM change, but the first managed disk only grows. Expand partitions and filesystems in the clone as needed. **Unchanged** copies guest identity and credentials. Use the isolated Linux guest-agent or offline sysprep option where appropriate; review network settings and credentials before first use.
+
+6. To retire a stopped template, select **Installed → Remove** and confirm the host and name. This removes its definition and snapshot metadata, not disk files, existing clones or built-in recipes.
 
 ## Choose an installation mode
 
@@ -135,7 +137,7 @@ rtd-vw profile validate examples/ubuntu-dev.yaml
 rtd-vw profile validate examples/interactive.yaml
 rtd-vw deploy --profile examples/server-template.yaml
 # Once the template is ready and stopped:
-rtd-vw vm clone ubuntu-base --name lab-01 --tshirt-size M --guest-identity
+rtd-vw vm clone Template_Ubuntu_Server --name lab-01 --tshirt-size M --guest-identity
 rtd-vw deploy --profile examples/ubuntu-dev.yaml
 rtd-vw task list
 rtd-vw task logs 1

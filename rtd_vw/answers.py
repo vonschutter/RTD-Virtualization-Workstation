@@ -38,7 +38,7 @@ def suse(p, hashed, packages):
                 localization=dict(
                     language=p.locale, keyboard=p.keyboard, timezone=p.timezone
                 ),
-                hostname={"static": p.name},
+                hostname={"static": p.hostname},
                 software=dict(
                     packages=packages,
                     patterns=[
@@ -66,7 +66,7 @@ def suse(p, hashed, packages):
 <general><mode><confirm config:type="boolean">false</confirm></mode></general>
 <language><language>{p.locale.split(".")[0]}</language></language>
 <keyboard><keymap>{p.keyboard}</keymap></keyboard><timezone><timezone>{p.timezone}</timezone></timezone>
-<networking><dns><hostname>{p.name}</hostname></dns><keep_install_network config:type="boolean">true</keep_install_network></networking>
+<networking><dns><hostname>{p.hostname}</hostname></dns><keep_install_network config:type="boolean">true</keep_install_network></networking>
 <partitioning config:type="list"><drive><use>all</use><initialize config:type="boolean">true</initialize></drive></partitioning>
 <users config:type="list"><user><username>{p.username}</username><fullname>{escape(p.full_name or p.username)}</fullname><user_password>{hashed}</user_password>
 <encrypted config:type="boolean">true</encrypted><groups>users,{p.group}</groups><authorized_keys config:type="list">{keys}</authorized_keys></user></users>
@@ -121,7 +121,7 @@ def windows(p, secret=None):
 <DiskConfiguration><Disk wcm:action="add"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><CreatePartitions>{create}</CreatePartitions><ModifyPartitions>{modify}</ModifyPartitions></Disk></DiskConfiguration>
 <ImageInstall><OSImage><InstallTo><DiskID>0</DiskID><PartitionID>{len(partitions)}</PartitionID></InstallTo></OSImage></ImageInstall>
 </component></settings>
-<settings pass="specialize"><component name="Microsoft-Windows-Shell-Setup" {attrs}><ComputerName>{p.name[:15]}</ComputerName><TimeZone>{zone}</TimeZone></component></settings>
+<settings pass="specialize"><component name="Microsoft-Windows-Shell-Setup" {attrs}><ComputerName>{p.hostname[:15].rstrip('-')}</ComputerName><TimeZone>{zone}</TimeZone></component></settings>
 <settings pass="oobeSystem"><component name="Microsoft-Windows-International-Core" {attrs}>{intl}</component>
 <component name="Microsoft-Windows-Shell-Setup" {attrs}><UserAccounts><LocalAccounts><LocalAccount wcm:action="add">
 <Name>{p.username}</Name><DisplayName>{escape(p.full_name or p.username)}</DisplayName><Group>Administrators</Group><Password><Value>{password}</Value><PlainText>false</PlainText></Password>

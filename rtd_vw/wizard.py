@@ -208,6 +208,7 @@ class Wizard(Gtk.Dialog):
         self.get_style_context().add_class("rtd")
         self.parent_window = parent
         self.rerun = rerun_target
+        self.template_only = template
         self.set_default_size(735, 660)
         self.prefs = defaults.settings()
         self.override = None
@@ -360,12 +361,8 @@ class Wizard(Gtk.Dialog):
             )
         data = parent.info.get(host)
         used = {v["name"] for v in data["vms"]} if isinstance(data, dict) else set()
-        base = "ubuntu-base" if template else "ubuntu-dev"
-        suggested = base
-        suffix = 2
-        while suggested in used:
-            suggested = f"{base}-{suffix}"
-            suffix += 1
+        base = presets.template_name("ubuntu", "server") if template else "ubuntu-dev"
+        suggested = presets.suggest(base, used)
         self.apply_profile(
             initial
             or profile.Profile(
@@ -414,20 +411,7 @@ class Wizard(Gtk.Dialog):
         try:
             if recipe.version:
                 self.set_value("version", recipe.version)
-            if "name" not in self.dirty:
-                base = w.get_active_id()
-                info = self.parent_window.info.get(self.value("host"))
-                names = (
-                    {v["name"] for v in info["vms"]}
-                    if isinstance(info, dict)
-                    else set()
-                )
-                name = base
-                suffix = 2
-                while name in names:
-                    name = f"{base}-{suffix}"
-                    suffix += 1
-                self.set_value("name", name)
+            self.suggest_name()
         finally:
             self.loading = False
         for index, title in enumerate(self.sizes, 1):
@@ -562,6 +546,8 @@ class Wizard(Gtk.Dialog):
         elif "enum" in spec:
             w = Gtk.ComboBoxText()
             for item in spec["enum"]:
+                if key == "template_role" and self.template_only and item == "none":
+                    continue
                 w.append(item, OPTIONS.get(key, {}).get(item, item))
         elif spec["type"] == "integer":
             w = Gtk.SpinButton.new_with_range(spec["minimum"], spec["maximum"], 1)
@@ -632,6 +618,8 @@ class Wizard(Gtk.Dialog):
             or (key == "version" and recipe.distribution == "windows")
         ):
             self.set_value("preset", "")
+        if key in ("host", "template_role", "preset"):
+            self.suggest_name()
         self.dirty.add(key)
         self.errors[key].hide()
         w.get_accessible().set_description("")
@@ -722,21 +710,29 @@ class Wizard(Gtk.Dialog):
             self.loading = False
         self.update_summary()
 
+    def suggest_name(self):
+        if "name" in self.dirty:
+            return
+        system, role, key = map(self.value, ("distribution", "template_role", "preset"))
+        base = (
+            presets.template_name(system, role, key)
+            if role != "none"
+            else key or system + "-dev"
+        )
+        info = self.parent_window.info.get(self.value("host"))
+        used = {v["name"] for v in info["vms"]} if isinstance(info, dict) else set()
+        previous = self.loading
+        self.loading = True
+        self.set_value("name", presets.suggest(base, used))
+        self.loading = previous
+
     def recommend(self, w):
         if self.loading:
             return
         system = self.value("distribution")
         win = system == "windows"
-        info = self.parent_window.info.get(self.value("host"))
-        used = {v["name"] for v in info["vms"]} if isinstance(info, dict) else set()
-        base = system + ("-base" if self.value("template_role") != "none" else "-dev")
-        name = base
-        suffix = 2
-        while name in used:
-            name = f"{base}-{suffix}"
-            suffix += 1
+        self.suggest_name()
         defaults = dict(
-            name=name,
             version=VERSIONS[system],
             firmware="secure" if win else "bios",
             tpm=win,
@@ -950,6 +946,15 @@ class Wizard(Gtk.Dialog):
             self.invalid(
                 "host", "Choose a connected host. Reconnect from the sidebar if needed."
             )
+            return False
+        if data["template_role"] != "none" and data["name"]:
+            data["name"] = presets.template_name(
+                data["distribution"], data["template_role"], custom=data["name"]
+            )
+            if self.value("name") != data["name"]:
+                self.set_value("name", data["name"])
+        elif data["name"].lower().startswith("template"):
+            self.invalid("name", "Choose a name that does not start with Template.")
             return False
         if any(v["name"] == data["name"] for v in info["vms"]):
             self.invalid(

@@ -149,3 +149,21 @@ def test_tumbleweed_catalog(tmp_path, monkeypatch):
         target.acquire(p.model_dump(), tmp_path, lambda *_: None).name
         == digest + ".iso"
     )
+
+
+def test_rtd_names_and_reserved_clone_prefix():
+    from rtd_vw import services
+
+    p = profile.Profile(schema_version=1, name="Lab", template_role="server")
+    assert p.name == "Template_Ubuntu_Server_Lab"
+    assert p.hostname == "Template-Ubuntu-Server-Lab"
+    assert (
+        presets.suggest(
+            "Template_Debian_VDI_KDE__base", {"debian-vdi-kde-01"}, clone=True
+        )
+        == "debian-vdi-kde-02"
+    )
+    assert presets.suggest("template-Template", set(), clone=True) == "guest-01"
+    assert services.clone_name("finance-01") == "finance-01"
+    with pytest.raises(ValueError, match="Template"):
+        services.clone_name("tEMPlateSomething")

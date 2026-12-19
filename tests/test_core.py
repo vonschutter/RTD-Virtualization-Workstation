@@ -435,3 +435,22 @@ def test_template_state_and_clone_size():
     clone.XMLDesc.return_value = base
     with pytest.raises(ValueError, match="shared"):
         services.prepare_clone(conn, source, clone, [4, 8192, 100])
+
+
+def test_remove_stopped_template_and_reject_reserved_clone(isolated, monkeypatch):
+    conn = libvirt.open("test:///default")
+    name = "Template_Debian_Server"
+    guest = conn.defineXML(
+        f"<domain type='test'><name>{name}</name><memory>1024000</memory>"
+        "<os><type>hvm</type></os></domain>"
+    )
+    guest.snapshotCreateXML("<domainsnapshot><name>baseline</name></domainsnapshot>")
+    uid = guest.UUIDString()
+    monkeypatch.setattr(store, "hosts", lambda: {"local": "test:///default"})
+    monkeypatch.setattr(transport, "connect", lambda _: conn)
+    monkeypatch.setattr(conn, "close", lambda: None)
+    with pytest.raises(ValueError, match="Template"):
+        services.action("local", name, "clone", ("TEMPLATE-copy", False), uuid=uid)
+    services.action("local", name, "undefine", "template", uuid=uid)
+    assert name not in [vm.name() for vm in conn.listAllDomains()]
+    libvirt.virConnect.close(conn)

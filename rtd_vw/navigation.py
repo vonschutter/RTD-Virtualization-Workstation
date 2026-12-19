@@ -97,7 +97,7 @@ class Navigation:
             "open-menu-symbolic",
             [
                 ("New Virtual Machine…", self.new),
-                ("Create Template…", self.new_template),
+                ("Template Manager…", self.new_template),
                 ("Deploy Template…", self.deploy_template),
                 ("Add Host…", self.add_host),
                 ("Open Profile…", self.profiles),

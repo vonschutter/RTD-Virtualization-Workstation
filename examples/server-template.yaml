@@ -1,6 +1,6 @@
 # Install a reusable Ubuntu base; resolve the credential from the desktop keyring.
 schema_version: 1
-name: ubuntu-base
+name: Template_Ubuntu_Server
 template_role: server
 distribution: ubuntu
 version: "24.04"

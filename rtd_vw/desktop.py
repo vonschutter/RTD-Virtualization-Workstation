@@ -11,7 +11,18 @@ from pathlib import Path
 
 import libvirt
 
-from . import console, defaults, icons, profile, rtd, services, store, transport, wizard
+from . import (
+    console,
+    defaults,
+    icons,
+    presets,
+    profile,
+    rtd,
+    services,
+    store,
+    transport,
+    wizard,
+)
 from .metrics import Usage
 from .navigation import ACTIONS, Navigation
 from .widgets import (
@@ -452,6 +463,11 @@ class Window(Navigation, Gtk.Window):
                 label(host or "Virtual Machines", "page-title"),
                 pack(
                     box(),
+                    icon_button(
+                        "preferences-system-symbolic",
+                        "Template Manager",
+                        self.new_template,
+                    ),
                     button(
                         "Deploy Template",
                         self.deploy_template,
@@ -1026,6 +1042,13 @@ class Window(Navigation, Gtk.Window):
                 "shutdown": "The guest will be asked to shut down.",
                 "restart": "The guest will be asked to restart.",
             }.get(op, "Unsaved work will be lost.")
+            removing_template = op == "undefine" and vm.get("is_template")
+            if removing_template:
+                verb = "Remove Template"
+                body = (
+                    "Remove the definition and its snapshot metadata? "
+                    "Disk files and deployed VMs will be retained."
+                )
             if not confirm(
                 self,
                 f"{verb} ‘{n}’ on ‘{h}’?",
@@ -1034,6 +1057,8 @@ class Window(Navigation, Gtk.Window):
                 op in ("off", "reset", "undefine"),
             ):
                 return
+            if removing_template:
+                return run("template")
         if op == "snapshot":
             result = form(
                 self,
@@ -1059,7 +1084,9 @@ class Window(Navigation, Gtk.Window):
                 [
                     (
                         "New VM",
-                        ("vm-" + n.removeprefix("template-") + "-01")
+                        presets.suggest(
+                            n, {v["name"] for v in self.info[h]["vms"]}, clone=True
+                        )
                         if template
                         else n + "-copy",
                     ),
@@ -1076,6 +1103,9 @@ class Window(Navigation, Gtk.Window):
                 "Deploy" if template else "Clone",
             )
             if result:
+                services.clone_name(result[0])
+                if any(v["name"] == result[0] for v in self.info[h]["vms"]):
+                    return message(self, "That VM name already exists on this host.")
                 run(
                     (
                         result[0],
@@ -1127,41 +1157,20 @@ class Window(Navigation, Gtk.Window):
         if kind == "Resources":
             return document(self, h, json.dumps(data, indent=2))
         if kind == "Templates":
-            return self.deploy_template(h)
+            return self.new_template(h, installed=True)
         from .resources import Resources
 
         Resources(self, h, kind).present()
 
-    def new_template(self):
-        self.safe(
-            lambda: wizard.Wizard(self, self.host, template=True).present_wizard()
-        )
+    def new_template(self, host=None, installed=False):
+        from .templates import Manager
+
+        self.safe(lambda: Manager(self, host, installed).present_manager())
 
     def deploy_template(self, host=None):
-        sources = {
-            f"{v['name']} · {h} · {v.get('template_role', 'VM').upper()} · {v['state']}": (
-                h,
-                v,
-            )
-            for h, data in self.info.items()
-            if isinstance(data, dict) and (not host or host == h)
-            for v in data["vms"]
-            if v.get("is_template")
-        }
-        if not sources:
-            if confirm(
-                self,
-                "Create your first template?",
-                "Create a server or desktop template, or mark a VM using Machine Actions → Toggle Template.",
-                "Create Template",
-                False,
-            ):
-                self.new_template()
-            return
-        result = form(self, "Deploy Template", [("Source", list(sources))], "Continue")
-        if not result:
-            return
-        h, v = sources[result[0]]
+        self.new_template(host, installed=True)
+
+    def deploy_source(self, h, v):
         if not services.permitted(v, "clone"):
             return message(
                 self, "Finish installation and shut down the template before deploying."
