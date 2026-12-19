@@ -26,7 +26,7 @@ Priority: optional
 Architecture: all
 Maintainer: RTD Virtualization Workstation <maintainer@localhost>
 Depends: python3 (>= 3.11), python3-gi, python3-gi-cairo, python3-libvirt, python3-keyring (>= 24), python3-secretstorage, python3-pydantic (>= 2.6), python3-yaml (>= 6), gir1.2-gtk-3.0, gir1.2-gtk-vnc-2.0, gir1.2-spiceclientgtk-3.0, gir1.2-vte-2.91, openssh-client, openssl, libvirt-clients, virt-install | virtinst
-Recommends: gstreamer1.0-plugins-good, gstreamer1.0-pulseaudio, xorriso, gpgv, gpg, ubuntu-keyring, osinfo-db
+Recommends: acl, gstreamer1.0-plugins-good, gstreamer1.0-pulseaudio, xorriso, gpgv, gpg, ubuntu-keyring, osinfo-db
 Description: RTD Virtualization Workstation (experimental)
  Native GTK desktop and command line client for KVM and QEMU.
 CONTROL

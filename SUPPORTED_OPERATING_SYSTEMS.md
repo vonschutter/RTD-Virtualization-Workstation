@@ -13,7 +13,7 @@ No release is production-certified. Tests used x86-64 KVM, BIOS, one VirtIO disk
 |openSUSE Leap 16.0|[Agama profile](https://agama-project.github.io/docs/user/reference/profile/users) in agama.json on RTDSETUP media|Experimental. Pinned offline image. Boot paths, patterns and product selection need installation testing.|
 |Windows 10/11 and Server|Licensed user-supplied media and built-in Autounattend.xml|Experimental. Version is the osinfo suffix, e.g. 11 or 2k22. No Windows media tested. Accept licensing and select an edition in Setup if prompted. Password encoding is reversible. Unmapped time zones use UTC. No automatic VirtIO driver pack, product key handling or guest-agent installer. Without an installed QEMU guest agent verification fails.|
 
-On a cache miss the Ubuntu and Debian catalogs resolve a current point release, so a newer image is not automatically qualified. For reproducibility select a specific ISO and pin its digest. Tested SHA-256:
+The release picker checks stable Ubuntu, Debian, Fedora and openSUSE channels. Ubuntu and Debian resolve a current point release before searching local files. Verified the Ubuntu 26.04.1 Desktop image in a boot pool and resolved catalog entries for Ubuntu Server 26.10, Debian 13.8.0, Fedora 45 Server and Leap 16.1. These are media checks, not full installation tests. New Fedora Server images use the release JSON SHA-256; newer Leap offline media use the vendor SHA-512. For reproducibility select a specific ISO and pin its digest. Tested SHA-256:
 
 - Ubuntu: `97f3d7ffb032c3eb3b23d2c8be9cc76e60c2c1f2c0146ba5ba9fe01cafae0fd8`
 - Debian: `3770c7a54890f7574a68a8b402e553806a81d6bccfb379554caad3a9a857931e`

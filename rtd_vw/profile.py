@@ -97,7 +97,7 @@ class Profile(Model):
     version: Name = "24.04"
     media: str = Field(
         default="official",
-        pattern=r"^official$|^/[A-Za-z0-9_./ -]+\.iso$|^https://[a-zA-Z0-9.-]+/[a-zA-Z0-9_./-]+\.iso$",
+        pattern=r"^official$|^/[A-Za-z0-9_./ '+()~-]+\.[iI][sS][oO]$|^https://[a-zA-Z0-9.-]+/[a-zA-Z0-9_./-]+\.iso$",
     )
     sha256: str = Field(default="", pattern=r"^([A-Fa-f0-9]{64})?$")
     cores: int = Field(default=2, ge=1, le=512)
@@ -146,7 +146,7 @@ class Profile(Model):
         return (
             self.vdi
             and self.distribution == "ubuntu"
-            and self.version == "24.04"
+            and self.version != "22.04"
             and self.media == "official"
             and self.preset in ("", "ubuntu-gnome")
         )
@@ -215,26 +215,24 @@ class Profile(Model):
         except (KeyError, ValueError):
             raise ValueError("Unknown timezone") from None
         if self.media == "official":
-            if (self.distribution, self.version) not in (
-                ("ubuntu", "22.04"),
-                ("ubuntu", "24.04"),
-                ("debian", "13"),
-                ("fedora", "44"),
-                ("opensuse", "15.6"),
-                ("opensuse", "16.0"),
-                ("opensuse", "tumbleweed"),
-            ):
+            releases = {
+                "ubuntu": r"(?:22|2[4-9]|[3-9]\d)\.(?:04|10)",
+                "debian": r"1[3-9]",
+                "fedora": r"(?:4[4-9]|[5-9]\d)",
+                "opensuse": r"15\.6|16\.\d+|tumbleweed",
+            }
+            if not re.fullmatch(releases.get(self.distribution, r"(?!)"), self.version):
                 raise ValueError(
-                    "Official catalog: Ubuntu Server 22.04/24.04, Debian 13, Fedora 44 or openSUSE Leap 15.6/16.0 or Tumbleweed"
+                    "Choose a supported Ubuntu, Debian, Fedora or openSUSE catalog release"
                 )
         elif not self.sha256 or ".." in self.media.split("/"):
             raise ValueError("Supply safe media path and SHA-256")
         if (
             self.install_mode == "auto"
             and self.distribution == "ubuntu"
-            and self.version not in ("22.04", "24.04")
+            and not re.fullmatch(r"(?:22|2[4-9]|[3-9]\d)\.(?:04|10)", self.version)
         ):
-            raise ValueError("Ubuntu Server adapter expects 22.04 or 24.04")
+            raise ValueError("Choose a supported Ubuntu release such as 26.04")
         if self.distribution == "windows" and any(
             step.type != "powershell" for step in self.post_install
         ):

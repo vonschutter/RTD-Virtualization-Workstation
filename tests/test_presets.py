@@ -134,6 +134,7 @@ def test_rtd_recipe(key, tmp_path, monkeypatch):
 
 
 def test_tumbleweed_catalog(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
     digest = hashlib.sha256(b"image").hexdigest()
 
     def fetch(url, path, report):
@@ -155,7 +156,7 @@ def test_tumbleweed_catalog(tmp_path, monkeypatch):
     )
     assert (
         target.acquire(p.model_dump(), tmp_path, lambda *_: None).name
-        == digest + ".iso"
+        == "openSUSE-Tumbleweed-DVD-x86_64-Snapshot20261216-Media.iso"
     )
 
 
@@ -238,6 +239,4 @@ def test_ubuntu_desktop_media_separate_from_server(tmp_path, monkeypatch):
         iso = tmp_path / (checksum + ".iso")
         iso.touch()
         iso.with_suffix(".json").write_text(json.dumps(target.media_metadata(data)))
-        assert target.resolve_media(data, tmp_path, tmp_path, lambda *_: None)[
-            0
-        ] == str(iso)
+        assert target.cached_offline(data, tmp_path, lambda *_: None)[0] == str(iso)

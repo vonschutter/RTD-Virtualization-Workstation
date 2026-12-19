@@ -228,7 +228,7 @@
     },
     "media": {
       "default": "official",
-      "pattern": "^official$|^/[A-Za-z0-9_./ -]+\\.iso$|^https://[a-zA-Z0-9.-]+/[a-zA-Z0-9_./-]+\\.iso$",
+      "pattern": "^official$|^/[A-Za-z0-9_./ '+()~-]+\\.[iI][sS][oO]$|^https://[a-zA-Z0-9.-]+/[a-zA-Z0-9_./-]+\\.iso$",
       "title": "Media",
       "type": "string"
     },

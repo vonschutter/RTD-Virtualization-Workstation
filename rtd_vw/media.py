@@ -1,0 +1,274 @@
+"""Browse target ISO stores and transfer images without blocking the GTK desktop."""
+
+from pathlib import Path
+import time
+
+from . import profile, services, target, transport
+from .widgets import (
+    Gtk,
+    box,
+    button,
+    choose,
+    combo,
+    detail,
+    form,
+    label,
+    pack,
+    read,
+    scroll,
+)
+
+FALLBACK = {
+    "ubuntu": ["26.04", "24.04", "22.04"],
+    "debian": ["13"],
+    "fedora": ["45", "44"],
+    "opensuse": ["16.1", "16.0", "15.6", "tumbleweed"],
+}
+
+
+def versions(owner, system):
+    live = getattr(owner, "releases", {}).get(system, [])
+    return list(dict.fromkeys(live + FALLBACK.get(system, [])))
+
+
+def refresh_releases(owner):
+    """Refresh suggestions independently so a slow vendor cannot delay other OSes."""
+    if time.monotonic() < getattr(owner, "next_release_check", 0):
+        return
+    owner.next_release_check = time.monotonic() + 3600
+    owner.releases = getattr(owner, "releases", {})
+
+    def loaded(system, values):
+        if values:
+            owner.releases[system] = values
+            for window in Gtk.Window.list_toplevels():
+                if getattr(window, "parent_window", None) is owner and hasattr(
+                    window, "update_versions"
+                ):
+                    window.update_versions(system)
+
+    for system in FALLBACK:
+        owner.async_call(
+            lambda s=system: target.releases(s),
+            lambda values, s=system: loaded(s, values),
+            lambda _: None,
+        )
+
+
+class Manager(Gtk.Dialog):
+    def __init__(self, owner, picker=None):
+        super().__init__(
+            title="Media Manager",
+            transient_for=picker or owner,
+            modal=True,
+            destroy_with_parent=True,
+        )
+        self.owner = owner
+        self.picker = picker
+        self.generation = 0
+        self.set_default_size(850, 530)
+        area = self.get_content_area()
+        area.set_border_width(14)
+        area.set_spacing(10)
+        hosts = [
+            h
+            for h in owner.hosts
+            if h not in owner.offline and isinstance(owner.info.get(h), dict)
+        ]
+        if picker:
+            hosts = [h for h in hosts if h == picker.value("host")]
+        self.host = combo(
+            hosts,
+            picker.value("host")
+            if picker
+            else owner.host
+            if owner.host in hosts
+            else None,
+        )
+        self.host.set_sensitive(picker is None)
+        self.refresh = button("Refresh", self.load, "view-refresh-symbolic")
+        self.add_iso = button("Add ISO…", self.add_image, "list-add-symbolic")
+        self.download = button(
+            "Download…", self.download_image, "folder-download-symbolic"
+        )
+        pack(
+            area,
+            pack(
+                box(),
+                label("Host"),
+                self.host,
+                self.refresh,
+                self.add_iso,
+                self.download,
+            ),
+        )
+        self.model = Gtk.ListStore(str, str, str, str)
+        self.tree = Gtk.TreeView(model=self.model, search_column=0)
+        for i, title in enumerate(["Image", "Location", "Size"]):
+            cell = Gtk.CellRendererText(ypad=7, ellipsize=3)
+            col = Gtk.TreeViewColumn(title, cell, text=i)
+            col.set_min_width([280, 310, 100][i])
+            col.set_expand(i == 0)
+            col.set_resizable(True)
+            col.set_sort_column_id(i)
+            self.tree.append_column(col)
+        self.tree.set_tooltip_column(3)
+        area.pack_start(scroll(self.tree), True, True, 0)
+        self.path = label()
+        self.path.set_ellipsize(1)
+        self.path.set_selectable(True)
+        self.status = detail("")
+        pack(area, self.path, self.status)
+        self.add_button("Close", Gtk.ResponseType.CLOSE)
+        self.use = button("Use ISO" if picker else "Calculate SHA-256", self.select)
+        self.use.get_style_context().add_class("suggested-action")
+        self.add_action_widget(self.use, Gtk.ResponseType.APPLY)
+        self.tree.get_selection().connect("changed", self.selection)
+        self.tree.connect(
+            "row-activated",
+            lambda *_: self.use.clicked() if self.use.get_sensitive() else None,
+        )
+        self.host.connect("changed", lambda *_: self.load())
+        self.connect(
+            "response",
+            lambda _, response: (
+                self.destroy() if response != Gtk.ResponseType.APPLY else None
+            ),
+        )
+        self.connect("destroy", lambda *_: setattr(self, "generation", -1))
+        self.show_all()
+        self.load()
+
+    def selection(self, selection):
+        model, it = selection.get_selected()
+        self.path.set_text(model[it][3] if it is not None else "")
+        self.use.set_sensitive(it is not None)
+
+    def work(self, status, fn, done):
+        self.generation += 1
+        generation = self.generation
+        self.status.set_text(status)
+        for w in (
+            self.tree,
+            self.refresh,
+            self.add_iso,
+            self.download,
+            self.use,
+            self.host,
+        ):
+            w.set_sensitive(False)
+
+        def finish(value, failed=False):
+            if generation != self.generation:
+                return
+            for w in (self.tree, self.refresh, self.add_iso, self.download):
+                w.set_sensitive(True)
+            self.host.set_sensitive(self.picker is None)
+            self.selection(self.tree.get_selection())
+            if failed:
+                self.status.set_text(str(value))
+            else:
+                done(value)
+
+        self.owner.async_call(fn, finish, lambda reason: finish(reason, True))
+
+    def load(self):
+        self.model.clear()
+        self.selection(self.tree.get_selection())
+        host = read(self.host)
+        if not host:
+            self.status.set_text("Connect a host to manage its installation media.")
+            self.add_iso.set_sensitive(False)
+            self.download.set_sensitive(False)
+            return
+        uri = self.owner.hosts[host]
+
+        def loaded(rows):
+            self.rows = {r["path"]: r for r in rows}
+            for r in rows:
+                path = Path(r["path"])
+                name = (
+                    path.name
+                    if not r["distribution"] or len(path.stem) != 64
+                    else f"{r['distribution']} {r['version']} {r['edition']} · {path.name[:12]}"
+                )
+                self.model.append(
+                    (name, str(path.parent), f"{r['size'] / 2**30:.2f} GiB", str(path))
+                )
+            self.status.set_text(
+                f"{len(rows)} images on {host}. Add ISO copies a file from this computer to the host’s Virtual-DVDs/Downloaded folder."
+            )
+
+        self.work(
+            "Looking for installation media…", lambda: transport.media(uri), loaded
+        )
+
+    def add_image(self):
+        path = choose(self, "Copy an ISO to " + read(self.host))
+        if path:
+            uri = self.owner.hosts[read(self.host)]
+            self.work(
+                "Copying and verifying the ISO…",
+                lambda: transport.add_media(uri, path),
+                lambda _: self.load(),
+            )
+
+    def download_image(self):
+        options = {}
+        for system, title in [
+            ("ubuntu", "Ubuntu Server"),
+            ("ubuntu", "Ubuntu Desktop"),
+            ("debian", "Debian"),
+            ("fedora", "Fedora Server"),
+            ("opensuse", "openSUSE"),
+        ]:
+            for release in versions(self.owner, system):
+                desktop = title == "Ubuntu Desktop"
+                if desktop and release == "22.04":
+                    continue
+                options[f"{title} {release}"] = (
+                    system,
+                    release,
+                    "ubuntu-gnome" if desktop else "",
+                )
+        choice = form(
+            self, "Download official ISO", [("Installer", list(options))], "Download"
+        )
+        if choice:
+            system, release, preset = options[choice[0]]
+            plan = profile.Profile(
+                schema_version=1,
+                name="media",
+                distribution=system,
+                version=release,
+                preset=preset,
+                host=read(self.host),
+            )
+
+            def started(result):
+                self.destroy()
+                self.owner.started(result)
+
+            self.work(
+                "Submitting download…",
+                lambda: services.submit(plan, download=True),
+                started,
+            )
+
+    def select(self):
+        path = self.path.get_text()
+        uri = self.owner.hosts[read(self.host)]
+
+        def loaded(digest):
+            if self.picker:
+                self.picker.use_media(self.rows[path], digest)
+                self.destroy()
+            else:
+                self.status.set_selectable(True)
+                self.status.set_text(f"SHA-256 · {Path(path).name}\n{digest}")
+
+        self.work(
+            "Calculating SHA-256 on the host…",
+            lambda: transport.target_call(uri, "media_digest", path),
+            loaded,
+        )

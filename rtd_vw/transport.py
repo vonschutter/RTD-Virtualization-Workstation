@@ -1,5 +1,6 @@
 """Send target jobs through verified SSH or local stdin without exposing arguments."""
 
+import hashlib
 import json
 import re
 import shlex
@@ -117,24 +118,81 @@ def events(uri, job):
     return [json.loads(line) for line in result.stdout.splitlines() if line]
 
 
-def media(uri):
+def target_call(uri, operation, *args):
+    """Run the same target helpers over verified SSH or local stdin."""
     code = """
-from pathlib import Path
-import json,os,re
-cache=Path(os.environ.get("XDG_STATE_HOME",Path.home()/".local/state"))/"rtd-vw/iso"
-result=[]
-for path in cache.glob("*.iso"):
-    if not re.fullmatch("[a-f0-9]{64}",path.stem) or path.is_symlink() or not path.is_file():continue
-    meta=path.with_suffix(".json")
-    label=json.loads(meta.read_text()) if meta.is_file() else {}
-    result.append(dict(path=str(path),sha256=path.stem,size=path.stat().st_size,distribution=label.get('distribution'),version=label.get('version'),edition=label.get('edition','')))
-print(json.dumps(result))
+import json,sys
+source,uri,operation,args=json.load(sys.stdin)
+scope={'__name__':'rtd_target'}
+exec(compile(source,'<rtd-target>','exec'),scope)
+try:
+    print(json.dumps(scope[operation](uri,*args)))
+except Exception as exc:
+    sys.exit(str(exc))
 """
-    return json.loads(
-        subprocess.run(
-            python(uri, code), check=True, timeout=20, capture_output=True
-        ).stdout
+    if operation not in {"media_inventory", "media_digest", "home_pool"}:
+        raise ValueError("Unknown target operation")
+    result = subprocess.run(
+        python(uri, code),
+        input=json.dumps(
+            [Path(target.__file__).read_text(), target_uri(uri), operation, args]
+        ),
+        capture_output=True,
+        text=True,
+        timeout=600,
     )
+    if result.returncode:
+        raise ValueError(result.stderr.strip()[-450:] or "Target unavailable")
+    return json.loads(result.stdout)
+
+
+def media(uri):
+    return target_call(uri, "media_inventory")
+
+
+def add_media(uri, source):
+    """Stream a local ISO to the selected host without overwriting existing files."""
+    path = Path(source)
+    if (
+        path.suffix.lower() != ".iso"
+        or not path.is_file()
+        or path.is_symlink()
+        or not path.stat().st_size
+    ):
+        raise ValueError("Choose a nonempty ISO file")
+    code = """
+import hashlib,os,sys,tempfile,shutil
+from pathlib import Path
+directory = Path.home() / "Virtual-DVDs" / "Downloaded"
+directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+dest = directory / Path(sys.argv[1]).name
+if dest.exists(): sys.exit("An ISO with this name already exists.")
+with tempfile.TemporaryDirectory(dir=directory) as tmp:
+    path=Path(tmp)/"media"
+    with path.open("wb") as out:
+        shutil.copyfileobj(sys.stdin.buffer,out,1024**2)
+    with path.open("rb") as f:
+        if hashlib.file_digest(f,"sha256").hexdigest()!=sys.argv[2]:
+            sys.exit("ISO transfer checksum mismatch")
+    path.chmod(0o600)
+    os.link(path,dest)
+print(dest)
+"""
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        stream.seek(0)
+        result = subprocess.run(
+            python(uri, code, path.name, digest),
+            stdin=stream,
+            capture_output=True,
+            timeout=21600,
+        )
+    if result.returncode:
+        raise ValueError(
+            result.stderr.decode(errors="replace").strip()[-450:]
+            or "ISO transfer failed"
+        )
+    return result.stdout.decode().strip()
 
 
 def control(uri, job, operation):

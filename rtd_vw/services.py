@@ -112,10 +112,16 @@ def inventory(uri):
             )
         for pool in conn.listAllStoragePools():
             state, size, used, free = pool.info()
+            active = bool(pool.isActive())
+            definition = (
+                ET.fromstring(pool.XMLDesc(0)) if active else ET.Element("pool")
+            )
             data["pools"].append(
                 dict(
                     name=pool.name(),
-                    active=bool(pool.isActive()),
+                    path=definition.findtext("target/path"),
+                    directory=definition.get("type") == "dir",
+                    active=active,
                     autostart=bool(pool.autostart()),
                     capacity=size,
                     used=used,
@@ -271,6 +277,40 @@ def clone_name(name):
     return valid(name)
 
 
+def clone_storage(conn, source, name, pool_name):
+    if not pool_name:
+        return ["--auto-clone"]
+    pool = conn.storagePoolLookupByName(pool_name)
+    definition = ET.fromstring(pool.XMLDesc(0))
+    path = definition.findtext("target/path")
+    if (
+        not pool.isActive()
+        or definition.get("type") != "dir"
+        or not path
+        or not path.startswith("/")
+    ):
+        raise ValueError("Choose an active directory pool for the clone")
+    disks = ET.fromstring(source.XMLDesc(0)).findall("./devices/disk[@device='disk']")
+    args = []
+    pool.refresh(0)
+    existing = set(pool.listVolumes())
+    for disk in disks:
+        if disk.find("readonly") is not None or disk.find("shareable") is not None:
+            continue
+        driver = disk.find("driver")
+        fmt = driver.get("type") if driver is not None else "raw"
+        if fmt not in ("raw", "qcow2") or disk.get("type") not in ("file", "volume"):
+            raise ValueError("Choose source storage for non-file or special disks")
+        suffix = "" if not args else f"-{len(args) // 2 + 1}"
+        filename = f"{name}{suffix}.{fmt}"
+        if filename in existing:
+            raise ValueError(f"{filename} already exists in {pool_name}")
+        args.extend(["--file", path.rstrip("/") + "/" + filename])
+    if not args:
+        raise ValueError("No private disks to copy")
+    return args
+
+
 def prepare_clone(conn, source, clone, size):
     xml = clone.XMLDesc(0)
     root = ET.fromstring(xml)
@@ -355,7 +395,7 @@ def action(host, name, op, value=None, *, uuid=None):
                     name,
                     "--name",
                     new,
-                    "--auto-clone",
+                    *clone_storage(c, d, new, sizes[1] if len(sizes) > 1 else None),
                 ]
                 if name.startswith("-"):
                     raise ValueError("Invalid source")

@@ -14,9 +14,9 @@ See [Ubuntu example](examples/ubuntu-dev.yaml), [Debian override](examples/debia
 |ssh_keys|List of OpenSSH public keys for built-in Linux installations. Never supply private keys.|
 |devices|Additional hardware list: each entry has kind and optionally a string value. disk requires GiB as a string, network/bridge require a name. user, sound, rng, watchdog and controller have no value.|
 |host, description, autostart|Inventory alias (default local), optional domain description, libvirt autostart.|
-|distribution, version, media, sha256|Quote the release string. Use official for the signed catalog, pinned vendor build or current Tumbleweed HTTPS checksum, otherwise an absolute target .iso path or HTTPS .iso URL plus a trusted 64-digit SHA-256. No embedded URL credentials.|
+|distribution, version, media, sha256|Quote the release string. Use official for the signed Ubuntu/Debian catalog, pinned vendor build or current Fedora/openSUSE HTTPS checksum, otherwise an absolute target .iso path or HTTPS .iso URL plus a trusted 64-digit SHA-256. No embedded URL credentials.|
 |sockets, cores, threads, cpu, memory_mib|Topology multiplies to vCPU count; host-passthrough by default.|
-|pool, disk_gib, format, bus|Primary managed disk. QCOW2 for internal snapshots.|
+|pool, disk_gib, format, bus|Primary managed disk. The wizard resolves host-specific VM/template storage defaults to an explicit pool name. QCOW2 for internal snapshots.|
 |network_type, network, nic|network = libvirt network, bridge = host bridge, user = unprivileged user networking (source ignored).|
 |monitors|Integer 1–4, default 1. More than one requires SPICE and configures Virtio video outputs.|
 |firmware, tpm, display|bios, uefi or secure; optional emulator TPM; spice or vnc through libvirt graphics sockets.|

@@ -539,3 +539,57 @@ def test_debian_template_progress_enters_console_tab(workstation, monkeypatch):
     w.install_progress.update()
     assert w.tabs[("lab", "lab-id")].view.get_visible_child_name() == "Console"
     assert connections == [(w.hosts["lab"], name, "lab-id")]
+
+
+def test_latest_release_and_separate_storage_defaults(workstation):
+    from rtd_vw import store, wizard
+
+    w = workstation
+    w.releases = {"ubuntu": ["26.10", "26.04"], "debian": ["13"]}
+    w.info["local"]["pools"].append(dict(name="home", active=True, free=100 * 2**30))
+    store.put("pool:qemu:///system:templates", "home")
+    d = wizard.Wizard(w, "local")
+    try:
+        assert d.value("version") == "26.10" and d.value("pool") == "images"
+        d.set_value("version", "26.04")
+        d.update_versions("ubuntu")
+        assert d.value("version") == "26.04"
+        d.set_value("template_role", "vdi")
+        assert d.value("pool") == "home"
+        d.set_value("host", "lab")
+        assert d.value("pool") == "images"
+        d.set_value("distribution", "debian")
+        assert d.value("version") == "13"
+    finally:
+        d.destroy()
+
+
+def test_media_manager_picker(workstation, monkeypatch):
+    from rtd_vw import media, wizard, transport
+
+    w = workstation
+    monkeypatch.setattr(w, "async_call", lambda fn, done, fail: done(fn()))
+    monkeypatch.setattr(
+        transport,
+        "media",
+        lambda uri: [
+            dict(
+                path="/var/lib/libvirt/boot/test.iso",
+                size=5000,
+                distribution=None,
+                version=None,
+            )
+        ],
+    )
+    monkeypatch.setattr(transport, "target_call", lambda *args: "a" * 64)
+    d = wizard.Wizard(w, "lab")
+    try:
+        d.automatic.set_active(False)
+        m = media.Manager(w, d)
+        assert not m.host.get_sensitive() and m.host.get_active_id() == "lab"
+        m.tree.get_selection().select_path(0)
+        m.use.clicked()
+        assert d.value("media") == "/var/lib/libvirt/boot/test.iso"
+        assert d.value("sha256") == "a" * 64
+    finally:
+        d.destroy()

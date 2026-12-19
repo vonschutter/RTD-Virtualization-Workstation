@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import time
 import urllib.request
+import urllib.error
+from contextlib import ExitStack, closing
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -67,8 +69,11 @@ def fetch(url, path, report):
             raise ValueError("Incomplete download")
 
 
+DEBIAN_BASE = "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/"
+
+
 def debian_official(version, tmp, report):
-    base = "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/"
+    base = DEBIAN_BASE
     sums = tmp / "SHA256SUMS"
     sig = tmp / "SHA256SUMS.sign"
     for f in (sums, sig):
@@ -158,27 +163,310 @@ def media_metadata(p):
     return entry
 
 
+BOOT = Path("/var/lib/libvirt/boot")
+FEDORA_FEED = "https://fedoraproject.org/releases.json"
+
+
+def download_directory():
+    return Path.home() / "Virtual-DVDs" / "Downloaded"
+
+
+def catalog_text(url):
+    with urllib.request.build_opener(SecureRedirect).open(url, timeout=12) as response:
+        return response.read(8 * 1024**2).decode()
+
+
+def fedora_images():
+    result = {}
+    for item in json.loads(catalog_text(FEDORA_FEED)):
+        version = item.get("version", "")
+        url = item.get("link", "")
+        if (
+            re.fullmatch(r"[0-9]{2,3}", version)
+            and re.fullmatch(
+                r"https://download\.fedoraproject\.org/pub/fedora/linux/releases/"
+                + version
+                + r"/Server/x86_64/iso/Fedora-Server-dvd-x86_64-"
+                + version
+                + r"-[0-9.]+\.iso",
+                url,
+            )
+            and re.fullmatch("[a-f0-9]{64}", item.get("sha256", ""))
+        ):
+            result[version] = (url, item["sha256"])
+    return result
+
+
+def releases(system):
+    """Use published stable channels, never beta, development or daily images."""
+    if system == "ubuntu":
+        data = catalog_text("https://changelogs.ubuntu.com/meta-release")
+        versions = [
+            m[1]
+            for block in data.split("\n\n")
+            if re.search(r"^Supported: 1$", block, re.M)
+            and (m := re.search(r"^Version: (\d{2}\.\d{2})", block, re.M))
+            and m[1] >= "22.04"
+        ]
+    elif system == "debian":
+        versions = re.findall(
+            r"debian-(\d+)\.\d+\.\d+-amd64-netinst\.iso", catalog_text(DEBIAN_BASE)
+        )
+    elif system == "fedora":
+        versions = list(fedora_images())
+    elif system == "opensuse":
+        versions = re.findall(
+            r"/leap/(16\.\d+)/", catalog_text("https://get.opensuse.org/leap/")
+        )
+    else:
+        return []
+    return sorted(
+        set(versions), key=lambda v: tuple(map(int, v.split("."))), reverse=True
+    )
+
+
+def directory_images(directory, uri=None):
+    """The system boot pool is commonly searchable but not listable (0711)."""
+    try:
+        paths = list(directory.iterdir())
+    except PermissionError:
+        if directory != BOOT or not uri:
+            return []
+        try:
+            with closing(libvirt.open(uri)) as conn:
+                pools = conn.listAllStoragePools(
+                    libvirt.VIR_CONNECT_LIST_STORAGE_POOLS_ACTIVE
+                )
+                paths = [
+                    Path(vol.path())
+                    for pool in pools
+                    if ET.fromstring(pool.XMLDesc(0)).findtext("target/path")
+                    == str(BOOT)
+                    for vol in pool.listAllVolumes()
+                ]
+        except libvirt.libvirtError:
+            return []
+    except FileNotFoundError:
+        return []
+    return sorted(
+        p
+        for p in paths
+        if p.parent == directory
+        and p.suffix.lower() == ".iso"
+        and not p.is_symlink()
+        and p.is_file()
+        and os.access(p, os.R_OK)
+    )
+
+
+def media_dirs(cache):
+    home = download_directory()
+    return [BOOT, home, home.with_name("Donloaded"), cache]
+
+
+def media_identity(name):
+    """Recognize common installer filenames for the picker, not for trust."""
+    for distribution, pattern in (
+        ("ubuntu", r"ubuntu-(\d{2}\.\d{2})(?:\.\d+)*-(desktop|live-server)-amd64"),
+        ("debian", r"debian-(\d+)\.[0-9.]+-amd64-netinst"),
+        ("fedora", r"Fedora-Server-dvd-x86_64-(\d+)-"),
+        ("opensuse", r"(?:openSUSE-)?Leap-(\d+\.\d+)-"),
+        ("opensuse", r"openSUSE-(Tumbleweed)-DVD-"),
+    ):
+        match = re.match(pattern, name, re.I)
+        if match:
+            return dict(
+                distribution=distribution,
+                version=match[1].lower(),
+                edition=match[2] if match.lastindex == 2 else "",
+            )
+    return {}
+
+
+def media_inventory(uri):
+    cache = state_root() / "iso"
+    rows = []
+    for directory in media_dirs(cache):
+        for path in directory_images(directory, uri):
+            meta = media_identity(path.name)
+            if directory == cache and re.fullmatch("[0-9a-f]{64}", path.stem):
+                try:
+                    meta = json.loads(path.with_suffix(".json").read_text())
+                except (OSError, ValueError):
+                    pass
+            if not isinstance(meta, dict):
+                meta = {}
+            rows.append(
+                dict(
+                    path=str(path),
+                    size=path.stat().st_size,
+                    distribution=meta.get("distribution"),
+                    version=meta.get("version"),
+                    edition=meta.get("edition", ""),
+                )
+            )
+    return rows
+
+
+def media_digest(uri, path):
+    return checksum(Path(path))
+
+
+def home_pool(uri, name, folder):
+    """Register a dedicated directory on the target, never the entire home folder."""
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", name):
+        raise ValueError("Choose a short pool name without spaces")
+    home = Path.home().resolve()
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_. -]{0,99}", folder):
+        raise ValueError(
+            "Enter one folder name under the host account's home directory"
+        )
+    path = home / folder
+    if path.is_symlink() or (
+        path.exists() and (not path.is_dir() or path.stat().st_uid != os.getuid())
+    ):
+        raise ValueError("Choose a folder owned by the target account, not a link")
+    with closing(libvirt.open(uri)) as conn, ExitStack() as rollback:
+        for pool in conn.listAllStoragePools():
+            location = ET.fromstring(pool.XMLDesc(0)).findtext("target/path")
+            if location == str(path) or pool.name() == name:
+                if location != str(path) or pool.name() != name:
+                    raise ValueError(
+                        f"Existing storage pool {pool.name()} uses {location}. Select it or choose a new name."
+                    )
+                if not pool.isActive():
+                    pool.create()
+                return pool.name()
+        if path.exists() and any(path.iterdir()):
+            raise ValueError("Select an empty folder dedicated to virtual disks")
+        path.mkdir(mode=0o700, exist_ok=True)
+        if uri == "qemu:///system":
+            label = ET.fromstring(conn.getCapabilities()).findtext(
+                ".//secmodel[model='dac']/baselabel[@type='kvm']", ""
+            )
+            match = re.fullmatch(r"\+?(\d+):\+?\d+", label)
+            if not match:
+                raise ValueError(
+                    "Cannot identify the QEMU service account. Use a session host or an existing pool."
+                )
+            uid = int(match[1])
+            if uid not in (0, os.getuid()):
+                for directory in (home, path):
+                    entries = run(["getfacl", "-cpn", str(directory)]).splitlines()
+                    prefix = f"user:{uid}:"
+                    existing = next(
+                        (line for line in entries if line.startswith(prefix)), ""
+                    )
+                    if existing and "x" in existing.split("#")[-1]:
+                        continue
+                    if existing or any("#effective:" in line for line in entries):
+                        raise ValueError(
+                            f"Check existing QEMU access controls on {directory} or use a session host."
+                        )
+                    run(["setfacl", "-m", prefix + "--x", str(directory)])
+                    rollback.callback(
+                        run, ["setfacl", "-x", f"user:{uid}", str(directory)]
+                    )
+        xml = ET.Element("pool", type="dir")
+        ET.SubElement(xml, "name").text = name
+        ET.SubElement(ET.SubElement(xml, "target"), "path").text = str(path)
+        pool = conn.storagePoolDefineXML(ET.tostring(xml, encoding="unicode"), 0)
+        try:
+            pool.create()
+            # Once active, the pool requires traversal even if autostart fails.
+            rollback.pop_all()
+            pool.setAutostart(True)
+        except libvirt.libvirtError:
+            if not pool.isActive():
+                pool.undefine()
+            raise
+        return pool.name()
+
+
+def checksum(path, algorithm="sha256"):
+    if (
+        path.is_symlink()
+        or path.resolve() != path.absolute()
+        or not path.is_file()
+        or path.stat().st_mode & 2
+    ):
+        raise ValueError(f"Unsafe ISO path or permissions: {path.name}")
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, algorithm).hexdigest()
+
+
+def remember_media(p, cache, path, digest):
+    # Keep a small receipt instead of another multi-gigabyte copy. Only allow
+    # paths relative to our known ISO directories when reading the receipt.
+    receipt = media_metadata(p) | {"filename": path.name}
+    with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        meta = Path(tmp) / "media.json"
+        meta.write_text(json.dumps(receipt))
+        meta.replace(cache / (digest + ".json"))
+
+
+def cached_offline(p, cache, report):
+    for meta in sorted(
+        cache.glob("*.json"), key=lambda f: f.lstat().st_mtime, reverse=True
+    ):
+        if meta.is_symlink() or not re.fullmatch(
+            "(?:[0-9a-f]{64}|[0-9a-f]{128})", meta.stem
+        ):
+            continue
+        try:
+            entry = json.loads(meta.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(entry, dict):
+            continue
+        name = entry.pop("filename", meta.stem + ".iso")
+        if (
+            entry != media_metadata(p)
+            or not isinstance(name, str)
+            or name != Path(name).name
+            or not name.lower().endswith(".iso")
+        ):
+            continue
+        for directory in media_dirs(cache):
+            path = directory / name
+            if path.is_file() and os.access(path, os.R_OK):
+                report(
+                    "Offline · using previously verified ISO; latest build not confirmed"
+                )
+                return str(path), meta.stem
+    return None
+
+
 def resolve_media(p, cache, tmp, report):
     if p["media"] != "official":
         return p["media"], p["sha256"].lower()
+    report("Checking current official installer checksum")
+    try:
+        return vendor_media(p, tmp, report)
+    except (urllib.error.URLError, TimeoutError):
+        fallback = None if p.get("download") else cached_offline(p, cache, report)
+        if not fallback:
+            raise
+        return fallback
+
+
+def vendor_media(p, tmp, report):
     pair = (p["distribution"], p["version"])
     if pair in PINNED:
         return PINNED[pair]
-    # Only reuse a previously authenticated catalog download, not an arbitrary
-    # user upload which happens to have the same distribution and version.
-    if not p.get("download"):
-        for meta in sorted(
-            cache.glob("*.json"), key=lambda f: f.lstat().st_mtime, reverse=True
-        ):
-            if meta.is_symlink() or not re.fullmatch("[0-9a-f]{64}", meta.stem):
-                continue
-            try:
-                entry = json.loads(meta.read_text())
-            except (OSError, ValueError):
-                continue
-            if entry == media_metadata(p) and meta.with_suffix(".iso").is_file():
-                report("Using verified installer from ISO store")
-                return str(meta.with_suffix(".iso")), meta.stem
+    if pair[0] == "fedora":
+        image = fedora_images().get(pair[1])
+        if not image:
+            raise ValueError(
+                "No matching Fedora Server DVD in the stable release catalog"
+            )
+        return image
+    if pair[0] == "opensuse" and pair[1].startswith("16."):
+        url = f"https://download.opensuse.org/distribution/leap/{pair[1]}/offline/Leap-{pair[1]}-offline-installer-x86_64.install.iso"
+        digest = catalog_text(url + ".sha512").split()[0]
+        if not re.fullmatch("[a-f0-9]{128}", digest):
+            raise ValueError("Invalid Leap checksum")
+        return url, digest
     if pair == ("opensuse", "tumbleweed"):
         base = "https://download.opensuse.org/tumbleweed/iso/"
         sums = tmp / "tumbleweed.sha256"
@@ -199,32 +487,65 @@ def resolve_media(p, cache, tmp, report):
 def acquire(p, cache, report):
     cache.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.TemporaryDirectory(dir=cache) as folder:
-        tmp = Path(folder)
-        url, digest = resolve_media(p, cache, tmp, report)
-        local = url.startswith("/")
-        path = Path(url) if local else cache / (digest + ".iso")
-        source = path
-        if not local and not path.exists():
-            source = tmp / "download"
-            fetch(url, source, report)
-        report("Checking SHA-256")
-        if (
-            source.is_symlink()
-            or source.resolve() != source.absolute()
-            or not source.is_file()
-            or source.stat().st_mode & 2
-        ):
-            raise ValueError("Unsafe ISO path or permissions")
-        with source.open("rb") as f:
-            if hashlib.file_digest(f, "sha256").hexdigest() != digest:
+        url, digest = resolve_media(p, cache, Path(folder), report)
+    algorithm = "sha512" if len(digest) == 128 else "sha256"
+    if url.startswith("/"):
+        report("Checking ISO checksum")
+        if checksum(Path(url), algorithm) != digest:
+            raise ValueError("ISO checksum mismatch")
+        return Path(url)
+
+    official = p["media"] == "official"
+    name = Path(url).name if official else digest + ".iso"
+    if official:
+        for directory in media_dirs(cache):
+            # Try canonical names even without directory listing permission.
+            candidates = [directory / name, directory / (digest + ".iso")]
+            candidates.extend(
+                path
+                for path in directory_images(directory, p.get("uri"))
+                if path.name.casefold() == name.casefold()
+                or (
+                    p["distribution"] in path.name.lower() and p["version"] in path.name
+                )
+            )
+            for path in dict.fromkeys(candidates):
+                if not path.is_file() or not os.access(path, os.R_OK):
+                    continue
+                report(f"Checking {path.name} in {directory}")
+                try:
+                    matches = checksum(path, algorithm) == digest
+                except (OSError, ValueError):
+                    continue
+                if matches:
+                    report(f"Using verified installer from {directory}")
+                    remember_media(p, cache, path, digest)
+                    return path
+    dest = download_directory() if official else cache
+    dest.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = dest / name
+    if path.exists() or path.is_symlink():
+        if not official:
+            if checksum(path) != digest:
                 raise ValueError("ISO checksum mismatch")
-        if source != path:
-            source.replace(path)
-        if not local:
-            meta = tmp / "metadata"
-            meta.write_text(json.dumps(media_metadata(p)))
-            meta.replace(path.with_suffix(".json"))
-        return path
+            return path
+        path = dest / (digest + ".iso")
+    with tempfile.TemporaryDirectory(dir=dest) as folder:
+        source = Path(folder) / "download"
+        report(f"Downloading {name}")
+        fetch(url, source, report)
+        report("Checking ISO checksum")
+        if checksum(source, algorithm) != digest:
+            raise ValueError("ISO checksum mismatch")
+        try:
+            os.link(source, path)
+        except FileExistsError:
+            if checksum(path, algorithm) != digest:
+                raise ValueError(
+                    "An existing file has a different checksum; not overwriting it"
+                )
+    remember_media(p, cache, path, digest)
+    return path
 
 
 def seed_iso(p, tmp):
@@ -642,14 +963,7 @@ def deploy(p, root, report):
             report("Installing · follow progress in the console")
             args = command(p, iso, seed, pw)
             # Newer Linux releases may not have an entry in the target OS database.
-            if p["distribution"] in (
-                "fedora",
-                "sles",
-                "opensuse",
-                "kali",
-                "rhel",
-                "zorin",
-            ):
+            if p["distribution"] != "windows":
                 pos = args.index("--osinfo") + 1
                 if args[pos] not in osinfo.replace(",", " ").split():
                     args[pos] = "detect=on,require=off"

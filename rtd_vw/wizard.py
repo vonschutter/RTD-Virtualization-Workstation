@@ -9,12 +9,13 @@ from . import (
     answers,
     defaults,
     legacy,
+    media,
+    resources,
     presets,
     profile,
     providers,
     services,
     store,
-    transport,
 )
 from .widgets import (
     Gtk,
@@ -49,10 +50,7 @@ OS_NAMES = {
     "windows": "Windows",
 }
 VERSIONS = dict(
-    ubuntu="24.04",
-    debian="13",
-    fedora="44",
-    opensuse="16.0",
+    **{key: versions[0] for key, versions in media.FALLBACK.items()},
     sles="15",
     windows="11",
     rhel="9",
@@ -263,7 +261,7 @@ class Wizard(Gtk.Dialog):
                     self.media_buttons = pack(
                         box(),
                         button("Choose ISO…", self.local_iso),
-                        button("Target Cache…", self.cached),
+                        button("Media Manager…", self.cached),
                     )
                     pack(
                         page,
@@ -276,6 +274,7 @@ class Wizard(Gtk.Dialog):
                     pack(
                         page,
                         self.capacity,
+                        button("Storage Location…", self.location),
                         self.device_list,
                         button("Add Hardware…", self.add_device),
                     )
@@ -346,7 +345,6 @@ class Wizard(Gtk.Dialog):
         self.forward.get_style_context().add_class("suggested-action")
         self.fields["preset"].connect("changed", self.apply_preset)
         self.fields["distribution"].connect("changed", self.recommend)
-        self.fields["host"].connect("changed", lambda *_: self.resources(True))
         self.fields["network_type"].connect("changed", lambda *_: self.resources(False))
         if self.rerun:
             vm = parent.vm(*self.rerun)
@@ -535,7 +533,7 @@ class Wizard(Gtk.Dialog):
         title = LABELS.get(key, key.capitalize())
         if key == "host":
             w = combo(list(self.parent_window.hosts))
-        elif key in ("pool", "network", "password_ref"):
+        elif key in ("pool", "network", "password_ref", "version"):
             w = Gtk.ComboBoxText.new_with_entry()
             w.get_child().get_accessible().set_name(title)
             if key == "password_ref":
@@ -559,7 +557,7 @@ class Wizard(Gtk.Dialog):
         w.set_size_request(205, -1)
         if key == "media":
             self.automatic = Gtk.CheckButton(
-                label="Download and verify the official installer"
+                label="Find or download the verified official installer"
             )
             self.automatic.connect("toggled", self.changed, "media")
             pack(group, self.automatic)
@@ -618,6 +616,10 @@ class Wizard(Gtk.Dialog):
             or (key == "version" and recipe.distribution == "windows")
         ):
             self.set_value("preset", "")
+        if key == "host":
+            self.dirty.discard("pool")
+        if key in ("host", "template_role") and "pool" not in self.dirty:
+            self.resources(True)
         if key in ("host", "template_role", "preset"):
             self.suggest_name()
         self.dirty.add(key)
@@ -700,6 +702,13 @@ class Wizard(Gtk.Dialog):
                     before = (
                         "default" if "default" in choices or not choices else choices[0]
                     )
+                    if key == "pool":
+                        preferred = resources.preferred_pool(
+                            self.parent_window.hosts[host],
+                            self.value("template_role") != "none",
+                        )
+                        if preferred in choices:
+                            before = preferred
                 self.set_value(key, before)
             self.capacity.set_text(
                 "User networking provides outbound access without a host bridge."
@@ -726,14 +735,65 @@ class Wizard(Gtk.Dialog):
         self.set_value("name", presets.suggest(base, used))
         self.loading = previous
 
+    def update_versions(self, system):
+        if self.value("distribution") != system:
+            return
+        versions = media.versions(self.parent_window, system) or [VERSIONS[system]]
+        current = self.value("version")
+        recipe = presets.CATALOG.get(self.value("preset"))
+        if (
+            "version" not in self.dirty
+            and not (recipe and recipe.version)
+            and self.tabs.get_current_page() <= 0
+            and not self.override
+            and self.value("media") == "official"
+        ):
+            current = versions[0]
+        self.loading = True
+        try:
+            field = self.fields["version"]
+            field.remove_all()
+            for version in versions:
+                field.append_text(version)
+            self.set_value("version", current)
+            field.set_tooltip_text(
+                "Published releases · newest first"
+                if getattr(self.parent_window, "releases", {}).get(system)
+                else "Suggested release · editable"
+            )
+        finally:
+            self.loading = False
+        self.update_summary()
+
+    def location(self):
+        host = self.value("host")
+
+        def chosen(pool):
+            if self.value("host") == host:
+                self.resources(False)
+                self.set_value("pool", pool)
+
+        resources.storage_location(
+            self,
+            self.parent_window,
+            host,
+            self.value("template_role") != "none",
+            self.value("pool"),
+            chosen,
+        )
+
     def recommend(self, w):
         if self.loading:
             return
         system = self.value("distribution")
+        if w is not None:
+            self.dirty.discard("version")
         win = system == "windows"
         self.suggest_name()
         defaults = dict(
-            version=VERSIONS[system],
+            version=(media.versions(self.parent_window, system) or [VERSIONS[system]])[
+                0
+            ],
             firmware="secure" if win else "bios",
             tpm=win,
             bus="sata" if win else "virtio",
@@ -751,7 +811,7 @@ class Wizard(Gtk.Dialog):
                     self.set_value(k, v)
         finally:
             self.loading = False
-        self.update_summary()
+        self.update_versions(system)
 
     def apply_profile(self, p, fresh=False):
         if p.host not in self.parent_window.hosts:
@@ -765,8 +825,6 @@ class Wizard(Gtk.Dialog):
                 value = legacy.credential_label(value)
             self.set_value(key, value)
         self.dirty = set() if fresh else set(self.fields)
-        if not fresh and p.version == VERSIONS[p.distribution]:
-            self.dirty.discard("version")
         self.clear_answer()
         self.devices = list(p.devices)
         self.show_devices()
@@ -776,6 +834,7 @@ class Wizard(Gtk.Dialog):
         self.show_jobs()
         self.loading = False
         self.resources(fresh)
+        self.update_versions(p.distribution)
 
     def password(self):
         try:
@@ -854,37 +913,37 @@ class Wizard(Gtk.Dialog):
                 message(self, e)
 
     def cached(self):
-        host = read(self.fields["host"])
+        media.Manager(self.parent_window, self)
 
-        def loaded(rows):
-            if not self.get_visible() or read(self.fields["host"]) != host:
-                return
-            if not rows:
-                return message(self, "No managed images on this host")
-            labels = [
-                f"{r['distribution'] or 'ISO'} {r['version'] or ''} {r.get('edition', '')}  ·   {r['size'] / 2**30:.2f} GiB   ·   {r['sha256'][:16]}"
-                for r in rows
-            ]
-            choice = form(self, "Cached installation media", [("ISO", labels)])
-            if not choice:
-                return
-            row = rows[labels.index(choice[0])]
-            if row["distribution"]:
-                self.fields["distribution"].set_active_id(row["distribution"])
-                self.fields["version"].set_text(row["version"])
-            self.fields["media"].set_text(row["path"])
-            self.fields["sha256"].set_text(row["sha256"])
-
-        self.parent_window.async_call(
-            lambda: transport.media(store.hosts()[host]), loaded
-        )
+    def use_media(self, row, digest):
+        if row.get("distribution") and row["distribution"] != self.value(
+            "distribution"
+        ):
+            self.set_value("distribution", row["distribution"])
+        if row.get("version") and row["version"] != self.value("version"):
+            self.set_value("version", row["version"])
+        self.set_value("media", row["path"])
+        self.set_value("sha256", digest)
 
     def local_iso(self):
         if store.hosts()[read(self.fields["host"])].startswith("qemu+"):
             return message(self, "Enter the path on the remote host or an HTTPS URL.")
         path = choose(self, "Select ISO")
         if path:
-            self.fields["media"].set_text(path)
+            self.set_value("media", path)
+            self.set_value("sha256", "")
+
+            def hashed(digest):
+                if (
+                    self.get_visible()
+                    and self.value("media") == path
+                    and not self.value("sha256")
+                ):
+                    self.set_value("sha256", digest)
+
+            self.parent_window.async_call(
+                lambda: media.target.checksum(Path(path)), hashed
+            )
 
     def draft(self):
         data = {k: self.value(k) for k in self.fields}
@@ -1293,6 +1352,8 @@ class Wizard(Gtk.Dialog):
         )
 
     def present_wizard(self):
+        if hasattr(self.parent_window, "next_release_check"):
+            media.refresh_releases(self.parent_window)
         try:
             while True:
                 result = self.run()

@@ -1,11 +1,13 @@
 """Per-host storage and network actions, bound to named rows."""
 
-from . import services
+from . import services, store, transport
 from .widgets import (
     Gtk,
     box,
     button,
     card,
+    confirm,
+    message,
     describe,
     detail,
     document,
@@ -165,3 +167,79 @@ class Resources(Gtk.Window):
         )
         if r:
             self.run(r[0], "define", r[1:] if self.net else r[1])
+
+
+def storage_location(parent, owner, host, templates, selected, done):
+    """Choose one host's pool; optionally create a home pool and remember the choice."""
+    info = owner.info.get(host)
+    if not isinstance(info, dict):
+        return message(parent, "Connect the target host first.")
+    uri = owner.hosts[host]
+    kind = "templates" if templates else "virtual machines"
+    choices = {
+        f"{p['name']}  ·  {p.get('path') or 'Managed storage'}  ·  {p['free'] / 2**30:.1f} GiB free": p[
+            "name"
+        ]
+        for p in info["pools"]
+        if p["active"]
+    }
+    home = "Create a folder in my home on " + host
+    options = sorted(choices, key=lambda title: choices[title] != selected)
+    fields = [("Location", options + [home])]
+    if parent is not owner:
+        fields.append(("Remember for new " + kind, True))
+    result = form(parent, f"Storage for {kind} · {host}", fields, "Continue")
+    if not result:
+        return
+
+    def apply(name):
+        if parent is owner or result[1]:
+            store.put("pool:" + uri + ":" + kind, name)
+        done(name)
+
+    if result[0] != home:
+        return apply(choices[result[0]])
+    suffix = "Templates" if templates else "Machines"
+    value = form(
+        parent,
+        "Home storage · " + host,
+        [
+            ("Folder under ~/", "Virtual " + suffix),
+            ("Pool name", "rtd-" + suffix.lower()),
+        ],
+        "Create",
+    )
+    if not value:
+        return
+    folder, name = value
+    if uri.endswith("/system") and not confirm(
+        parent,
+        "Allow QEMU to reach this folder?",
+        f"Create ~/{folder} on {host} and register an autostart storage pool. The QEMU service account will receive directory traversal access to your home and this folder, not permission to list their contents.",
+        "Create Pool",
+        False,
+    ):
+        return
+
+    def create():
+        pool = transport.target_call(uri, "home_pool", name, folder)
+        return pool, services.inventory(uri)["pools"]
+
+    def created(result):
+        pool, pools = result
+        if isinstance(owner.info.get(host), dict):
+            owner.info[host]["pools"] = pools
+        if parent.get_visible():
+            apply(pool)
+
+    owner.async_call(
+        create,
+        created,
+        lambda reason: message(parent, reason) if parent.get_visible() else None,
+    )
+
+
+def preferred_pool(uri, templates):
+    return store.get(
+        "pool:" + uri + ":" + ("templates" if templates else "virtual machines")
+    )

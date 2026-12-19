@@ -396,9 +396,11 @@ def test_reuse_verified_catalog_without_network(tmp_path, monkeypatch):
     meta.write_text(
         json.dumps(dict(distribution="ubuntu", version="24.04", official=True))
     )
-    monkeypatch.setattr(
-        target, "official", lambda *_: pytest.fail("unexpected catalog request")
-    )
+
+    def offline(*args):
+        raise target.urllib.error.URLError("offline")
+
+    monkeypatch.setattr(target, "official", offline)
     assert target.acquire(guest().model_dump(), tmp_path, lambda *_: None) == iso
     iso.write_bytes(b"corrupt")
     with pytest.raises(ValueError, match="checksum"):
@@ -544,3 +546,145 @@ def test_launch_access_failures_are_definite(
         services.submit(guest(host="lab"), download=True)
     task = store.tasks()[0]
     assert task["state"] == "failed" and reason in task["detail"]
+
+
+def test_iso_search_order_verifies_build_and_preserves_old_files(isolated, monkeypatch):
+    monkeypatch.setenv("HOME", str(isolated))
+    boot = isolated / "boot"
+    boot.mkdir()
+    monkeypatch.setattr(target, "BOOT", boot)
+    cache = isolated / "cache"
+    downloads = target.download_directory()
+    downloads.mkdir(parents=True)
+    name = "ubuntu-26.04.1-live-server-amd64.iso"
+    digest = hashlib.sha256(b"current").hexdigest()
+    data = guest(version="26.04").model_dump()
+    monkeypatch.setattr(
+        target, "official", lambda *_: ("https://example.test/" + name, digest)
+    )
+    seen = []
+
+    def download(url, path, report):
+        seen.append(url)
+        path.write_bytes(b"current")
+
+    monkeypatch.setattr(target, "fetch", download)
+    for folder in (downloads, boot):
+        (folder / name).write_bytes(b"current")
+
+    def acquire():
+        return target.acquire(data, cache, lambda *_: None)
+
+    assert acquire() == boot / name
+    (boot / name).write_bytes(b"old")
+    assert acquire() == downloads / name
+    assert not seen
+    (downloads / name).write_bytes(b"older")
+    result = acquire()
+    assert result.parent == downloads and result.read_bytes() == b"current"
+    assert (downloads / name).read_bytes() == b"older"
+    assert acquire() == result and len(seen) == 1
+    monkeypatch.setattr(
+        target, "official", lambda *_: (_ for _ in ()).throw(TimeoutError())
+    )
+    assert acquire() == result
+
+
+def test_import_media_non_overwriting_and_target_hash(isolated, monkeypatch):
+    monkeypatch.setenv("HOME", str(isolated))
+    path = isolated / "Debian-13.8.0-amd64-netinst.iso"
+    path.write_bytes(b"installer")
+    uri = "qemu:///session"
+    added = Path(transport.add_media(uri, path))
+    assert added == target.download_directory() / path.name
+    assert added.read_bytes() == path.read_bytes()
+    assert (
+        transport.target_call(uri, "media_digest", str(added))
+        == hashlib.sha256(b"installer").hexdigest()
+    )
+    assert target.media_identity(path.name)["version"] == "13"
+    path.write_bytes(b"replacement")
+    with pytest.raises(ValueError, match="already exists"):
+        transport.add_media(uri, path)
+    assert added.read_bytes() == b"installer"
+
+
+def test_live_release_filtering(monkeypatch):
+    data = "Version: 26.04.1 LTS\nSupported: 1\n\nVersion: 26.10\nSupported: 1\n\nVersion: 27.04\nSupported: 0"
+    monkeypatch.setattr(target, "catalog_text", lambda url: data)
+    assert target.releases("ubuntu") == ["26.10", "26.04"]
+    data = json.dumps(
+        [
+            dict(
+                version=v,
+                sha256="b" * 64,
+                link=f"https://download.fedoraproject.org/pub/fedora/linux/releases/{v}/Server/x86_64/iso/Fedora-Server-dvd-x86_64-{v}-1.4.iso",
+            )
+            for v in ("45", "46 Beta")
+        ]
+    )
+    assert target.releases("fedora") == ["45"]
+    data = 'href="debian-13.8.0-amd64-netinst.iso"'
+    assert target.releases("debian") == ["13"]
+    data = '<a href="/leap/16.1/">'
+    assert target.releases("opensuse") == ["16.1"]
+
+
+def test_home_pool_limits_access_and_rejects_escape(isolated, monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setenv("HOME", str(isolated))
+    c = Mock()
+    c.listAllStoragePools.return_value = []
+    c.getCapabilities.return_value = "<capabilities><host><secmodel><model>dac</model><baselabel type='kvm'>+64055:+991</baselabel></secmodel></host></capabilities>"
+    c.storagePoolDefineXML.return_value.name.return_value = "rtd-machines"
+    monkeypatch.setattr(target.libvirt, "open", lambda uri: c)
+    calls = []
+
+    def acl(args):
+        calls.append(args)
+        return ""
+
+    monkeypatch.setattr(target, "run", acl)
+    uri = "qemu:///system"
+    with pytest.raises(ValueError):
+        target.home_pool(uri, "rtd-machines", "../escape")
+    assert target.home_pool(uri, "rtd-machines", "Virtual Machines") == "rtd-machines"
+    assert [a for a in calls if a[0] == "setfacl"] == [
+        ["setfacl", "-m", "user:64055:--x", str(path)]
+        for path in (isolated, isolated / "Virtual Machines")
+    ]
+    c.storagePoolDefineXML.return_value.setAutostart.assert_called_once_with(True)
+
+    calls.clear()
+    c.storagePoolDefineXML.side_effect = RuntimeError("definition denied")
+    with pytest.raises(RuntimeError, match="definition denied"):
+        target.home_pool(uri, "rtd-templates", "Templates")
+    assert calls[-2:] == [
+        ["setfacl", "-x", "user:64055", str(path)]
+        for path in (isolated / "Templates", isolated)
+    ]
+
+
+def test_interrupted_official_download(isolated, monkeypatch):
+    monkeypatch.setenv("HOME", str(isolated))
+    monkeypatch.setattr(target, "BOOT", isolated / "boot")
+    monkeypatch.setattr(
+        target,
+        "official",
+        lambda *_: (
+            "https://example.test/ubuntu-26.04-live-server-amd64.iso",
+            "a" * 64,
+        ),
+    )
+
+    def interrupted(url, path, report):
+        path.write_bytes(b"partial")
+        raise target.DownloadCancelled
+
+    monkeypatch.setattr(target, "fetch", interrupted)
+    with pytest.raises(target.DownloadCancelled):
+        target.acquire(
+            guest(version="26.04").model_dump(), isolated / "cache", lambda *_: None
+        )
+    assert not list(target.download_directory().iterdir())

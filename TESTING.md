@@ -8,6 +8,10 @@ With system Python dependencies and pytest available, run `python3 -m pytest -q`
 
 Installer tests use temporary `DESTDIR` trees for current and legacy removal, standalone purge, repeat runs and preservation of unrelated files. Mock Debian and RPM tools verify package tracking and dependency refusal without removing host packages.
 
+## Media and home storage
+
+Enumerated the boot pool and home ISO folders on local and SSH targets without changing directory permissions. Confirmed that the signed Ubuntu 26.04 catalog selected the existing 26.04.1 Desktop ISO without downloading it. The Media Manager screenshot uses sample data. In an isolated session daemon, registered two home pools, defined a disposable template with a QCOW2 disk, and verified that a full clone landed in the other pool. System-mode ACL commands are tested with a mock, not by modifying a user's home permissions.
+
 ## Deployment permissions
 
 Verified a remote virt-install 5.0.0 dry run against the libvirt test driver with a root-owned default virt-manager cache. The unprivileged user extracted Debian GTK boot media, injected a test Preseed and generated installation XML in a private workspace. Confirmed cleanup. No guest was started. Tests cover SSH refusal, host-key failure, unwritable state, startup ordering and cleanup of staged media after a failed launch.

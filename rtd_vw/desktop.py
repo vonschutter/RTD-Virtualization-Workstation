@@ -15,8 +15,10 @@ from . import (
     console,
     defaults,
     icons,
+    media,
     presets,
     profile,
+    resources,
     rtd,
     services,
     store,
@@ -1216,6 +1218,16 @@ class Window(Navigation, Gtk.Window):
                 return
             sizes = defaults.choices()
             template = vm.get("is_template")
+            preferred = resources.preferred_pool(self.hosts[h], False)
+            pools = {
+                f"{p['name']} · {p['path']}": p["name"]
+                for p in self.info[h]["pools"]
+                if p["active"] and p.get("directory")
+            }
+            locations = sorted(
+                ["Same as source", *pools],
+                key=lambda key: bool(preferred) and pools.get(key) != preferred,
+            )
             result = form(
                 self,
                 ("Deploy Template · " if template else "Full clone · ") + n,
@@ -1237,6 +1249,7 @@ class Window(Navigation, Gtk.Window):
                         ],
                     ),
                     ("T-Shirt size", ["Keep source size", *sizes]),
+                    ("Store disks in", locations),
                 ],
                 "Deploy" if template else "Clone",
             )
@@ -1253,6 +1266,7 @@ class Window(Navigation, Gtk.Window):
                             "Offline virt-sysprep": "sysprep",
                         }[result[1]],
                         sizes.get(result[2]),
+                        pools.get(result[3]),
                     )
                 )
         elif op in ("restore", "delete-snapshot", "settings"):
@@ -1444,50 +1458,38 @@ class Window(Navigation, Gtk.Window):
         if r:
             document(self, r[0], (store.SCRIPTS / r[0]).read_text())
 
-    def iso(self):
-        r = form(
+    def storage_locations(self):
+        hosts = [
+            h
+            for h, data in self.info.items()
+            if isinstance(data, dict) and h not in self.offline
+        ]
+        if not hosts:
+            return message(self, "Connect a host to choose a storage location.")
+        options = form(
             self,
-            "ISO library · amd64",
+            "Storage Locations",
             [
-                ("Target", [self.host] + [h for h in self.hosts if h != self.host]),
-                (
-                    "Action",
-                    [
-                        "Download Ubuntu Server 24.04",
-                        "Download Ubuntu Desktop 24.04",
-                        "Download Ubuntu Server 22.04",
-                        "Download Debian 13",
-                        "Download Fedora Server 44",
-                        "Download openSUSE Leap 15.6",
-                        "Download openSUSE Leap 16.0",
-                        "Download openSUSE tumbleweed",
-                        "Inspect cached media",
-                    ],
-                ),
+                ("Host", sorted(hosts, key=lambda h: h != self.host)),
+                ("Use for", ["Virtual machines", "Templates"]),
             ],
             "Continue",
         )
-        if r:
-            if r[1].startswith("Inspect"):
-                self.async_call(
-                    lambda: transport.media(self.hosts[r[0]]),
-                    lambda rows: document(
-                        self,
-                        "Cached ISO images",
-                        json.dumps(rows, indent=2) if rows else "No managed images",
-                    ),
-                )
-                return
-            p = profile.Profile(
-                schema_version=1,
-                name="media",
-                distribution=r[1].split()[1].lower(),
-                preset="ubuntu-gnome" if "Ubuntu Desktop" in r[1] else "",
-                host=r[0],
-                version=r[1].split()[-1],
-                password_ref="keyring://rtd/unused",
+        if options:
+            host, kind = options
+            templates = kind == "Templates"
+            resources.storage_location(
+                self,
+                self,
+                host,
+                templates,
+                resources.preferred_pool(self.hosts[host], templates),
+                lambda name: self.notify(f"{kind} · {host} · {name}"),
             )
-            self.async_call(lambda: services.submit(p, download=True), self.started)
+
+    def iso(self):
+        media.refresh_releases(self)
+        media.Manager(self)
 
     def started(self, result):
         task = result["task"]
@@ -1553,4 +1555,5 @@ def main():
     libvirt.registerErrorHandler(lambda *_: None, None)
     app = Window()
     app.present()
+    media.refresh_releases(app)
     Gtk.main()

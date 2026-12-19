@@ -71,6 +71,14 @@ Neither option targets VM disks or personal preferences. Packages already presen
 
 ## Prepare storage and networks
 
+### Store machines and templates in your home folder
+
+1. Open **☰ → Storage Locations**. Choose the host and either **Virtual machines** or **Templates**. Defaults are independent for each host connection and type. This changes new deployments only; it does not move existing disks.
+2. Select an active pool by path and free space, or choose **Create a folder in my home**. The home folder belongs to the account on the selected host, including the SSH login for a remote host.
+3. For home storage, accept **Virtual Machines** or **Virtual Templates**, or choose a dedicated empty folder name and a unique pool name. Workstation creates the directory, starts the pool and enables autostart.
+4. On a system connection, review the access prompt. Workstation uses the QEMU account reported by libvirt and grants directory traversal only, not directory listing. The host needs `getfacl` and `setfacl`. Host security policy and encrypted home mounts can still restrict access; use an existing permitted pool or a session connection where appropriate.
+5. In **New Virtual Machine** or **Create Template**, check **Resources → Storage Location**. Clear **Remember** for a one-time choice. Saved profiles keep their explicit pool. When deploying a template, choose **Store disks in** to place the full copy in another directory pool.
+
 ### Create a directory pool
 
 1. Select the intended host and choose **Storage pools**. If an active directory pool already has sufficient space, reuse it. Include room for media copies, extra disks and later snapshots.
@@ -103,17 +111,20 @@ Neither option targets VM disks or personal preferences. Packages already presen
 
 ### Use the host's ISO store
 
-1. Open **☰ → ISO Library**. Select the host that will run the guest, not necessarily the computer running this window.
-2. Choose **Inspect cached media** to see managed paths and checksums. To fetch media ahead of time, select a release and choose **Continue**.
-3. Open **Activity** and select the running download for details, pause, resume or cancel. These controls apply to separate download tasks, not to an installation already in progress.
-4. In the creation assistant, leave **Download and verify the official installer** enabled. The target checks for matching verified media and verifies its digest before use. If necessary it downloads the installer. Use ISO Library to refresh a signed catalog when you want a newer point release.
+1. Open **☰ → Media Manager** and choose a connected host. The list shows readable ISO images on that host. Select a row to see its full path or choose **Calculate SHA-256**. Use **Refresh** after adding files outside Workstation.
+2. Choose **Add ISO** to copy a local ISO to the selected host. The target checks the transfer digest before publishing the file. Existing files are never overwritten. For a remote host, the copy uses the same verified SSH connection as deployment.
+3. Choose **Download** to fetch an official installer. Follow the job in **Activity**. Pause, resume and cancel apply to standalone downloads, not an installation in progress.
+4. In the creation assistant, leave **Find or download the verified official installer** enabled. Workstation checks the release checksum and looks first in `/var/lib/libvirt/boot`, then in `~/Virtual-DVDs/Downloaded` on the target. It also checks the spelling `Donloaded` and the older private cache. A filename alone is not proof of a match. Missing verified images download to `~/Virtual-DVDs/Downloaded`.
+5. **Release** suggests the newest published stable version for supported catalogs. Choose another release, such as Ubuntu 26.04 LTS, to stay on that series. Edited values, pinned recipes and saved profiles take priority. If a catalog is unreachable, the picker has built-in suggestions; Activity identifies any previously verified build used offline.
+
+![Media Manager with boot pool and home directory images](docs/media.png)
 
 ### Supply your own media
 
 1. Obtain the installer and its trusted SHA-256 digest from the publisher. Use an installer image, not a live desktop image, for the built-in server automation.
-2. Clear the official download option. Choose **Target Cache** for a managed image, **Choose ISO** for a local host, or enter an absolute target path or HTTPS URL. A remote host cannot read a path that exists only on your desktop.
-3. Check the release and the 64 hexadecimal digits in **SHA-256**. If verification fails, stop and check the source. Never replace the expected digest with one calculated from an unexplained download.
-4. Official choices include Ubuntu Server 22.04 and 24.04, Ubuntu Desktop 24.04, Debian 13, Fedora Server 44 and openSUSE Leap 15.6, 16.0 and Tumbleweed. Supply your own licensed SLES or Windows installer. Availability is not the same as a fully tested unattended installation.
+2. Clear the official installer option. Choose **Media Manager → Use ISO** for an image already on the host, **Choose ISO** for a local host, or enter an absolute target path or HTTPS URL. **Add ISO** copies an image to a remote host first.
+3. Compare the calculated **SHA-256** with the publisher’s digest. A transfer checksum alone does not establish authenticity. Check the release and installer type before continuing.
+4. Official catalogs cover Ubuntu Server and Desktop, Debian netinst, Fedora Server DVD, openSUSE Leap and Tumbleweed. Supply licensed SLES or Windows media yourself. A catalog entry does not imply a fully tested unattended installation.
 
 ## Install Ubuntu automatically
 
@@ -148,9 +159,9 @@ This walkthrough creates a regular Ubuntu Server guest. Use a disposable machine
 
 ### Match the installer format
 
-- Ubuntu Server or Ubuntu Desktop 24.04: cloud-config `user-data` containing an autoinstall section.
+- Ubuntu Server or Ubuntu Desktop 24.04 and newer: cloud-config `user-data` containing an autoinstall section.
 - Debian: `preseed.cfg`. Fedora Server DVD: `kickstart.cfg`.
-- Leap 15.6 and SLES 15: `autoyast.xml`. Leap 16.0: Agama `agama.json`.
+- Leap 15.6 and SLES 15: `autoyast.xml`. Leap 16.x: Agama `agama.json`.
 - Windows: `Autounattend.xml`. Windows Setup may still request edition selection or licensing. Encoded Windows passwords are reversible, not encrypted.
 
 ### Override a single installation
@@ -239,7 +250,7 @@ A VDI preset uses the desktop installation path even when you create a regular V
 
 ![Debian 13 graphical installer loading components during a Cinnamon VDI boot](docs/debian-graphical.png)
 
-Ubuntu 24.04 GNOME and the default Ubuntu 24.04 VDI use the official Desktop ISO. Other Ubuntu desktops use the Server ISO with the selected desktop packages so they do not also install GNOME. The server installer shows text on the graphical console. Manual ISO boots retain the installer menu provided by the disc.
+Ubuntu GNOME and the default Ubuntu VDI from 24.04 onward use the official Desktop ISO. Other Ubuntu desktops use the Server ISO with the selected desktop packages so they do not also install GNOME. The server installer shows text on the graphical console. Manual ISO boots retain the installer menu provided by the disc.
 
 **Stuck on kernel messages?** For a build started with an earlier version, select **Serial Terminal** below the display and check Activity before retrying. Changing installer mode requires a new build, not a console reconnect. Do not start a second installation on the same disks.
 
@@ -258,7 +269,7 @@ Ubuntu 24.04 GNOME and the default Ubuntu 24.04 VDI use the official Desktop ISO
 1. Choose **Deploy Template** on the overview. On **Installed**, check the source name and host, then choose **Deploy**. Check any RTD metadata, then continue. For an ordinary stopped machine, use **Machine Actions → Clone**.
 2. Accept the suggested VM name or enter your own. For example, `Template_Ubuntu_Server_LAMP` becomes `ubuntu-server-lamp-01`. The number increases if needed. Names starting with `template` in any capitalization are reserved. The full copy is created on the source host. Make sure the pool has room for all source disks and any requested growth.
 3. Choose a guest identity policy. **Unchanged** copies in-guest identity. Keep duplicates off shared networks. **Isolated Linux guest-agent boot** personalizes a compatible systemd guest with network links down. **Offline virt-sysprep** needs the appropriate libguestfs tools on the host.
-4. Keep the source allocation or choose a **T-Shirt size**. CPU and memory follow the preset. The first private managed disk grows only when the requested size is larger. Extra disks are not scaled.
+4. Check **Store disks in**. Keep the source allocation or choose a **T-Shirt size**. CPU and memory follow the preset. The first private managed disk grows only when the requested size is larger. Extra disks are not scaled.
 5. Choose **Deploy** or **Clone**. Check Activity for completion, including personalization. If a later step fails, the clone may already exist. Inspect it before retrying.
 6. Open the new guest from the host list. Verify its hostname, credentials, SSH host keys and network identity before connecting it to a shared network. Expand partitions and filesystems inside the guest to use any extra disk capacity.
 

@@ -17,7 +17,7 @@ detect_family() {
 }
 
 select_packages() {
-    packages=(ca-certificates desktop-file-utils openssl xorriso cpio osinfo-db swtpm)
+    packages=(acl ca-certificates desktop-file-utils openssl xorriso cpio osinfo-db swtpm)
     case "$1" in
         debian)
             manager=apt-get
@@ -135,7 +135,7 @@ check_prerequisites() {
     local cmd failed=0
     : "${app:?Set the installation path first}"
     for cmd in ssh openssl virsh virt-install virt-clone virt-sysprep qemu-img \
-        qemu-system-x86_64 swtpm swtpm_setup xorriso cpio gpg gpgv desktop-file-validate; do
+        qemu-system-x86_64 swtpm swtpm_setup getfacl setfacl xorriso cpio gpg gpgv desktop-file-validate; do
         if ! command -v "$cmd" >/dev/null; then
             echo "Missing command: $cmd" >&2
             failed=1
