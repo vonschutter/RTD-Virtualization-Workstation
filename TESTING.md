@@ -8,6 +8,14 @@ With system Python dependencies and pytest available, run `python3 -m pytest -q`
 
 Installer tests use temporary `DESTDIR` trees for current and legacy removal, standalone purge, repeat runs and preservation of unrelated files. Mock Debian and RPM tools verify package tracking and dependency refusal without removing host packages.
 
+## Deployment permissions
+
+Verified a remote virt-install 5.0.0 dry run against the libvirt test driver with a root-owned default virt-manager cache. The unprivileged user extracted Debian GTK boot media, injected a test Preseed and generated installation XML in a private workspace. Confirmed cleanup. No guest was started. Tests cover SSH refusal, host-key failure, unwritable state, startup ordering and cleanup of staged media after a failed launch.
+
+## Graphical VDI startup
+
+Booted the cached Debian 13 netinst kernel and GTK initrd with generated Cinnamon Preseed and the deployment kernel arguments in a disposable KVM guest. Verified [graphical installer progress](docs/debian-graphical.png) without a disk or network; this is a boot check, not a full Cinnamon installation. Checked Ubuntu Desktop 24.04 selection against the signed release catalog. Automated tests cover regular desktop VMs, templates, serial server defaults, graphical Kickstart and ISO cache separation.
+
 ## 0.3.0 console verification
 
 - 50 automated tests passed, including SPICE/VNC configuration, monitor mapping, non-destructive hardware drafts, retry cancellation, duplicate disconnects, and closed or offline VM tabs.

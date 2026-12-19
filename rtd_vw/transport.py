@@ -60,10 +60,17 @@ def python(uri, code, *args):
 # Fork on the target only after receiving the complete request. Close all SSH
 # descriptors so a disconnected client cannot kill the installer via SIGPIPE.
 BOOTSTRAP = """
-import sys,json,os
+import sys,json,os,tempfile
 source,plan=json.load(sys.stdin)
 scope={'__name__':'rtd_target'}
 exec(compile(source,'<rtd-target>','exec'),scope)
+# Verify that the detached child will be able to publish task events.
+os.umask(0o077)
+try:
+    with tempfile.TemporaryFile(dir=scope['state_root']()):
+        pass
+except OSError:
+    os._exit(77)
 if os.fork():os._exit(0)
 os.setsid()
 with open(os.devnull,'r+') as null:
@@ -81,6 +88,19 @@ def launch(uri, plan):
         capture_output=True,
         timeout=40,
     )
+    if result.returncode == 77:
+        raise PermissionError(
+            "Cannot write task history on the target. Check free space and the account’s XDG_STATE_HOME/rtd-vw (default ~/.local/state/rtd-vw)."
+        )
+    if result.returncode == 255 and address(uri):
+        if "Permission denied" in result.stderr:
+            raise PermissionError(
+                "SSH authentication failed. Verify the host login and load its key in the SSH agent."
+            )
+        if "Host key verification failed" in result.stderr:
+            raise PermissionError(
+                "SSH host key verification failed. Verify the host fingerprint before reconnecting."
+            )
     if result.returncode:
         raise RuntimeError(
             "Worker unavailable: check SSH, Python 3.11+ and libvirt on target"
@@ -107,7 +127,7 @@ for path in cache.glob("*.iso"):
     if not re.fullmatch("[a-f0-9]{64}",path.stem) or path.is_symlink() or not path.is_file():continue
     meta=path.with_suffix(".json")
     label=json.loads(meta.read_text()) if meta.is_file() else {}
-    result.append(dict(path=str(path),sha256=path.stem,size=path.stat().st_size,distribution=label.get('distribution'),version=label.get('version')))
+    result.append(dict(path=str(path),sha256=path.stem,size=path.stat().st_size,distribution=label.get('distribution'),version=label.get('version'),edition=label.get('edition','')))
 print(json.dumps(result))
 """
     return json.loads(

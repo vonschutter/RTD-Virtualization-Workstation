@@ -161,7 +161,9 @@ def submit(
             baseline_snapshot=False,
         )
     elif download:
-        data = p.model_dump() | dict(id=secrets.token_hex(16), download=True)
+        data = p.model_dump() | dict(
+            id=secrets.token_hex(16), download=True, ubuntu_desktop=p.ubuntu_desktop
+        )
     else:
         data = providers.plan(
             p, store.SCRIPTS, trust, override=override, commands=commands
@@ -182,6 +184,9 @@ def submit(
     )
     try:
         transport.launch(uri, data)
+    except PermissionError as exc:
+        store.finish(i, "failed", str(exc))
+        raise
     except (subprocess.TimeoutExpired, RuntimeError) as exc:
         reason = f"Submission unconfirmed for task {i}. Check Activity and the host before submitting again."
         store.finish(i, "unconfirmed", reason)

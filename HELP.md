@@ -113,14 +113,14 @@ Neither option targets VM disks or personal preferences. Packages already presen
 1. Obtain the installer and its trusted SHA-256 digest from the publisher. Use an installer image, not a live desktop image, for the built-in server automation.
 2. Clear the official download option. Choose **Target Cache** for a managed image, **Choose ISO** for a local host, or enter an absolute target path or HTTPS URL. A remote host cannot read a path that exists only on your desktop.
 3. Check the release and the 64 hexadecimal digits in **SHA-256**. If verification fails, stop and check the source. Never replace the expected digest with one calculated from an unexplained download.
-4. Official choices include Ubuntu Server 22.04 and 24.04, Debian 13, Fedora Server 44 and openSUSE Leap 15.6, 16.0 and Tumbleweed. Supply your own licensed SLES or Windows installer. Availability is not the same as a fully tested unattended installation.
+4. Official choices include Ubuntu Server 22.04 and 24.04, Ubuntu Desktop 24.04, Debian 13, Fedora Server 44 and openSUSE Leap 15.6, 16.0 and Tumbleweed. Supply your own licensed SLES or Windows installer. Availability is not the same as a fully tested unattended installation.
 
 ## Install Ubuntu automatically
 
 This walkthrough creates a regular Ubuntu Server guest. Use a disposable machine and a network with access to the package mirrors.
 
 1. Choose **New Virtual Machine** or press **Ctrl+N**. Confirm the host, set **Create as** to **Virtual machine**, and give it a unique name such as `ubuntu-lab-01`.
-2. Choose **Ubuntu Server**, release `24.04`, and **Auto install**. Leave verified official media enabled. Keep the built-in definition and choose **Next**.
+2. Choose **Ubuntu**, release `24.04`, and **Auto install**. Leave verified official media enabled. Keep the built-in definition and choose **Next**.
 3. Under **Resources**, try **S** if the host has enough capacity. The original S preset uses 2 vCPUs, 4096 MiB of memory and a 40 GiB disk. Check the active pool and choose an internet-connected network.
 4. Under **Account & Setup**, confirm the username and saved password name. Use **Set Password** if needed. Add public keys or commands for this guest. Expand **Localization, Packages & Snapshot** to change those options.
 5. On **Review**, check the target, media, disk sizes, network and user. Use **Edit** beside a section to correct it. **View Redacted Configuration** lets you inspect the generated plan without the guest password.
@@ -148,7 +148,7 @@ This walkthrough creates a regular Ubuntu Server guest. Use a disposable machine
 
 ### Match the installer format
 
-- Ubuntu Server: cloud-config `user-data` containing an autoinstall section.
+- Ubuntu Server or Ubuntu Desktop 24.04: cloud-config `user-data` containing an autoinstall section.
 - Debian: `preseed.cfg`. Fedora Server DVD: `kickstart.cfg`.
 - Leap 15.6 and SLES 15: `autoyast.xml`. Leap 16.0: Agama `agama.json`.
 - Windows: `Autounattend.xml`. Windows Setup may still request edition selection or licensing. Encoded Windows passwords are reversible, not encrypted.
@@ -232,6 +232,16 @@ A template is a reusable base guest. Prepare a **Server template** for services 
 4. The display can disconnect during reboots. Use the event history to check whether verification has finished. An automated template normally shuts down after verification. Once it is ready, use **Deploy Template** rather than starting the template again.
 
 ![Live Debian template installation events with Open Console](docs/install-progress.png)
+
+### Graphical desktop installation
+
+A VDI preset uses the desktop installation path even when you create a regular VM. Debian and Kali use the GTK installer with Preseed. Fedora and RHEL request graphical Anaconda with Kickstart. For a custom Debian ISO, check that it contains `install.amd/gtk/initrd.gz`.
+
+![Debian 13 graphical installer loading components during a Cinnamon VDI boot](docs/debian-graphical.png)
+
+Ubuntu 24.04 GNOME and the default Ubuntu 24.04 VDI use the official Desktop ISO. Other Ubuntu desktops use the Server ISO with the selected desktop packages so they do not also install GNOME. The server installer shows text on the graphical console. Manual ISO boots retain the installer menu provided by the disc.
+
+**Stuck on kernel messages?** For a build started with an earlier version, select **Serial Terminal** below the display and check Activity before retrying. Changing installer mode requires a new build, not a console reconnect. Do not start a second installation on the same disks.
 
 ### Remove a template
 
@@ -372,6 +382,12 @@ Shut down the guest, verify the host and back up the definition and important da
 1. Start the launcher in a terminal to see errors. Use the read-only installation check described under **Install, launch and update**. Repair missing dependencies with the matching installer rather than running the desktop as root.
 2. On the host card choose **Connect** or **Retry**. Check the failure details, libvirt service, account permissions and selected scope. For remote hosts, test SSH in batch mode and verify host keys independently.
 3. A warning about local KVM does not necessarily prevent remote management. For local guests, confirm hardware virtualization and access to the correct libvirt connection.
+
+### Permission denied during deployment
+
+1. Check the target shown in **Activity**. For an SSH host the installer runs as the remote login, not the desktop user. The SSH key must work without a password prompt, and the account needs noninteractive libvirt access for the selected scope and storage pool.
+2. If an older task reports a failure writing `~/.cache/virt-manager/boot`, use the updated workstation and retry after checking for an existing guest. Each deployment now uses its own private boot cache. You do not need to change ownership of the shared cache or run Workstation with sudo.
+3. For a task history or workspace error, check free space and write access to `$XDG_STATE_HOME/rtd-vw` (normally `~/.local/state/rtd-vw`) on the target. For a libvirt authorization error, check the selected connection and host access policy. Do not make VM storage world-writable.
 
 ### Creation will not advance
 

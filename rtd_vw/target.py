@@ -16,8 +16,10 @@ import libvirt
 import libvirt_qemu
 
 
-def run(args, timeout=120):
-    result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+def run(args, timeout=120, *, env=None):
+    result = subprocess.run(
+        args, capture_output=True, text=True, timeout=timeout, env=env
+    )
     if result.returncode:
         # Never include argv, passwords or unattended data in diagnostics.
         lines = [s for s in result.stderr.splitlines() if s.startswith("ERROR")]
@@ -93,7 +95,7 @@ def debian_official(version, tmp, report):
     return base + match[2], match[1]
 
 
-def official(version, tmp, report):
+def official(version, tmp, report, edition="live-server"):
     ring = Path("/usr/share/keyrings/ubuntu-archive-keyring.gpg")
     if not ring.is_file():
         ring = Path("/opt/rtd-virtualization-workstation/ubuntu-cd.gpg")
@@ -114,12 +116,14 @@ def official(version, tmp, report):
     matches = re.findall(
         r"^([0-9a-f]{64})\s+\*?(ubuntu-"
         + re.escape(version)
-        + r"(?:\.\d+)*-live-server-amd64\.iso)$",
+        + r"(?:\.\d+)*-"
+        + re.escape(edition)
+        + r"-amd64\.iso)$",
         sums.read_text(),
         re.M,
     )
     if not matches:
-        raise RuntimeError("No matching signed Ubuntu Server image")
+        raise RuntimeError(f"No matching signed Ubuntu {edition} image")
     digest, name = max(
         matches, key=lambda m: tuple(map(int, m[1].split("-")[1].split(".")))
     )
@@ -143,6 +147,17 @@ PINNED = {
 }
 
 
+def media_metadata(p):
+    entry = dict(
+        distribution=p["distribution"],
+        version=p["version"],
+        official=p["media"] == "official",
+    )
+    if p.get("ubuntu_desktop"):
+        entry["edition"] = "desktop"
+    return entry
+
+
 def resolve_media(p, cache, tmp, report):
     if p["media"] != "official":
         return p["media"], p["sha256"].lower()
@@ -161,10 +176,7 @@ def resolve_media(p, cache, tmp, report):
                 entry = json.loads(meta.read_text())
             except (OSError, ValueError):
                 continue
-            if (
-                entry == dict(distribution=pair[0], version=pair[1], official=True)
-                and meta.with_suffix(".iso").is_file()
-            ):
+            if entry == media_metadata(p) and meta.with_suffix(".iso").is_file():
                 report("Using verified installer from ISO store")
                 return str(meta.with_suffix(".iso")), meta.stem
     if pair == ("opensuse", "tumbleweed"):
@@ -178,6 +190,8 @@ def resolve_media(p, cache, tmp, report):
         if not match:
             raise ValueError("Unexpected Tumbleweed checksum format")
         return base + match[2], match[1]
+    if p.get("ubuntu_desktop"):
+        return official(pair[1], tmp, report, "desktop")
     resolver = debian_official if pair[0] == "debian" else official
     return resolver(pair[1], tmp, report)
 
@@ -208,15 +222,7 @@ def acquire(p, cache, report):
             source.replace(path)
         if not local:
             meta = tmp / "metadata"
-            meta.write_text(
-                json.dumps(
-                    dict(
-                        distribution=p["distribution"],
-                        version=p["version"],
-                        official=p["media"] == "official",
-                    )
-                )
-            )
+            meta.write_text(json.dumps(media_metadata(p)))
             meta.replace(path.with_suffix(".json"))
         return path
 
@@ -382,6 +388,10 @@ def command(p, iso, seed=None, pw=None):
     if p.get("install_mode") == "manual":
         args.remove("--wait=-1")
         return args + ["--cdrom", str(iso)]
+    # The last console= device gets installer output. Keep desktop installs
+    # on the graphics display while preserving the server serial workflow.
+    vdi = role == "vdi" or p.get("vdi", False)
+    console = "console=tty0" if vdi else "console=tty0 console=ttyS0,115200n8"
     if seed and "answer" in p:
         args += ["--disk", f"path={seed},device=cdrom,readonly=on"]
         if p["distribution"] == "windows":
@@ -406,29 +416,31 @@ def command(p, iso, seed=None, pw=None):
             "--location",
             f"{iso},kernel=casper/vmlinuz,initrd=casper/initrd",
             "--extra-args",
-            "autoinstall noprompt console=tty0 console=ttyS0,115200n8",
+            f"autoinstall noprompt {console}",
         ]
     elif "answer" in p:
-        debian = p["distribution"] == "debian"
-        location = str(iso) + (
-            ",kernel=install.amd/vmlinuz,initrd=install.amd/initrd.gz"
-            if debian
-            else ",kernel=images/pxeboot/vmlinuz,initrd=images/pxeboot/initrd.img"
-        )
-        if p["distribution"] == "kali":
-            location = (
-                str(iso)
-                + ",kernel=install.amd/gtk/vmlinuz,initrd=install.amd/gtk/initrd.gz"
+        system = p["distribution"]
+        if system in ("debian", "kali"):
+            # Debian netinst's Graphical automated install uses the normal
+            # kernel with a separate GTK initrd. Keep injecting preseed.cfg.
+            kernel = (
+                "install.amd/gtk/vmlinuz" if system == "kali" else "install.amd/vmlinuz"
             )
-            debian = True
-        extra = (
-            "auto=true priority=critical console=tty0 console=ttyS0,115200n8"
-            if debian
-            else f"inst.ks=file:/{Path(pw).name} inst.repo=cdrom inst.cmdline"
-        )
-        if p["distribution"] == "zorin":
+            gtk = vdi or system == "kali"
+            initrd = "install.amd/gtk/initrd.gz" if gtk else "install.amd/initrd.gz"
+            location = f"{iso},kernel={kernel},initrd={initrd}"
+            extra = f"auto=true priority=critical {console}"
+            if vdi:
+                extra += " vga=788 --- quiet"
+        elif system == "zorin":
             location = str(iso) + ",kernel=casper/vmlinuz,initrd=casper/initrd.zstd"
             extra = "boot=casper automatic-ubiquity file=/preseed.cfg auto=true priority=critical ubiquity/reboot=true noprompt"
+        else:
+            location = (
+                f"{iso},kernel=images/pxeboot/vmlinuz,initrd=images/pxeboot/initrd.img"
+            )
+            mode = "inst.graphical" if vdi else "inst.cmdline"
+            extra = f"inst.ks=file:/{Path(pw).name} inst.repo=cdrom {mode}"
         args += [
             "--location",
             location,
@@ -542,8 +554,44 @@ def verify(dom, p, report):
         )
 
 
+def installer_environment(tmp):
+    """Keep virt-install logs and injected boot images private to this job."""
+    cache = tmp / "cache"
+    boot = cache / "virt-manager" / "boot"
+    try:
+        boot.mkdir(mode=0o700, parents=True)
+        with tempfile.TemporaryFile(dir=boot):
+            pass
+    except PermissionError as exc:
+        raise PermissionError(
+            "The target account needs write access to its RTD installation workspace."
+        ) from exc
+    return dict(os.environ, XDG_CACHE_HOME=str(cache.resolve()))
+
+
+def discard_unattached(conn, name, volumes):
+    """Only undo this job's staging when libvirt confirms there is no guest."""
+    if not volumes:
+        return
+    try:
+        conn.lookupByName(name)
+    except libvirt.libvirtError as exc:
+        if exc.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN:
+            for vol in volumes:
+                try:
+                    vol.delete(0)
+                except libvirt.libvirtError:
+                    pass  # Preserve the original installation error.
+
+
 def deploy(p, root, report):
-    conn = libvirt.open(p["uri"])
+    report("Checking virtualization access and installation workspace")
+    try:
+        conn = libvirt.open(p["uri"])
+    except libvirt.libvirtError as exc:
+        raise RuntimeError(
+            f"Cannot open {p['uri']} as the target account. Check libvirt service and noninteractive authorization: {exc}"
+        ) from exc
     if not os.access("/dev/kvm", os.R_OK | os.W_OK) and p["uri"] == "qemu:///session":
         raise ValueError("KVM unavailable to session user")
     if p["name"] in [d.name() for d in conn.listAllDomains()]:
@@ -559,10 +607,13 @@ def deploy(p, root, report):
         and not conn.networkLookupByName(p["network"]).isActive()
     ):
         raise ValueError("Inactive network")
-    iso = acquire(p, root / "iso", report)
-    report("Preparing installation media")
     with tempfile.TemporaryDirectory(dir=root) as folder:
         tmp = Path(folder)
+        env = installer_environment(tmp)
+        # Probe the same binary and account before downloading or staging media.
+        osinfo = run(["virt-install", "--osinfo", "list"], env=env)
+        iso = acquire(p, root / "iso", report)
+        report("Preparing installation media")
         pw = tmp / "password"
         seed = None
         if p.get("install_mode") == "manual":
@@ -579,22 +630,33 @@ def deploy(p, root, report):
         else:
             pw.write_text(p["password"] + "\n")
         volumes = []
-        if p["uri"] == "qemu:///system":
-            for src in [iso] + ([seed] if seed else []):
-                vol = upload(conn, pool, src, "rtd-" + p["id"] + "-" + src.name)
-                volumes.append(vol)
-                if src == iso:
-                    iso = vol.path()
-                else:
-                    seed = vol.path()
-        report("Installing · follow progress in the console")
-        args = command(p, iso, seed, pw)
-        # Newer Linux releases may not have an entry in the target OS database.
-        if p["distribution"] in ("fedora", "sles", "opensuse", "kali", "rhel", "zorin"):
-            pos = args.index("--osinfo") + 1
-            if args[pos] not in run(["virt-install", "--osinfo", "list"]).split():
-                args[pos] = "detect=on,require=off"
-        run(args, timeout=21600)
+        try:
+            if p["uri"] == "qemu:///system":
+                for src in [iso] + ([seed] if seed else []):
+                    vol = upload(conn, pool, src, "rtd-" + p["id"] + "-" + src.name)
+                    volumes.append(vol)
+                    if src == iso:
+                        iso = vol.path()
+                    else:
+                        seed = vol.path()
+            report("Installing · follow progress in the console")
+            args = command(p, iso, seed, pw)
+            # Newer Linux releases may not have an entry in the target OS database.
+            if p["distribution"] in (
+                "fedora",
+                "sles",
+                "opensuse",
+                "kali",
+                "rhel",
+                "zorin",
+            ):
+                pos = args.index("--osinfo") + 1
+                if args[pos] not in osinfo.replace(",", " ").split():
+                    args[pos] = "detect=on,require=off"
+            run(args, timeout=21600, env=env)
+        except Exception:
+            discard_unattached(conn, p["name"], volumes)
+            raise
         dom = conn.lookupByName(p["name"])
         if p.get("install_mode") == "manual":
             if p.get("description"):
@@ -652,12 +714,17 @@ def deploy(p, root, report):
         )
 
 
-def worker(p):
-    os.umask(0o077)
+def state_root():
     root = (
         Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "rtd-vw"
     )
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return root
+
+
+def worker(p):
+    os.umask(0o077)
+    root = state_root()
     log = root / (p["id"] + ".jsonl")
 
     control = root / (p["id"] + ".control")

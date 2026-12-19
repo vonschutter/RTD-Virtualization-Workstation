@@ -123,6 +123,14 @@ def test_rtd_recipe(key, tmp_path, monkeypatch):
         tmp_path / plan["answer_name"],
     )
     assert "--unattended" not in args and "test-only" not in str(args)
+    if recipe.distribution in ("fedora", "rhel"):
+        desktop = recipe.role == "vdi"
+        assert ("inst.graphical" in args[-1]) == desktop
+        assert ("inst.cmdline" in args[-1]) != desktop
+        assert ("graphical" in doc.splitlines()) == desktop
+        assert ("text" in doc.splitlines()) != desktop
+    if recipe.role == "vdi":
+        assert "console=ttyS0" not in " ".join(args)
 
 
 def test_tumbleweed_catalog(tmp_path, monkeypatch):
@@ -167,3 +175,69 @@ def test_rtd_names_and_reserved_clone_prefix():
     assert services.clone_name("finance-01") == "finance-01"
     with pytest.raises(ValueError, match="Template"):
         services.clone_name("tEMPlateSomething")
+
+
+@pytest.mark.parametrize(
+    "role,preset,desktop",
+    [
+        ("none", "debian-cinnamon", True),
+        ("vdi", "debian-cinnamon", True),
+        ("vdi", "", True),
+        ("server", "debian-minimal", False),
+        ("none", "", False),
+    ],
+)
+def test_debian_installer_display(tmp_path, monkeypatch, role, preset, desktop):
+    monkeypatch.setattr(providers, "password", lambda _: "test-only")
+    p = profile.Profile(
+        schema_version=1,
+        name="lab",
+        distribution="debian",
+        version="13",
+        template_role=role,
+        preset=preset,
+    )
+    plan = providers.plan(p, tmp_path)
+    args = target.command(
+        plan | {"uri": "qemu:///session"}, "/debian.iso", pw=tmp_path / "preseed.cfg"
+    )
+    location = args[args.index("--location") + 1]
+    boot = args[args.index("--extra-args") + 1]
+    assert "kernel=install.amd/vmlinuz" in location
+    assert ("initrd=install.amd/gtk/initrd.gz" in location) == desktop
+    assert ("console=ttyS0" not in boot) == desktop
+    assert "auto=true priority=critical" in boot and "console=tty0" in boot
+    assert args[args.index("--initrd-inject") + 1].endswith("preseed.cfg")
+    if preset == "debian-cinnamon":
+        assert "task-cinnamon-desktop" in plan["answer"]
+
+
+def test_ubuntu_desktop_media_separate_from_server(tmp_path, monkeypatch):
+    def fetch(url, path, report):
+        if path.name == "SHA256SUMS":
+            path.write_text(
+                "a" * 64
+                + " *ubuntu-24.04.5-live-server-amd64.iso\n"
+                + "b" * 64
+                + " *ubuntu-24.04.5-desktop-amd64.iso\n"
+            )
+
+    monkeypatch.setattr(target, "fetch", fetch)
+    monkeypatch.setattr(target, "run", lambda args: None)
+    monkeypatch.setattr(providers, "password", lambda _: "test-only")
+    for preset, digest in [
+        ("ubuntu-gnome", "b"),
+        ("ubuntu-kde", "a"),
+        ("ubuntu-server", "a"),
+    ]:
+        p = profile.Profile(schema_version=1, name="test", preset=preset)
+        data = providers.plan(p, tmp_path)
+        url, checksum = target.resolve_media(data, tmp_path, tmp_path, lambda *_: None)
+        assert checksum == digest * 64
+        assert ("-desktop-" in url) == (preset == "ubuntu-gnome")
+        iso = tmp_path / (checksum + ".iso")
+        iso.touch()
+        iso.with_suffix(".json").write_text(json.dumps(target.media_metadata(data)))
+        assert target.resolve_media(data, tmp_path, tmp_path, lambda *_: None)[
+            0
+        ] == str(iso)

@@ -40,16 +40,12 @@ def packages(p):
             ["qemu-guest-agent", *p.packages, *(p.recipe.packages if p.recipe else ())]
             + (
                 ["ubuntu-desktop"]
-                if not p.recipe
-                and p.template_role == "vdi"
-                and p.distribution == "ubuntu"
+                if not p.recipe and p.vdi and p.distribution == "ubuntu"
                 else []
             )
             + (
                 ["task-gnome-desktop"]
-                if not p.recipe
-                and p.template_role == "vdi"
-                and p.distribution == "debian"
+                if not p.recipe and p.vdi and p.distribution == "debian"
                 else []
             )
             + (["spice-vdagent"] if p.display == "spice" else [])
@@ -142,7 +138,13 @@ def plan(p, scripts, trust=False, override=None, commands=""):
     jobs = script_jobs(p, scripts, trust)
     if (override or commands) and not trust:
         raise ValueError("Review and trust the custom installation content first")
-    data = p.model_dump() | {"post_install": jobs, "id": secrets.token_hex(16)}
+    data = p.model_dump() | {
+        "post_install": jobs,
+        "id": secrets.token_hex(16),
+        "vdi": p.vdi,
+    }
+    if p.ubuntu_desktop:
+        data["ubuntu_desktop"] = True
     if p.install_mode == "manual":
         return data
     if commands.strip() and not override:
@@ -241,16 +243,15 @@ def fedora(p, secret=None):
     )
     disk = "vda" if p.bus == "virtio" else "sda"
     env = p.recipe.environment if p.recipe else ""
-    graphical = p.recipe.role == "vdi" if p.recipe else p.template_role == "vdi"
     repository = ""
     if (
         p.distribution == "fedora"
         and p.recipe
-        and (graphical or p.preset == "fedora-ansible")
+        and (p.vdi or p.preset == "fedora-ansible")
     ):
         repository = f"repo --name=Everything --baseurl=https://dl.fedoraproject.org/pub/fedora/linux/releases/{p.version}/Everything/x86_64/os/"
     return f"""#version={"RHEL" if p.distribution == "rhel" else "F"}{p.version}
-text
+{"graphical" if p.vdi else "text"}
 cdrom
 {repository}
 lang {p.locale}
@@ -267,9 +268,9 @@ autopart
 services --enabled=sshd,qemu-guest-agent
 firewall --enabled --service=ssh
 reboot
-{"xconfig --startxonboot" if graphical else ""}
+{"xconfig --startxonboot" if p.vdi else ""}
 %packages
-{env or ("@^graphical-server-environment" if graphical else "@core")}
+{env or ("@^graphical-server-environment" if p.vdi else "@core")}
 openssh-server
 {chr(10).join(packages(p))}
 %end

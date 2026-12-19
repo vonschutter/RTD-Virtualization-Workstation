@@ -467,3 +467,80 @@ def test_deployment_records_console_uuid(isolated, monkeypatch):
     row = store.tasks(result["task"])[0]
     args = target.command(plan, "/test.iso")
     assert row["vm_uuid"] == args[args.index("--uuid") + 1] == plan["uuid"]
+
+
+def test_install_private_cache_and_failed_staging(isolated, monkeypatch):
+    from unittest.mock import Mock
+    import os
+
+    # Simulate the SSH user's unusable virt-manager cache without changing ownership.
+    cache = isolated / "shared"
+    cache.mkdir()
+    (cache / "virt-manager").write_text("unusable")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+    conn, volume = Mock(), Mock()
+    conn.listAllDomains.return_value = []
+    conn.storagePoolLookupByName.return_value.info.return_value = (2, 0, 0, 100 * 2**30)
+    missing = libvirt.libvirtError("No guest")
+    monkeypatch.setattr(missing, "get_error_code", lambda: libvirt.VIR_ERR_NO_DOMAIN)
+    conn.lookupByName.side_effect = missing
+    monkeypatch.setattr(target.libvirt, "open", lambda uri: conn)
+    monkeypatch.setattr(target, "upload", lambda *_: volume)
+    volume.path.return_value = "/pool/staged.iso"
+    seen = []
+
+    def run(args, timeout=120, *, env):
+        boot = Path(env["XDG_CACHE_HOME"]) / "virt-manager/boot"
+        assert boot.is_relative_to(isolated) and boot.is_dir()
+        assert boot.stat().st_mode & 0o077 == 0
+        assert os.environ["XDG_CACHE_HOME"] == str(cache)
+        seen.append(boot)
+        if "--osinfo" in args and "list" in args:
+            return "debian13, debiantrixie"
+        assert "--initrd-inject" in args
+        raise RuntimeError("installation failed")
+
+    def acquire(*args):
+        assert len(seen) == 1
+        return isolated / "verified.iso"
+
+    monkeypatch.setattr(target, "run", run)
+    monkeypatch.setattr(target, "acquire", acquire)
+    plan = guest(
+        distribution="debian", version="13", preset="debian-cinnamon"
+    ).model_dump()
+    plan.update(
+        uri="qemu:///system", id="a" * 32, answer_name="preseed.cfg", answer="test"
+    )
+    with pytest.raises(RuntimeError, match="installation failed"):
+        target.deploy(plan, isolated, lambda *_: None)
+    assert len(seen) == 2 and seen[0] == seen[1] and not seen[0].exists()
+    volume.delete.assert_called_once_with(0)
+    conn.lookupByName.side_effect = None
+    target.discard_unattached(conn, "lab", [volume])
+    volume.delete.assert_called_once_with(0)
+
+
+@pytest.mark.parametrize(
+    "status,stderr,reason",
+    [
+        (255, "Permission denied (publickey).", "SSH authentication"),
+        (255, "Host key verification failed.", "fingerprint"),
+        (77, "", "XDG_STATE_HOME"),
+    ],
+)
+def test_launch_access_failures_are_definite(
+    isolated, monkeypatch, status, stderr, reason
+):
+    from subprocess import CompletedProcess
+
+    store.add("lab", "qemu+ssh://tester@lab/system")
+    monkeypatch.setattr(
+        transport.subprocess,
+        "run",
+        lambda *a, **k: CompletedProcess([], status, "", stderr),
+    )
+    with pytest.raises(PermissionError, match=reason):
+        services.submit(guest(host="lab"), download=True)
+    task = store.tasks()[0]
+    assert task["state"] == "failed" and reason in task["detail"]

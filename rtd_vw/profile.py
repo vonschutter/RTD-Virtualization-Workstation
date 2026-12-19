@@ -134,6 +134,24 @@ class Profile(Model):
         return CATALOG.get(self.preset)
 
     @property
+    def vdi(self):
+        return self.template_role == "vdi" or bool(
+            self.recipe and self.recipe.role == "vdi"
+        )
+
+    @property
+    def ubuntu_desktop(self):
+        # The Desktop ISO installs GNOME. Other flavours need a clean server
+        # base so they don't inherit a second desktop and login manager.
+        return (
+            self.vdi
+            and self.distribution == "ubuntu"
+            and self.version == "24.04"
+            and self.media == "official"
+            and self.preset in ("", "ubuntu-gnome")
+        )
+
+    @property
     def hostname(self):
         # Libvirt permits RTD's underscores; unattended guest hostnames do not.
         return re.sub(r"[_.]+", "-", self.name).rstrip("-")

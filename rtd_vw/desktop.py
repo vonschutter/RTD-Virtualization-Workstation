@@ -1454,6 +1454,7 @@ class Window(Navigation, Gtk.Window):
                     "Action",
                     [
                         "Download Ubuntu Server 24.04",
+                        "Download Ubuntu Desktop 24.04",
                         "Download Ubuntu Server 22.04",
                         "Download Debian 13",
                         "Download Fedora Server 44",
@@ -1481,6 +1482,7 @@ class Window(Navigation, Gtk.Window):
                 schema_version=1,
                 name="media",
                 distribution=r[1].split()[1].lower(),
+                preset="ubuntu-gnome" if "Ubuntu Desktop" in r[1] else "",
                 host=r[0],
                 version=r[1].split()[-1],
                 password_ref="keyring://rtd/unused",

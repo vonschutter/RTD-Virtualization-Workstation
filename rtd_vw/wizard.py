@@ -38,9 +38,9 @@ from .widgets import (
 )
 
 OS_NAMES = {
-    "ubuntu": "Ubuntu Server",
+    "ubuntu": "Ubuntu",
     "debian": "Debian",
-    "fedora": "Fedora Server",
+    "fedora": "Fedora",
     "opensuse": "openSUSE",
     "sles": "SUSE Linux Enterprise",
     "rhel": "Red Hat Enterprise Linux",
@@ -862,7 +862,7 @@ class Wizard(Gtk.Dialog):
             if not rows:
                 return message(self, "No managed images on this host")
             labels = [
-                f"{r['distribution'] or 'ISO'} {r['version'] or ''}   ·   {r['size'] / 2**30:.2f} GiB   ·   {r['sha256'][:16]}"
+                f"{r['distribution'] or 'ISO'} {r['version'] or ''} {r.get('edition', '')}  ·   {r['size'] / 2**30:.2f} GiB   ·   {r['sha256'][:16]}"
                 for r in rows
             ]
             choice = form(self, "Cached installation media", [("ISO", labels)])
@@ -1108,6 +1108,13 @@ class Wizard(Gtk.Dialog):
         )
         if p.recipe:
             mode += " · " + p.recipe.title
+        if p.ubuntu_desktop:
+            mode += " · Ubuntu Desktop ISO"
+        elif p.vdi and p.install_mode == "auto":
+            if p.distribution in ("debian", "kali", "fedora", "rhel"):
+                mode += " · Graphical installer"
+            elif p.distribution == "ubuntu" and p.media == "official":
+                mode += " · Server installer with desktop packages"
         rows[0] = (role, rows[0][1] + "\n" + mode)
         if p.devices:
             rows[1] = (

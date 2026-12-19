@@ -5,7 +5,8 @@ No release is production-certified. Tests used x86-64 KVM, BIOS, one VirtIO disk
 |Guest and media|Method|Evidence|
 |---|---|---|
 |Ubuntu Server 24.04.5 live-server amd64|Signed SHA256SUMS, casper kernel/initrd, CIDATA Subiquity|Installed and verified locally and via loopback SSH. Guest agent, automation, baseline, first-boot identity and SPICE/VNC exercised.|
-|Debian 13.8.0 amd64 netinst|Signed SHA256SUMS, injected preseed.cfg|Installed locally. Guest reported Debian 13, configured account, installer marker and active SSH.|
+|Ubuntu Desktop 24.04 amd64|Official GNOME VDI media, cloud-config|Signed catalog selection checked; desktop installation not verified.|
+|Debian 13.8.0 amd64 netinst|Signed SHA256SUMS, injected preseed.cfg|Cinnamon VDI GTK startup verified separately. Server installed locally. Guest reported Debian 13, configured account, installer marker and active SSH.|
 |Ubuntu Server 22.04|Same server adapter|Not installed in this test.|
 |Fedora Server 44 DVD|Pinned SHA-256, injected kickstart.cfg and installer kernel|Experimental; generated only. Do not substitute live Workstation media.|
 |openSUSE Leap 15.6, SLES 15|AutoYaST autoyast.xml on RTDSETUP media|Experimental. Pinned Leap DVD, user-supplied SLES ISO. Registration may require input.|
