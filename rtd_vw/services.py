@@ -45,6 +45,8 @@ def attributes(xml, name):
     for family in (
         "opensuse",
         "sles",
+        "zorin",
+        "kali",
         "ubuntu",
         "debian",
         "fedora",

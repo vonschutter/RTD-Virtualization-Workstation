@@ -6,13 +6,15 @@ See [Ubuntu example](examples/ubuntu-dev.yaml), [Debian override](examples/debia
 
 |Fields|Meaning|
 |---|---|
-|schema_version, name, password_ref|Required: integer 1 and DNS host label (also guest hostname). Optional password reference defaults to keyring://rtd/guest; ignored for manual boot. Keyring service rtd-vw, account NAME.|
+|schema_version, name, password_ref|Required: integer 1 and DNS host label (also guest hostname). Optional password reference defaults to keyring://rtd/guest; ignored for manual boot. Keyring service rtd-vw, account NAME. The alternative rtd://build-defaults resolves the local RTD credential at submission, never the literal hash.|
+|preset|Optional RTD recipe ID, e.g. ubuntu-lamp or fedora-kde. List via `rtd-vw profile presets --json`. Use a matching distribution and role, or none for an ordinary VM. Interactive boot cannot use a recipe.|
+|full_name, user_group|Display name and Linux group. sudo and wheel map to the appropriate distro group.|
 |template_role|none (regular VM), server or vdi. Templates cannot autostart. See [server example](examples/server-template.yaml).|
 |install_mode|auto (default) or manual. [Interactive boot](examples/interactive.yaml) excludes post-install jobs and baseline snapshots.|
 |ssh_keys|List of OpenSSH public keys for built-in Linux installations. Never supply private keys.|
 |devices|Additional hardware list: each entry has kind and optionally a string value. disk requires GiB as a string, network/bridge require a name. user, sound, rng, watchdog and controller have no value.|
 |host, description, autostart|Inventory alias (default local), optional domain description, libvirt autostart.|
-|distribution, version, media, sha256|Quote the release string. Use official for the signed catalog or pinned vendor build, otherwise an absolute target .iso path or HTTPS .iso URL plus a trusted 64-digit SHA-256. No embedded URL credentials.|
+|distribution, version, media, sha256|Quote the release string. Use official for the signed catalog, pinned vendor build or current Tumbleweed HTTPS checksum, otherwise an absolute target .iso path or HTTPS .iso URL plus a trusted 64-digit SHA-256. No embedded URL credentials.|
 |sockets, cores, threads, cpu, memory_mib|Topology multiplies to vCPU count; host-passthrough by default.|
 |pool, disk_gib, format, bus|Primary managed disk. QCOW2 for internal snapshots.|
 |network_type, network, nic|network = libvirt network, bridge = host bridge, user = unprivileged user networking (source ignored).|

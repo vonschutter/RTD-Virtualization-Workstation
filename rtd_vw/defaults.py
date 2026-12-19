@@ -1,9 +1,10 @@
 """Global desktop defaults. Store only credential names, never passwords or answer files."""
 
-from . import profile, store
+from . import legacy, profile, store
 from .widgets import (
     Gtk,
     box,
+    button,
     combo,
     confirm,
     content,
@@ -19,6 +20,8 @@ from .widgets import (
 
 ACCOUNT = dict(
     username="rtduser",
+    full_name="",
+    user_group="sudo",
     password_ref="keyring://rtd/guest",
     locale="en_US.UTF-8",
     keyboard="us",
@@ -28,9 +31,15 @@ ACCOUNT = dict(
 
 
 def settings():
-    return dict(
-        account=ACCOUNT, sizes=profile.SIZES, commands="", windows_commands=""
-    ) | store.get("installation", {})
+    saved = store.get("installation", {})
+    account = (
+        ACCOUNT | saved["account"] if "account" in saved else legacy.account(ACCOUNT)
+    )
+    return (
+        dict(sizes=profile.SIZES, commands="", windows_commands="")
+        | saved
+        | dict(account=account)
+    )
 
 
 def choices():
@@ -46,7 +55,7 @@ def preferences(parent):
     values = settings()
     dialog = Gtk.Dialog(title="Preferences", transient_for=parent, modal=True)
     dialog.get_style_context().add_class("rtd")
-    dialog.set_default_size(670, 535)
+    dialog.set_default_size(690, 650)
     dialog.add_button("Cancel", 0)
     dialog.add_button("Save", 1).get_style_context().add_class("suggested-action")
     tabs = Gtk.Notebook()
@@ -68,12 +77,15 @@ def preferences(parent):
     account = page("Auto Install")
     pack(
         account,
-        detail(
-            "Defaults for new machines and templates on every host. Saved profiles keep their own values."
+        spread(
+            label("Guest defaults", "heading"),
+            button("Load RTD Defaults", lambda: load_rtd()),
         ),
     )
     for k, title in [
         ("username", "Username"),
+        ("full_name", "Full name"),
+        ("user_group", "Linux group"),
         ("password_ref", "Credential name"),
         ("password", "New password"),
         ("repeat", "Confirm password"),
@@ -85,13 +97,15 @@ def preferences(parent):
             account,
             k,
             title,
-            values["account"].get(k, "").removeprefix("keyring://rtd/"),
+            legacy.credential_label(values["account"][k])
+            if k == "password_ref"
+            else values["account"].get(k, ""),
             k in ("password", "repeat"),
         )
     pack(
         account,
         detail(
-            "Leave both password fields blank to keep the keyring password. No default password is shared."
+            "Leave both password fields blank to keep the credential. “RTD defaults” uses your RTD build password. To replace it, enter a new keyring name and password."
         ),
     )
     setup = page("Keys & Commands")
@@ -119,6 +133,41 @@ def preferences(parent):
         setup,
         detail(
             "Commands are stored as text. Do not include secrets. Review before running as guest administrator."
+        ),
+    )
+
+    def load_rtd():
+        if not legacy.preferences():
+            return message(
+                dialog,
+                "No readable RTD build_defaults.inf found in your configuration directory.",
+            )
+        data = legacy.account(ACCOUNT)
+        for key, value in data.items():
+            if key == "ssh_keys":
+                areas["keys"].get_buffer().set_text("\n".join(value))
+            else:
+                fields[key].set_text(
+                    legacy.credential_label(value) if key == "password_ref" else value
+                )
+        for k in ("password", "repeat"):
+            fields[k].set_text("")
+
+    def add_public_keys():
+        keys = legacy.public_keys()
+        if not keys:
+            return message(dialog, "No supported public keys found in ~/.ssh/*.pub.")
+        existing = lines(content(areas["keys"]))
+        known = {tuple(k.split()[:2]) for k in existing}
+        areas["keys"].get_buffer().set_text(
+            "\n".join(existing + [k for k in keys if tuple(k.split()) not in known])
+        )
+
+    pack(
+        setup,
+        button("Add Local Public Keys", add_public_keys),
+        detail(
+            "Review the keys before saving. Remove any that should not grant guest access."
         ),
     )
     sizes = page("T-Shirt Sizes")
@@ -157,7 +206,9 @@ def preferences(parent):
                 if password != data.pop("repeat"):
                     raise ValueError("Passwords must match.")
                 ref = data["password_ref"]
-                data["password_ref"] = "keyring://rtd/" + ref
+                if password and ref == legacy.LABEL:
+                    ref = "guest"
+                data["password_ref"] = legacy.credential_ref(ref)
                 data["ssh_keys"] = lines(content(areas["keys"]))
                 profile.Profile(schema_version=1, name="check", **data)
                 scripts = {

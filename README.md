@@ -42,6 +42,15 @@ The installer shows the current phase and remaining steps. Progress measures com
 
 Search for **RTD Virtualization Workstation** in the application menu. Launch it as your regular user, not with sudo. The installer copies the project to `/opt/rtd-virtualization-workstation` and registers `/usr/local/share/applications/rtd-vw.desktop` for all users. It skips Git metadata, virtual environments, caches and builds. Run the same command after updating the checkout to refresh the installation. User settings and VMs are not copied or changed.
 
+## Remove a script installation
+
+From a checkout or a separate copy of the updated installer, choose one command:
+
+- `sudo ./install.sh --uninstall` removes the application and desktop menu entry, keeping prerequisites.
+- `sudo ./install.sh --purge` also removes the private Python environment, Ubuntu verification key and system packages recorded as newly installed. Shut down guests first: these packages can include QEMU and libvirt.
+
+Purge works directly or after uninstall. Neither command targets guest disks or personal settings. Older installations without package records keep their system packages. The installer compares package inventories before and after successful transactions, so avoid concurrent package changes. If a dependency check blocks removal, the package record is retained for retry. For a Debian package installation, use the distribution package manager instead.
+
 ## Start without installing
 
 From the project directory, run the Bash launcher as your regular desktop user:
@@ -58,11 +67,17 @@ On Ubuntu 26.04, you can instead install the Debian package from [dist](dist/) a
 
 A target needs KVM, a running libvirt QEMU driver, permissions to manage domains and storage, an active directory pool, a reachable network, Python 3.11+, python3-libvirt, virt-install, osinfo-db, xorriso, cpio, GnuPG and gpgv. Official Ubuntu downloads use the target’s Ubuntu archive keyring or the Ubuntu CD signing key installed by this script under `/opt/rtd-virtualization-workstation`. The latter is checked against fingerprint `843938DF228D22F7B3742BC0D94AA3F0EFE21092` and is not added to system trust. For Secure Boot/TPM install suitable OVMF firmware and swtpm. Remote access uses the desktop OpenSSH agent or an SSH config alias; verify and provision known_hosts first. No password prompts or unattended key acceptance. For SSH hosts the same user must be able to run the target tools noninteractively.
 
+## RTD presets and existing accounts
+
+Select **RTD auto-install preset** in New Virtual Machine or Create Template. The [illustrated preset guide](HELP.md#use-rtd-auto-install-presets) covers the 14 server and 28 VDI choices from RTD-Setup and three additional Debian roles. List the IDs with `./rtd-workstation profile presets`. These are installation recipes, not prebuilt images or fully configured network services.
+
+New drafts use available RTD account settings and one local SSH public key by default. Existing workstation preferences take precedence. Choose **Preferences → Auto Install → Load RTD Defaults** to reload, or **Keys & Commands → Add Local Public Keys** to include more identities. Review the keys before saving. A Linux password hash cannot be used as a Windows password.
+
 ## Create and deploy templates
 
 ![Overview with local and remote hosts, operating system badges and a separate Templates group](docs/desktop.png)
 
-1. Open **☰ → Preferences**. In [Auto Install](docs/preferences.png), set the guest username, password, language, keyboard and time zone. **Keys & Commands** accepts one SSH public key per line, plus separate Bash and PowerShell commands. These defaults apply to new drafts on every host. Profiles keep their own values. Passwords live in the desktop keyring; leave the password fields blank to keep an existing credential. No shared password, keys or commands ship with the application. Do not put secrets in command text.
+1. Open **☰ → Preferences**. In [Auto Install](docs/preferences.png), set the guest username, password, language, keyboard and time zone. **Keys & Commands** accepts one SSH public key per line, plus separate Bash and PowerShell commands. These defaults apply to new drafts on every host. Profiles keep their own values. New passwords live in the desktop keyring; leave the password fields blank to keep an existing credential. No shared password, keys or commands ship with the application. Do not put secrets in command text.
 2. Choose **☰ → Create Template**. Pick a **Server template** or **Desktop template (VDI)** and a unique name. VDI requests desktop packages on supported Linux auto installs. The [assistant](docs/new-machine.png) checks the selected host’s ISO store, rechecks the digest, and downloads missing official media. Use **ISO Library** to explicitly refresh a signed catalog. For licensed Windows or SLES media supply a target path or HTTPS URL and SHA-256.
 3. In [Resources](docs/resources.png), choose a size or enter your own values. **Add Hardware** adds disks, network adapters, sound, random number generation, a watchdog or a SCSI controller. SPICE already includes a sound card. Configure the five presets under [Preferences → T-Shirt Sizes](docs/sizes.png).
 4. Check [Account & Setup](docs/account.png) and the [review](docs/review.png), then create the template. An automated template waits for guest-agent verification and shutdown before it becomes ready. Inspect **Activity** for errors. To reuse an ordinary VM as a template, choose **Machine Actions → Toggle Template**. Templates appear under **Templates**, not in Recent Machines or Favorites. Folded badges distinguish templates from ordinary guests.

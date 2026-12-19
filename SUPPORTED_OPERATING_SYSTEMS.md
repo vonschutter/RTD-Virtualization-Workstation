@@ -18,3 +18,7 @@ On a cache miss the Ubuntu and Debian catalogs resolve a current point release, 
 - Debian: `3770c7a54890f7574a68a8b402e553806a81d6bccfb379554caad3a9a857931e`
 
 Commercial media is never bundled. Ubuntu Desktop, Fedora Workstation live, ARM guests, Agama and arbitrary customized media are not qualified.
+
+## RTD preset coverage
+
+The [recipe catalog](HELP.md#use-rtd-auto-install-presets) describes software selection, not OS qualification. The Tumbleweed DVD uses the publisher's current HTTPS SHA-256 listing and AutoYaST. Fedora desktop recipes require access to the matching Everything repository. RHEL Workstation expects a supplied installation DVD and Kickstart; subscription packages may require separate registration. Zorin Core expects a Ubiquity image with casper/initrd.zstd. Kali expects an installer image with the graphical Debian installer, not live media. These additional media, desktop patterns and service configurations have not been qualified end-to-end.

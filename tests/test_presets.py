@@ -1,0 +1,151 @@
+"""Check RTD migration and answer generation with synthetic credentials only."""
+
+import base64
+import hashlib
+import json
+import xml.etree.ElementTree as ET
+
+import pytest
+import yaml
+
+from rtd_vw import legacy, presets, profile, providers, target
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("_OEM_USER_VM_PREFERENCES", raising=False)
+    cfg = tmp_path / ".config/rtd/build_defaults.inf"
+    cfg.parent.mkdir(parents=True)
+    cfg.touch(mode=0o600)
+    (tmp_path / ".ssh").mkdir()
+    return cfg
+
+
+def test_import_account_and_crypt_hash(home, tmp_path):
+    saved = "$6$random$" + "a" * 86
+    home.write_text(
+        "Preference_InitialUser=labuser\nPreference_InitialUserFullName=Lab User\nPreference_InitialUserGroup=sudo\nPreference_InitialUserPassword="
+        + saved
+        + "\nPreference_InitialLanguage=sv_SE\nPreference_InitialLanguageEncoding=Europe/Stockholm\nPreference_InitialTimeZone=loader\nPreference_InitialKeyboardLayout=se\n"
+    )
+    data = legacy.account({})
+    assert data["locale"] == "sv_SE.UTF-8" and data["timezone"] == "Europe/Stockholm"
+    assert data["password_ref"] == legacy.REFERENCE and data["keyboard"] == "se"
+    p = profile.Profile(schema_version=1, name="lab", **data)
+    assert saved not in profile.dump(p) and saved not in providers.ubuntu(p)
+    plan = providers.plan(p, tmp_path)
+    identity = yaml.safe_load(plan["seed"])["autoinstall"]["identity"]
+    assert identity == dict(
+        hostname="lab", username="labuser", realname="Lab User", password=saved
+    )
+    with pytest.raises(ValueError, match="Windows requires"):
+        providers.plan(p.model_copy(update={"distribution": "windows"}), tmp_path)
+    home.write_text("Preference_InitialUserPassword=sample=a=b\n")
+    assert legacy.password() == "sample=a=b"
+
+
+def test_public_files_only(home, tmp_path):
+    ssh = tmp_path / ".ssh"
+
+    def key(byte):
+        blob = b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + byte * 32
+        return "ssh-ed25519 " + base64.b64encode(blob).decode()
+
+    (ssh / "id_ed25519.pub").write_text(key(b"a") + " local user\n")
+    (ssh / "backup.pub").write_text(key(b"a") + " duplicate\n" + key(b"b"))
+    (ssh / "id_rsa").write_text(key(b"c"))
+    (ssh / "link.pub").symlink_to(ssh / "id_rsa")
+    (ssh / "fake.pub").write_text(
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nssh-ed25519 broken"
+    )
+    for path in ssh.glob("*.pub"):
+        if not path.is_symlink():
+            path.chmod(0o644)
+    assert legacy.public_keys() == [key(b"a"), key(b"b")]
+    assert legacy.account({})["ssh_keys"] == [key(b"a")]
+    home.write_text(
+        "Preference_CopySSHKey=NO\nPreference_InitialUser=$(touch SHOULD_NOT_RUN)\n"
+    )
+    assert legacy.account({"username": "normal", "ssh_keys": []}) == dict(
+        username="normal", ssh_keys=[]
+    )
+
+
+@pytest.mark.parametrize("key", presets.CATALOG)
+def test_rtd_recipe(key, tmp_path, monkeypatch):
+    recipe = presets.CATALOG[key]
+    version = recipe.version or {
+        "ubuntu": "24.04",
+        "debian": "13",
+        "fedora": "44",
+        "rhel": "9",
+        "zorin": "17",
+        "kali": "rolling",
+    }.get(recipe.distribution)
+    p = profile.Profile(
+        schema_version=1,
+        name="lab",
+        distribution=recipe.distribution,
+        version=version,
+        preset=key,
+        template_role=recipe.role,
+        media="/install.iso",
+        sha256="b" * 64,
+    )
+    assert profile.parse(profile.dump(p)) == p
+    monkeypatch.setattr(providers, "password", lambda _: "test-only")
+    plan = providers.plan(p, tmp_path)
+    doc = plan.get("answer", plan.get("seed"))
+    assert "test-only" not in doc
+    assert all(package in doc for package in recipe.packages)
+    if recipe.environment:
+        assert recipe.environment in doc
+    if key.endswith("minecraft"):
+        assert "sha256sum" in doc and "rtd-minecraft-server" in doc
+    if recipe.distribution == "ubuntu":
+        packages = yaml.safe_load(doc)["autoinstall"]["packages"]
+        assert ("ubuntu-desktop" in packages) == (key == "ubuntu-gnome")
+    if plan["answer_name"].endswith(".xml"):
+        ET.fromstring(doc)
+    if plan["answer_name"] == "agama.json":
+        json.loads(doc)
+    seed = (
+        "aux.iso"
+        if plan["answer_name"].endswith((".xml", ".json", "user-data"))
+        else None
+    )
+    args = target.command(
+        plan | dict(uri="qemu:///session"),
+        p.media,
+        seed,
+        tmp_path / plan["answer_name"],
+    )
+    assert "--unattended" not in args and "test-only" not in str(args)
+
+
+def test_tumbleweed_catalog(tmp_path, monkeypatch):
+    digest = hashlib.sha256(b"image").hexdigest()
+
+    def fetch(url, path, report):
+        assert url.startswith("https://download.opensuse.org/tumbleweed/iso/")
+        if url.endswith("sha256"):
+            path.write_text(
+                digest + "  openSUSE-Tumbleweed-DVD-x86_64-Snapshot20261216-Media.iso\n"
+            )
+        else:
+            path.write_bytes(b"image")
+
+    monkeypatch.setattr(target, "fetch", fetch)
+    p = profile.Profile(
+        schema_version=1,
+        name="vm",
+        distribution="opensuse",
+        version="tumbleweed",
+        preset="opensuse-kde",
+    )
+    assert (
+        target.acquire(p.model_dump(), tmp_path, lambda *_: None).name
+        == digest + ".iso"
+    )

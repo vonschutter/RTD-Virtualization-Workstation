@@ -6,6 +6,8 @@ Use disposable domains and volumes only. Never run mutation tests on a real inve
 
 With system Python dependencies and pytest available, run `python3 -m pytest -q`. GTK tests require a display and skip when unavailable. The suite uses temporary data directories and libvirt's test driver; it never creates production domains. It covers validation, inheritance, key handling, scripts, checksums, seed ISO generation, CLI service paths, detached workers, task journaling, GTK initialization and hardware editing. GTK may emit an upstream GLib deprecation warning.
 
+Installer tests use temporary `DESTDIR` trees for current and legacy removal, standalone purge, repeat runs and preservation of unrelated files. Mock Debian and RPM tools verify package tracking and dependency refusal without removing host packages.
+
 ## 0.3.0 console verification
 
 - 50 automated tests passed, including SPICE/VNC configuration, monitor mapping, non-destructive hardware drafts, retry cancellation, duplicate disconnects, and closed or offline VM tabs.
@@ -39,3 +41,7 @@ Do not extrapolate loopback SSH to a separate production server. System-daemon i
 - In an isolated KVM session, started an interactive server template with two disks and RNG, stopped it and ran virt-clone. The clone had 4 vCPUs, 6128 MiB RAM and a 10 GiB primary disk, with no template marker. The source retained 2 vCPUs, 4096 MiB RAM and an 8 GiB primary disk. This checks boot, not OS installation.
 - Repeated SPICE and VNC detach, reattach and forced reconnect checks locally and over pinned loopback SSH. The [console capture](docs/console.png) shows an actual Debian installer boot menu over SPICE. The [overview](docs/desktop.png), [assistant](docs/new-machine.png) and [preferences](docs/preferences.png) use isolated sample data. Earlier captures are historical.
 - Full Fedora, openSUSE, SLES and Windows installations and physical host upgrades remain unverified. For each new medium, check the selected disk, installed locale, key access, agent, post-install exit status, template shutdown and clone identity before qualifying it.
+
+## RTD preset and account coverage
+
+The suite selects every bundled preset in GTK and checks profile round trips, renderer output and virt-install arguments. Synthetic account tests cover hash reuse, Windows rejection of Linux hashes, SSH public-key preference, duplicate removal, copy opt-out and symlink exclusion. The Tumbleweed media test uses a mock checksum catalog. These checks do not certify full OS installs, guest package availability or service configuration.

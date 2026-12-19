@@ -1,13 +1,14 @@
 """Expose workstation services to scripts without duplicating deployment logic."""
 
 import argparse
+from dataclasses import asdict
 import json
 import sys
 
 import libvirt
 import yaml
 
-from . import profile, services, store, transport
+from . import presets, profile, services, store, transport
 
 
 def parser():
@@ -29,7 +30,7 @@ def parser():
             "snapshots",
         ],
         "iso": ["download", "list"],
-        "profile": ["validate", "show"],
+        "profile": ["validate", "show", "presets"],
         "task": ["list", "logs"],
     }.items():
         sub = commands.add_parser(group).add_subparsers(dest="op", required=True)
@@ -40,7 +41,7 @@ def parser():
             if (
                 group == "vm"
                 and op != "list"
-                or group == "profile"
+                or (group == "profile" and op != "presets")
                 or op == "download"
                 or op in ("logs", "add")
             ):
@@ -75,6 +76,8 @@ def parser():
 
 
 def dispatch(a):
+    if a.group == "profile" and a.op == "presets":
+        return {key: asdict(recipe) for key, recipe in presets.CATALOG.items()}
     hosts = store.hosts()
     if a.group == "host":
         if a.op == "add":

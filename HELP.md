@@ -32,6 +32,15 @@ Use this guide alongside the workstation. Open **☰ → Help** or press **F1** 
 - With the Debian package, use `rtd-workstation` to open the desktop or `rtd-vw --help` for the command line.
 - Installing the desktop does not prepare a remote host, grant libvirt permissions, create pools or start host services. If the desktop opens but no guests appear, check the host connection and scope.
 
+### Uninstall or purge
+
+1. Close Workstation. If you installed a Debian package, remove it with your package manager instead of the script.
+2. Open a terminal in your checkout or download the current installer separately. You can remove an older installation without reinstalling.
+3. Run `sudo ./install.sh --uninstall` to remove the program and menu shortcut but keep prerequisites.
+4. For a full removal, shut down guests first and run `sudo ./install.sh --purge` instead. You can also run this later from a separate installer copy. It removes the private Python environment, Ubuntu verification key and newly installed packages recorded by the installer, potentially including QEMU and libvirt.
+
+Neither option targets VM disks or personal preferences. Packages already present or installed before tracking began are left alone. Avoid other package changes during installation because tracking compares package inventories. If other software requires a tracked package, review the dependency error before retrying purge. Use uninstall alone if you still need the virtualization tools.
+
 ## Find machines and hosts
 
 1. Select **Overview** for recent machines and host summaries. Select a host name or **Manage** to see that host's machines and resources.
@@ -104,7 +113,7 @@ Use this guide alongside the workstation. Open **☰ → Help** or press **F1** 
 1. Obtain the installer and its trusted SHA-256 digest from the publisher. Use an installer image, not a live desktop image, for the built-in server automation.
 2. Clear the official download option. Choose **Target Cache** for a managed image, **Choose ISO** for a local host, or enter an absolute target path or HTTPS URL. A remote host cannot read a path that exists only on your desktop.
 3. Check the release and the 64 hexadecimal digits in **SHA-256**. If verification fails, stop and check the source. Never replace the expected digest with one calculated from an unexplained download.
-4. Official choices include Ubuntu Server 22.04 and 24.04, Debian 13, Fedora Server 44 and openSUSE Leap 15.6 and 16.0. Supply your own licensed SLES or Windows installer. Availability is not the same as a fully tested unattended installation.
+4. Official choices include Ubuntu Server 22.04 and 24.04, Debian 13, Fedora Server 44 and openSUSE Leap 15.6, 16.0 and Tumbleweed. Supply your own licensed SLES or Windows installer. Availability is not the same as a fully tested unattended installation.
 
 ## Install Ubuntu automatically
 
@@ -172,6 +181,33 @@ This walkthrough creates a regular Ubuntu Server guest. Use a disposable machine
 5. Continue and verify the final allocation. Allow room for all additional disks, media staging and snapshots, not only the primary disk.
 
 ![Resources with an M preset and an extra 32 GiB disk](docs/resources.png)
+
+## Use RTD auto-install presets
+
+1. Open **☰ → Create Template** to make a reusable base, or **New Virtual Machine** for a single VM. Select **Auto install**. Choose **RTD auto-install preset** on the Machine page.
+2. Select a server workload or desktop. The assistant suggests the OS, release, machine name and configured S or M size. For templates it also selects Server or VDI. The regular VM workflow keeps a regular VM. You can adjust resources before creation.
+3. Check the package summary below the media options. Leave verified downloads enabled for supported media. For Windows, RHEL, Zorin and Kali, provide the matching installer ISO and trusted SHA-256. Fedora desktop packages require internet access. Check that the release still provides the requested desktop.
+4. On **Account & Setup**, review the username, password reference and SSH keys. Expand localization to check the full name and Linux group. Review the rendered configuration and expected installation disk before submitting.
+5. To start over, choose **Standard installation**. Switching to interactive boot or choosing a custom answer clears the preset. Saved profiles keep the preset ID and numeric hardware settings.
+
+![Ubuntu LAMP preset and package summary](docs/new-machine.png)
+
+### Included recipes
+
+- Ubuntu servers: base, LAMP, Postfix, Bind9, DHCP, Samba, print, graphical, Docker and Minecraft.
+- Debian servers: print and minimal, plus KVM host, Minecraft and Ansible. Fedora servers: minimal and Ansible.
+- Ubuntu desktops: GNOME, KDE (Kubuntu), Xfce (Xubuntu), MATE, LXQt (Lubuntu) and Cinnamon. Debian: GNOME, Cinnamon, KDE and LXDE.
+- Fedora: Workstation, KDE, MATE, Cinnamon, Budgie, i3 and Sway. openSUSE Tumbleweed: KDE, GNOME, Xfce, LXDE, MATE and Cinnamon.
+- Other desktops: Windows 10 and 11, Zorin OS Core, Kali and Red Hat Enterprise Linux Workstation.
+
+These are package and installer recipes, not production service configurations. Configure sites, application credentials and network bindings after installation. Keep DHCP servers isolated until configured. The Minecraft presets install Java and the checksum-verified RTD manager. Run `rtd-minecraft-server` inside the guest to finish setup. No game license is accepted automatically.
+
+### Bring in existing RTD accounts
+
+1. Before you save Workstation preferences, new drafts use your local RTD build defaults when available. To reload them later, choose **☰ → Preferences → Auto Install → Load RTD Defaults**. Review the fields before choosing **Save**. This does not edit the RTD file.
+2. The credential label **RTD defaults** refers to your original build password. A Linux password hash is reused directly, not displayed or hashed again. For Windows, choose **Set Password** and save a separate keyring credential. Keep the original file private. If it is removed, select a new credential.
+3. Open **Keys & Commands**. Unless RTD disables key copying, the assistant initially selects one local public key, preferring Ed25519 then RSA. **Add Local Public Keys** adds the other supported public keys from your desktop account. No remote or private key files are imported.
+4. Each listed key can authorize a guest login. Remove keys you do not want copied and save. Clear the list and save to opt out. Existing YAML profiles keep their original keys; making a template also makes those keys available to its clones.
 
 ## Create a template
 
@@ -309,7 +345,7 @@ Shut down the guest, verify the host and back up the definition and important da
 
 ### Where work is stored
 
-- Desktop state: `$XDG_DATA_HOME/rtd-vw`, normally `~/.local/share/rtd-vw`. This includes preferences, notes, profiles, guest script files and task history. Passwords are kept in the desktop keyring.
+- Desktop state: `$XDG_DATA_HOME/rtd-vw`, normally `~/.local/share/rtd-vw`. This includes preferences, notes, profiles, guest script files and task history. New passwords are kept in the desktop keyring. RTD build references use the existing RTD preferences file.
 - Target state: `$XDG_STATE_HOME/rtd-vw`, normally `~/.local/state/rtd-vw` on the target account. This includes the ISO cache and job events. Guest disks live in the selected libvirt pool.
 
 ## Troubleshoot common problems

@@ -1312,6 +1312,7 @@ class Window(Navigation, Gtk.Window):
                         "Download Fedora Server 44",
                         "Download openSUSE Leap 15.6",
                         "Download openSUSE Leap 16.0",
+                        "Download openSUSE tumbleweed",
                         "Inspect cached media",
                     ],
                 ),

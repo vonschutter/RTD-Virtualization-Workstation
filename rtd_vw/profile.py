@@ -8,6 +8,8 @@ from zoneinfo import ZoneInfo
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .presets import CATALOG
+
 Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")]
 
 
@@ -63,6 +65,11 @@ class Profile(Model):
     schema_version: Literal[1]
     name: Name
     host: Name = "local"
+    preset: str = Field(default="", json_schema_extra={"enum": ["", *CATALOG]})
+    full_name: str = Field(
+        default="", max_length=80, pattern=r"^[\p{L}\p{M}0-9 ._'-]*$"
+    )
+    user_group: str = Field(default="", pattern=r"^([a-z][a-z0-9_-]{0,30})?$")
     template_role: Literal["none", "server", "vdi"] = "none"
     install_mode: Literal["auto", "manual"] = "auto"
     ssh_keys: list[
@@ -77,7 +84,15 @@ class Profile(Model):
     devices: list[Device] = Field(default_factory=list, max_length=32)
     description: str = Field(default="", max_length=256, pattern=r"^[^\n\r\x00]*$")
     distribution: Literal[
-        "ubuntu", "debian", "fedora", "opensuse", "sles", "windows"
+        "ubuntu",
+        "debian",
+        "fedora",
+        "opensuse",
+        "sles",
+        "windows",
+        "rhel",
+        "zorin",
+        "kali",
     ] = "ubuntu"
     version: Name = "24.04"
     media: str = Field(
@@ -104,7 +119,8 @@ class Profile(Model):
     autostart: bool = False
     username: str = Field(default="rtduser", pattern=r"^[a-z][a-z0-9_-]{0,30}$")
     password_ref: str = Field(
-        default="keyring://rtd/guest", pattern=r"^keyring://rtd/[a-zA-Z0-9_.-]+$"
+        default="keyring://rtd/guest",
+        pattern=r"^(keyring://rtd/[a-zA-Z0-9_.-]+|rtd://build-defaults)$",
     )
     timezone: str = "Etc/UTC"
     keyboard: Name = "us"
@@ -113,8 +129,32 @@ class Profile(Model):
     post_install: list[Script] = []
     baseline_snapshot: bool = False
 
+    @property
+    def recipe(self):
+        return CATALOG.get(self.preset)
+
+    @property
+    def group(self):
+        rpm = self.distribution in ("fedora", "rhel", "opensuse", "sles")
+        if self.user_group in ("", "sudo", "wheel"):
+            return "wheel" if rpm else "sudo"
+        return self.user_group
+
     @model_validator(mode="after")
     def supported(self):
+        if self.preset:
+            recipe = CATALOG.get(self.preset)
+            if (
+                not recipe
+                or recipe.distribution != self.distribution
+                or self.template_role not in ("none", recipe.role)
+                or self.install_mode != "auto"
+            ):
+                raise ValueError(
+                    "Select an RTD preset matching the OS, role and auto install mode"
+                )
+            if self.distribution == "windows" and self.version != recipe.version:
+                raise ValueError("Choose the matching Windows release")
         if self.display != "spice" and self.monitors != 1:
             raise ValueError("Multiple monitors require SPICE")
         if not re.fullmatch("[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?", self.name):
@@ -149,9 +189,10 @@ class Profile(Model):
                 ("fedora", "44"),
                 ("opensuse", "15.6"),
                 ("opensuse", "16.0"),
+                ("opensuse", "tumbleweed"),
             ):
                 raise ValueError(
-                    "Official catalog: Ubuntu Server 22.04/24.04, Debian 13, Fedora 44 or Leap 15.6/16.0"
+                    "Official catalog: Ubuntu Server 22.04/24.04, Debian 13, Fedora 44 or openSUSE Leap 15.6/16.0 or Tumbleweed"
                 )
         elif not self.sha256 or ".." in self.media.split("/"):
             raise ValueError("Supply safe media path and SHA-256")

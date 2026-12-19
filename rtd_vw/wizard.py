@@ -5,7 +5,17 @@ from pathlib import Path
 import keyring
 from pydantic import ValidationError
 
-from . import answers, defaults, profile, providers, services, store, transport
+from . import (
+    answers,
+    defaults,
+    legacy,
+    presets,
+    profile,
+    providers,
+    services,
+    store,
+    transport,
+)
 from .widgets import (
     Gtk,
     box,
@@ -33,13 +43,27 @@ OS_NAMES = {
     "fedora": "Fedora Server",
     "opensuse": "openSUSE",
     "sles": "SUSE Linux Enterprise",
+    "rhel": "Red Hat Enterprise Linux",
+    "zorin": "Zorin OS Core",
+    "kali": "Kali Linux",
     "windows": "Windows",
 }
 VERSIONS = dict(
-    ubuntu="24.04", debian="13", fedora="44", opensuse="16.0", sles="15", windows="11"
+    ubuntu="24.04",
+    debian="13",
+    fedora="44",
+    opensuse="16.0",
+    sles="15",
+    windows="11",
+    rhel="9",
+    zorin="17",
+    kali="rolling",
 )
 TESTED = {("ubuntu", "24.04"), ("debian", "13")}
 LABELS = dict(
+    preset="RTD auto-install preset",
+    full_name="Full name",
+    user_group="Linux group",
     install_mode="Installation",
     template_role="Create as",
     host="Host",
@@ -68,6 +92,13 @@ LABELS = dict(
     timezone="Time zone",
 )
 OPTIONS = {
+    "preset": {
+        "": "Standard installation",
+        **{
+            key: ("Server" if item.role == "server" else "VDI") + " · " + item.title
+            for key, item in presets.CATALOG.items()
+        },
+    },
     "install_mode": {"auto": "Auto install", "manual": "Boot ISO · interactive setup"},
     "template_role": {
         "none": "Virtual machine",
@@ -89,6 +120,7 @@ STEPS = [
         [
             "host",
             "template_role",
+            "preset",
             "name",
             "distribution",
             "version",
@@ -118,7 +150,15 @@ STEPS = [
     (
         "Account & Setup",
         ["username", "password_ref"],
-        ["timezone", "locale", "keyboard", "packages", "baseline_snapshot"],
+        [
+            "full_name",
+            "user_group",
+            "timezone",
+            "locale",
+            "keyboard",
+            "packages",
+            "baseline_snapshot",
+        ],
     ),
     ("Review", [], []),
 ]
@@ -129,7 +169,7 @@ def credentials(parent, ref="keyring://rtd/guest"):
         parent,
         "Save Guest Password",
         [
-            ("Credential name", ref.split("/")[-1]),
+            ("Credential name", "guest" if ref == legacy.LABEL else ref.split("/")[-1]),
             ("Password", None),
             ("Confirm password", None),
         ],
@@ -243,7 +283,7 @@ class Wizard(Gtk.Dialog):
                         group,
                         button("Set Password…", self.password),
                         detail(
-                            "Passwords stay in the system keyring. Profiles contain only the saved name."
+                            "RTD defaults uses the original build credential. Set Password saves a separate keyring credential. Profiles contain only references."
                         ),
                     )
                 exp = Gtk.Expander(
@@ -303,6 +343,7 @@ class Wizard(Gtk.Dialog):
         self.back = self.add_button("Back", 4)
         self.forward = self.add_button("Next", 1)
         self.forward.get_style_context().add_class("suggested-action")
+        self.fields["preset"].connect("changed", self.apply_preset)
         self.fields["distribution"].connect("changed", self.recommend)
         self.fields["host"].connect("changed", lambda *_: self.resources(True))
         self.fields["network_type"].connect("changed", lambda *_: self.resources(False))
@@ -342,6 +383,58 @@ class Wizard(Gtk.Dialog):
             self.go(3)
         elif initial:
             self.advance_to_review()
+
+    def apply_preset(self, w):
+        if self.loading:
+            return
+        recipe = presets.CATALOG.get(w.get_active_id())
+        if not recipe:
+            return
+        self.clear_answer()
+        self.loading = True
+        try:
+            if self.value("template_role") != "none":
+                self.set_value("template_role", recipe.role)
+            changing_os = recipe.distribution != self.value("distribution")
+            self.set_value("distribution", recipe.distribution)
+            self.set_value("install_mode", "auto")
+            if (
+                changing_os
+                or recipe.version
+                and recipe.version != self.value("version")
+            ):
+                self.fields["media"].set_text("")
+                self.set_value("sha256", "")
+                self.dirty.discard("media")
+            self.dirty.difference_update(("version", "firmware", "tpm", "bus", "nic"))
+        finally:
+            self.loading = False
+        self.recommend(None)
+        self.loading = True
+        try:
+            if recipe.version:
+                self.set_value("version", recipe.version)
+            if "name" not in self.dirty:
+                base = w.get_active_id()
+                info = self.parent_window.info.get(self.value("host"))
+                names = (
+                    {v["name"] for v in info["vms"]}
+                    if isinstance(info, dict)
+                    else set()
+                )
+                name = base
+                suffix = 2
+                while name in names:
+                    name = f"{base}-{suffix}"
+                    suffix += 1
+                self.set_value("name", name)
+        finally:
+            self.loading = False
+        for index, title in enumerate(self.sizes, 1):
+            if title.split()[0] == recipe.size:
+                self.size.set_active(index)
+                break
+        self.update_summary()
 
     def apply_size(self, w):
         size = self.sizes.get(read(w))
@@ -427,6 +520,7 @@ class Wizard(Gtk.Dialog):
             if not raw.strip() or len(raw) > 1048576 or b"\0" in raw:
                 raise ValueError("Choose a nonempty text file up to 1 MiB.")
             self.override = raw.decode("utf-8-sig")
+            self.set_value("preset", "")
             self.answer_label.set_text(Path(path).name)
             self.answer_label.set_ellipsize(3)
             self.answer_label.set_max_width_chars(32)
@@ -461,6 +555,8 @@ class Wizard(Gtk.Dialog):
             w = Gtk.ComboBoxText.new_with_entry()
             w.get_child().get_accessible().set_name(title)
             if key == "password_ref":
+                if self.prefs["account"]["password_ref"] == legacy.REFERENCE:
+                    w.append_text(legacy.LABEL)
                 for credential in store.get("credentials", []):
                     w.append_text(credential)
         elif "enum" in spec:
@@ -529,6 +625,13 @@ class Wizard(Gtk.Dialog):
             self.size.set_active(0)
         if key in ("distribution", "install_mode", "version"):
             self.clear_answer()
+        recipe = presets.CATALOG.get(self.value("preset"))
+        if recipe and (
+            key in ("distribution", "install_mode")
+            or (key == "template_role" and self.value(key) not in ("none", recipe.role))
+            or (key == "version" and recipe.distribution == "windows")
+        ):
+            self.set_value("preset", "")
         self.dirty.add(key)
         self.errors[key].hide()
         w.get_accessible().set_description("")
@@ -537,9 +640,10 @@ class Wizard(Gtk.Dialog):
 
     def update_summary(self):
         val = self.value
+        self.rows["preset"].set_visible(val("install_mode") == "auto")
         self.answer_bar.set_visible(val("install_mode") == "auto")
         self.automatic.set_sensitive(
-            val("distribution") not in ("windows", "sles")
+            val("distribution") in ("ubuntu", "debian", "opensuse", "fedora")
             or self.automatic.get_active()
         )
         win = val("distribution") == "windows"
@@ -560,6 +664,21 @@ class Wizard(Gtk.Dialog):
             if tested
             else "Experimental combination. For custom media, provide a trusted SHA-256 checksum."
         )
+        recipe = presets.CATALOG.get(val("preset"))
+        if recipe:
+            summary = " · ".join(
+                filter(None, [recipe.environment, " ".join(recipe.packages)])
+            )
+            self.qualification.set_text(
+                recipe.title
+                + " · "
+                + (summary or "Base system")
+                + (
+                    ". Supply an installer ISO and SHA-256."
+                    if not self.automatic.get_active()
+                    else ". Check package availability for this release."
+                )
+            )
         custom = not self.automatic.get_active()
         self.media_buttons.set_visible(custom)
         self.rows["media"].set_visible(custom)
@@ -647,7 +766,7 @@ class Wizard(Gtk.Dialog):
             if key == "packages":
                 value = " ".join(value)
             if key == "password_ref":
-                value = value.split("/")[-1]
+                value = legacy.credential_label(value)
             self.set_value(key, value)
         self.dirty = set() if fresh else set(self.fields)
         if not fresh and p.version == VERSIONS[p.distribution]:
@@ -774,7 +893,7 @@ class Wizard(Gtk.Dialog):
     def draft(self):
         data = {k: self.value(k) for k in self.fields}
         data["packages"] = data["packages"].split()
-        data["password_ref"] = "keyring://rtd/" + data["password_ref"]
+        data["password_ref"] = legacy.credential_ref(data["password_ref"])
         if data["network_type"] == "user":
             data["network"] = data["network"] or "default"
         if data["media"] == "official":
@@ -785,7 +904,9 @@ class Wizard(Gtk.Dialog):
             else []
         )
         if self.skip_setup():
-            data.update(defaults.ACCOUNT, packages=[], baseline_snapshot=False)
+            data.update(
+                defaults.ACCOUNT, packages=[], baseline_snapshot=False, preset=""
+            )
         return dict(
             schema_version=1,
             devices=self.devices,
@@ -968,7 +1089,7 @@ class Wizard(Gtk.Dialog):
             ),
             (
                 "Account & Setup",
-                f"{p.username} · saved password: {p.password_ref.split('/')[-1]}\n{p.timezone} · {p.locale} · {len(p.packages)} extra packages\nBaseline snapshot: "
+                f"{p.username} · saved password: {legacy.credential_label(p.password_ref)}\n{p.timezone} · {p.locale} · {len(p.packages)} extra packages\nBaseline snapshot: "
                 + ("Yes" if p.baseline_snapshot else "No"),
             ),
         ]
@@ -980,6 +1101,8 @@ class Wizard(Gtk.Dialog):
             if self.override
             else answers.filename(p)
         )
+        if p.recipe:
+            mode += " · " + p.recipe.title
         rows[0] = (role, rows[0][1] + "\n" + mode)
         if p.devices:
             rows[1] = (

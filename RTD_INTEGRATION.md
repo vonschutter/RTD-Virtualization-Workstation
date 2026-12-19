@@ -14,3 +14,11 @@ Reviewed [RTD-Setup](https://github.com/vonschutter/RTD-Setup/tree/8c2b20a0ff496
 |Missing in menu stack|Multi-host navigation, embedded displays, persistent deployment tracking, schema and API|SSH host keys, libvirt ACLs, transient failures, daemon/session lifetime|
 
 The desktop discovers RTD v1 metadata by VM name, legacy template names and local template marks. New server/VDI templates carry a libvirt title of the form `RTD:server:ubuntu:building`, changing to `ready` after verification and shutdown. Interactive builds use `manual` and require operator confirmation. Full clones remove the template title. The CLI accepts `vm clone SOURCE --name NAME --tshirt-size M`; the same XS–XL settings drive desktop deployment. No RTD-Setup metadata is overwritten.
+
+## Installation recipes and account migration
+
+[Presets](rtd_vw/presets.py) map all 14 server and 28 desktop entries from vm-tool.mod, plus Debian KVM, Minecraft and Ansible variants. [Providers](rtd_vw/providers.py) render guest-native answers without importing shell functions. Fedora desktop and Ansible recipes add the Everything repository. Minecraft installs the RTD manager from the pinned RTD-Setup revision after SHA-256 verification; it does not run it automatically.
+
+The [reader](rtd_vw/legacy.py) uses `$XDG_CONFIG_HOME/rtd/build_defaults.inf` (default `~/.config/rtd/build_defaults.inf`), or `_OEM_USER_VM_PREFERENCES`. Saved Preference_InitialUser, InitialUserFullName, InitialUserGroup, InitialUserPassword, InitialKeyboardLayout, InitialLanguage, InitialLanguageEncoding, InitialTimeZone and CopySSHKey fields take precedence over their OEM environment defaults. The parser does not source the file or import disk and wireless secrets. A time zone misplaced in the encoding column by an older form is recovered. A stored workstation account wins until explicitly reloaded.
+
+Only regular files owned by the desktop user and not writable by group or others are read. Keep build defaults private (mode 0600). Public key discovery reads `~/.ssh/*.pub`, ignores symlinks, deduplicates key material and omits comments. A saved empty key list stays empty. No hash or private key is exported to a profile.

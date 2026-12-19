@@ -8,6 +8,8 @@ import cairo
 from .widgets import Gdk
 
 BADGES = {
+    "zorin": ("Z", "1862ad"),
+    "kali": ("K", "375180"),
     "ubuntu": ("U", "d74714"),
     "debian": ("D", "b51049"),
     "fedora": ("f", "2863a5"),

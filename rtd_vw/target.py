@@ -167,6 +167,17 @@ def resolve_media(p, cache, tmp, report):
             ):
                 report("Using verified installer from ISO store")
                 return str(meta.with_suffix(".iso")), meta.stem
+    if pair == ("opensuse", "tumbleweed"):
+        base = "https://download.opensuse.org/tumbleweed/iso/"
+        sums = tmp / "tumbleweed.sha256"
+        fetch(base + "openSUSE-Tumbleweed-DVD-x86_64-Current.iso.sha256", sums, report)
+        match = re.fullmatch(
+            r"([0-9a-f]{64})\s+\*?(openSUSE-Tumbleweed-DVD-x86_64-Snapshot[0-9]{8}-Media\.iso)",
+            sums.read_text().strip(),
+        )
+        if not match:
+            raise ValueError("Unexpected Tumbleweed checksum format")
+        return base + match[2], match[1]
     resolver = debian_official if pair[0] == "debian" else official
     return resolver(pair[1], tmp, report)
 
@@ -278,6 +289,9 @@ def command(p, iso, seed=None, pw=None):
         "opensuse": "opensuse",
         "sles": "sles",
         "windows": "win",
+        "rhel": "rhel",
+        "zorin": "zorin",
+        "kali": "kali",
     }[p["distribution"]] + p["version"]
     args = [
         "virt-install",
@@ -399,11 +413,20 @@ def command(p, iso, seed=None, pw=None):
             if debian
             else ",kernel=images/pxeboot/vmlinuz,initrd=images/pxeboot/initrd.img"
         )
+        if p["distribution"] == "kali":
+            location = (
+                str(iso)
+                + ",kernel=install.amd/gtk/vmlinuz,initrd=install.amd/gtk/initrd.gz"
+            )
+            debian = True
         extra = (
             "auto=true priority=critical console=tty0 console=ttyS0,115200n8"
             if debian
             else f"inst.ks=file:/{Path(pw).name} inst.repo=cdrom inst.cmdline"
         )
+        if p["distribution"] == "zorin":
+            location = str(iso) + ",kernel=casper/vmlinuz,initrd=casper/initrd.zstd"
+            extra = "boot=casper automatic-ubiquity file=/preseed.cfg auto=true priority=critical ubiquity/reboot=true noprompt"
         args += [
             "--location",
             location,
@@ -565,7 +588,7 @@ def deploy(p, root, report):
         report("Installing · open the console for live progress")
         args = command(p, iso, seed, pw)
         # Newer Linux releases may not have an entry in the target OS database.
-        if p["distribution"] in ("fedora", "sles", "opensuse"):
+        if p["distribution"] in ("fedora", "sles", "opensuse", "kali", "rhel", "zorin"):
             pos = args.index("--osinfo") + 1
             if args[pos] not in run(["virt-install", "--osinfo", "list"]).split():
                 args[pos] = "detect=on,require=off"

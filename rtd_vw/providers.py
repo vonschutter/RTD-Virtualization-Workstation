@@ -7,10 +7,12 @@ import subprocess
 import keyring
 import yaml
 
-from . import answers
+from . import answers, legacy
 
 
 def password(ref):
+    if ref == legacy.REFERENCE:
+        return legacy.password()
     value = keyring.get_password("rtd-vw", ref.split("/")[-1])
     if not value or "\n" in value or "\r" in value:
         raise ValueError("Set a single-line password in Credentials first")
@@ -18,6 +20,8 @@ def password(ref):
 
 
 def password_hash(secret):
+    if isinstance(secret, legacy.CryptHash):
+        return str(secret)
     hashed = "[REDACTED]"
     if secret:
         hashed = subprocess.run(
@@ -33,15 +37,19 @@ def password_hash(secret):
 def packages(p):
     return sorted(
         set(
-            ["qemu-guest-agent", *p.packages]
+            ["qemu-guest-agent", *p.packages, *(p.recipe.packages if p.recipe else ())]
             + (
                 ["ubuntu-desktop"]
-                if p.template_role == "vdi" and p.distribution == "ubuntu"
+                if not p.recipe
+                and p.template_role == "vdi"
+                and p.distribution == "ubuntu"
                 else []
             )
             + (
                 ["task-gnome-desktop"]
-                if p.template_role == "vdi" and p.distribution == "debian"
+                if not p.recipe
+                and p.template_role == "vdi"
+                and p.distribution == "debian"
                 else []
             )
             + (["spice-vdagent"] if p.display == "spice" else [])
@@ -54,6 +62,16 @@ def packages(p):
     )
 
 
+# Install the pinned RTD manager, not an unattended server or license acceptance.
+MINECRAFT_MANAGER = (
+    "curl -fsSL --proto '=https' https://raw.githubusercontent.com/vonschutter/RTD-Setup/"
+    "8c2b20a0ff4963698ff8940407ada40a1b5b9bc7/modules/minecraft-server-manager.mod/rtd-minecraft-server "
+    "-o /tmp/rtd-minecraft-server && "
+    "echo 5f1d8d895029bcec8acc2b1291a525792660d57b426d95ba475dd1b826637a27'  '/tmp/rtd-minecraft-server "
+    "| sha256sum -c - && install -m 755 /tmp/rtd-minecraft-server /usr/local/bin/rtd-minecraft-server"
+)
+
+
 def ubuntu(p, secret=None):
     hashed = password_hash(secret)
     install = dict(
@@ -61,7 +79,12 @@ def ubuntu(p, secret=None):
         locale=p.locale,
         keyboard=dict(layout=p.keyboard),
         timezone=p.timezone,
-        identity=dict(hostname=p.name.lower(), username=p.username, password=hashed),
+        identity=dict(
+            hostname=p.name.lower(),
+            username=p.username,
+            realname=p.full_name or p.username,
+            password=hashed,
+        ),
         storage=dict(layout=dict(name="direct")),
         ssh={"install-server": True, "allow-pw": True},
         packages=packages(p),
@@ -73,6 +96,22 @@ def ubuntu(p, secret=None):
             ]
         },
     )
+    if p.preset == "ubuntu-minecraft":
+        install["late-commands"].append(
+            [
+                "curtin",
+                "in-target",
+                "--target=/target",
+                "--",
+                "sh",
+                "-c",
+                MINECRAFT_MANAGER,
+            ]
+        )
+    if p.user_group:
+        install["late-commands"].append(
+            f"curtin in-target --target=/target -- sh -c 'groupadd -f {p.group} && usermod -aG {p.group} {p.username}'"
+        )
     if any(d.kind == "disk" for d in p.devices):
         install["storage"]["layout"]["match"] = {
             "path": "/dev/vda" if p.bus == "virtio" else "/dev/sda"
@@ -114,7 +153,12 @@ def plan(p, scripts, trust=False, override=None, commands=""):
         document = override
         data["custom_answer"] = True
     else:
-        document = RENDERERS[p.distribution](p, password(p.password_ref))
+        secret = password(p.password_ref)
+        if p.distribution == "windows" and isinstance(secret, legacy.CryptHash):
+            raise ValueError(
+                "Windows requires a keyring password, not a Linux RTD password hash."
+            )
+        document = RENDERERS[p.distribution](p, secret)
     data["answer_name"] = answers.filename(p)
     data["seed" if p.distribution == "ubuntu" else "answer"] = document
     return data
@@ -138,6 +182,12 @@ def command_job(p, text):
 def debian(p, secret=None):
     """Debian Installer reads /preseed.cfg automatically from the initrd."""
     late = "touch /target/etc/rtd-installed"
+    if p.user_group:
+        late += f"; in-target groupadd -f {p.group}; in-target usermod -aG {p.group} {p.username}"
+    if p.preset == "debian-minecraft":
+        late += f'; in-target sh -c "{MINECRAFT_MANAGER}"'
+    mirror = "http.kali.org" if p.distribution == "kali" else "deb.debian.org"
+    directory_name = "kali" if p.distribution == "kali" else "debian"
     if p.ssh_keys:
         encoded = base64.b64encode(("\n".join(p.ssh_keys) + "\n").encode()).decode()
         directory = f"/home/{p.username}/.ssh"
@@ -155,11 +205,11 @@ d-i netcfg/get_hostname string {p.name}
 d-i netcfg/hostname string {p.name}
 d-i netcfg/get_domain string localdomain
 d-i mirror/country string manual
-d-i mirror/http/hostname string deb.debian.org
-d-i mirror/http/directory string /debian
+d-i mirror/http/hostname string {mirror}
+d-i mirror/http/directory string /{directory_name}
 d-i mirror/http/proxy string
 d-i passwd/root-login boolean false
-d-i passwd/user-fullname string {p.username}
+d-i passwd/user-fullname string {p.full_name or p.username}
 d-i passwd/username string {p.username}
 d-i passwd/user-password-crypted password {password_hash(secret)}
 d-i clock-setup/utc boolean true
@@ -190,15 +240,25 @@ def fedora(p, secret=None):
         for key in p.ssh_keys
     )
     disk = "vda" if p.bus == "virtio" else "sda"
-    return f"""#version=F{p.version}
+    env = p.recipe.environment if p.recipe else ""
+    graphical = p.recipe.role == "vdi" if p.recipe else p.template_role == "vdi"
+    repository = ""
+    if (
+        p.distribution == "fedora"
+        and p.recipe
+        and (graphical or p.preset == "fedora-ansible")
+    ):
+        repository = f"repo --name=Everything --baseurl=https://dl.fedoraproject.org/pub/fedora/linux/releases/{p.version}/Everything/x86_64/os/"
+    return f"""#version={"RHEL" if p.distribution == "rhel" else "F"}{p.version}
 text
 cdrom
+{repository}
 lang {p.locale}
 keyboard {p.keyboard}
 timezone {p.timezone} --utc
 network --bootproto=dhcp --device=link --activate --hostname={p.name}
 rootpw --lock
-user --name={p.username} --groups=wheel --iscrypted --password={password_hash(secret)}
+user --name={p.username} --gecos="{p.full_name or p.username}" --groups={p.group} --iscrypted --password={password_hash(secret)}
 {keys}
 ignoredisk --only-use={disk}
 zerombr
@@ -207,8 +267,9 @@ autopart
 services --enabled=sshd,qemu-guest-agent
 firewall --enabled --service=ssh
 reboot
+{"xconfig --startxonboot" if graphical else ""}
 %packages
-{"@^graphical-server-environment" if p.template_role == "vdi" else "@core"}
+{env or ("@^graphical-server-environment" if graphical else "@core")}
 openssh-server
 {chr(10).join(packages(p))}
 %end
@@ -222,7 +283,25 @@ def suse(p, secret=None):
     return answers.suse(p, password_hash(secret), packages(p))
 
 
+def zorin(p, secret=None):
+    text = debian(p, secret)
+    late = next(
+        line
+        for line in text.splitlines()
+        if line.startswith("d-i preseed/late_command string ")
+    ).split(" string ", 1)[1]
+    return (
+        text
+        + f"""ubiquity ubiquity/success_command string in-target apt-get -y install openssh-server {" ".join(packages(p))}; {late}
+ubiquity ubiquity/reboot boolean true
+"""
+    )
+
+
 RENDERERS = {
+    "kali": debian,
+    "zorin": zorin,
+    "rhel": fedora,
     "ubuntu": ubuntu,
     "debian": debian,
     "fedora": fedora,

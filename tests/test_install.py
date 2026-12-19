@@ -318,3 +318,99 @@ def test_guide_topics_and_local_screenshots():
     for name in images:
         assert re.fullmatch(r"docs/[\w-]+\.png", name)
         assert (root / name).read_bytes().startswith(b"\x89PNG")
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_uninstall_then_standalone_purge(tmp_path, legacy):
+    installer = Path(__file__).resolve().parents[1] / "install.sh"
+    env = dict(os.environ, DESTDIR=str(tmp_path))
+    app = tmp_path / "opt/rtd-virtualization-workstation"
+    menu = tmp_path / "usr/local/share/applications/rtd-vw.desktop"
+    subprocess.run([installer], env=env, check=True)
+    if legacy:
+        (app / ".rtd-files").unlink()
+    (app / ".venv").mkdir()
+    (app / ".venv/pyvenv.cfg").touch()
+    (app / "ubuntu-cd.gpg").touch()
+    (app / "rtd_vw/__pycache__").mkdir()
+    (app / "rtd_vw/__pycache__/desktop.cpython-311.pyc").touch()
+    disk = app / "my-guest.qcow2"
+    disk.write_text("guest")
+    subprocess.run([app / "install.sh", "--uninstall"], env=env, check=True)
+    assert not menu.exists()
+    assert {p.name for p in app.iterdir()} == {
+        ".venv",
+        "ubuntu-cd.gpg",
+        ".rtd-files",
+        disk.name,
+    }
+    for _ in range(2):
+        subprocess.run(
+            ["bash", "-s", "--", "--purge"],
+            input=installer.read_bytes(),
+            cwd=tmp_path,
+            env=env,
+            check=True,
+        )
+    assert list(app.iterdir()) == [disk]
+    assert disk.read_text() == "guest"
+
+
+def test_purge_is_confined_to_owned_files(tmp_path):
+    installer = Path(__file__).resolve().parents[1] / "install.sh"
+    env = dict(os.environ, DESTDIR=str(tmp_path))
+    app = tmp_path / "opt/rtd-virtualization-workstation"
+    menu = tmp_path / "usr/local/share/applications/rtd-vw.desktop"
+    subprocess.run([installer], env=env, check=True)
+    menu.write_text("Exec=someone-else")
+    (app / "docs").rename(tmp_path / "outside")
+    (app / "docs").symlink_to(tmp_path / "outside")
+    assert subprocess.run([installer, "--purge"], env=env).returncode
+    assert (tmp_path / "outside/desktop.png").is_file()
+    (app / "docs").unlink()
+    subprocess.run([installer, "--purge"], env=env, check=True)
+    assert not app.exists() and menu.read_text() == "Exec=someone-else"
+
+
+@pytest.mark.parametrize("backend", ["deb", "rpm"])
+def test_package_receipt_and_dependency_guard(tmp_path, backend):
+    # Exercise the actual receipt functions with isolated state and mock package tools.
+    installer = Path(__file__).resolve().parents[1] / "install.sh"
+    functions = (
+        installer.read_text()
+        .split("# Bash must receive")[0]
+        .replace("/var/lib/rtd-vw-installer", '"$PWD/receipt"')
+    )
+    script = (
+        functions
+        + r"""
+dpkg-query() { cat inventory; }
+rpm() {
+    if [[ $1 == -qa ]]; then cat inventory; else fake_remove "$@"; fi
+}
+dpkg() { fake_remove "$@"; }
+fake_remove() { echo "$*" >> calls; [[ $blocked == no ]]; }
+if [[ $1 == rpm ]]; then
+    command() { if [[ $2 == dpkg-query ]]; then return 1; fi; builtin command "$@"; }
+else
+    apt-get() { :; }
+fi
+printf 'existing\n' > inventory
+new_packages() { printf 'newpkg\nnewdep\n' >> inventory; }
+tracked_install new_packages
+tracked_install true
+failed_install() { echo unrelated >> inventory; return 1; }
+if tracked_install failed_install; then exit 54; fi
+blocked=yes
+if purge_packages; then exit 55; fi
+test -s receipt/"$1"
+blocked=no
+purge_packages
+test ! -e receipt
+"""
+    )
+    subprocess.run(["bash", "-c", script, "test", backend], cwd=tmp_path, check=True)
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert len(calls) == 3
+    assert all(line.endswith("newdep newpkg") for line in calls)
+    assert calls[0] == calls[1] and calls[1] != calls[2]

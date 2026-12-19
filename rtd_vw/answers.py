@@ -13,6 +13,9 @@ def filename(p):
         "debian": "preseed.cfg",
         "fedora": "kickstart.cfg",
         "windows": "Autounattend.xml",
+        "kali": "preseed.cfg",
+        "zorin": "preseed.cfg",
+        "rhel": "kickstart.cfg",
         "opensuse": "autoyast.xml",
         "sles": "autoyast.xml",
     }[p.distribution]
@@ -22,7 +25,7 @@ def suse(p, hashed, packages):
     if filename(p) == "agama.json":
         user = dict(
             userName=p.username,
-            fullName=p.username,
+            fullName=p.full_name or p.username,
             password=hashed,
             hashedPassword=True,
         )
@@ -38,14 +41,26 @@ def suse(p, hashed, packages):
                 hostname={"static": p.name},
                 software=dict(
                     packages=packages,
-                    patterns=["gnome" if p.template_role == "vdi" else "minimal_base"],
+                    patterns=[
+                        p.recipe.environment
+                        if p.recipe
+                        else "gnome"
+                        if p.template_role == "vdi"
+                        else "minimal_base"
+                    ],
                 ),
             ),
             indent=2,
         )
     keys = "".join(f"<listentry>{escape(k)}</listentry>" for k in p.ssh_keys)
     items = "".join(f"<package>{escape(k)}</package>" for k in packages)
-    pattern = "gnome" if p.template_role == "vdi" else "base"
+    pattern = (
+        p.recipe.environment
+        if p.recipe
+        else "gnome"
+        if p.template_role == "vdi"
+        else "base"
+    )
     return f"""<?xml version="1.0"?>
 <profile xmlns="http://www.suse.com/1.0/yast2ns" xmlns:config="http://www.suse.com/1.0/configns">
 <general><mode><confirm config:type="boolean">false</confirm></mode></general>
@@ -53,8 +68,8 @@ def suse(p, hashed, packages):
 <keyboard><keymap>{p.keyboard}</keymap></keyboard><timezone><timezone>{p.timezone}</timezone></timezone>
 <networking><dns><hostname>{p.name}</hostname></dns><keep_install_network config:type="boolean">true</keep_install_network></networking>
 <partitioning config:type="list"><drive><use>all</use><initialize config:type="boolean">true</initialize></drive></partitioning>
-<users config:type="list"><user><username>{p.username}</username><user_password>{hashed}</user_password>
-<encrypted config:type="boolean">true</encrypted><groups>users,wheel</groups><authorized_keys config:type="list">{keys}</authorized_keys></user></users>
+<users config:type="list"><user><username>{p.username}</username><fullname>{escape(p.full_name or p.username)}</fullname><user_password>{hashed}</user_password>
+<encrypted config:type="boolean">true</encrypted><groups>users,{p.group}</groups><authorized_keys config:type="list">{keys}</authorized_keys></user></users>
 <software><patterns config:type="list"><pattern>{pattern}</pattern></patterns><packages config:type="list">{items}</packages></software>
 <services-manager><services><enable config:type="list"><service>sshd</service><service>qemu-guest-agent</service></enable></services></services-manager>
 </profile>"""
@@ -109,6 +124,6 @@ def windows(p, secret=None):
 <settings pass="specialize"><component name="Microsoft-Windows-Shell-Setup" {attrs}><ComputerName>{p.name[:15]}</ComputerName><TimeZone>{zone}</TimeZone></component></settings>
 <settings pass="oobeSystem"><component name="Microsoft-Windows-International-Core" {attrs}>{intl}</component>
 <component name="Microsoft-Windows-Shell-Setup" {attrs}><UserAccounts><LocalAccounts><LocalAccount wcm:action="add">
-<Name>{p.username}</Name><Group>Administrators</Group><Password><Value>{password}</Value><PlainText>false</PlainText></Password>
+<Name>{p.username}</Name><DisplayName>{escape(p.full_name or p.username)}</DisplayName><Group>Administrators</Group><Password><Value>{password}</Value><PlainText>false</PlainText></Password>
 </LocalAccount></LocalAccounts></UserAccounts><OOBE><HideOnlineAccountScreens>true</HideOnlineAccountScreens></OOBE></component></settings>
 </unattend>"""

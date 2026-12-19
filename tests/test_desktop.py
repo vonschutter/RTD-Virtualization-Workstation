@@ -10,6 +10,13 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+@pytest.fixture(autouse=True)
+def isolated_account(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
+    monkeypatch.delenv("_OEM_USER_VM_PREFERENCES", raising=False)
+
+
 def test_editor_and_navigation(tmp_path, monkeypatch):
     from rtd_vw import desktop, store, wizard
 
@@ -385,3 +392,31 @@ def test_offline_help_and_search(workstation, monkeypatch):
     assert help_viewer.inline("**A & B** <tag>") == "<b>A &amp; B</b> &lt;tag&gt;"
     guide.destroy()
     assert window.guide is None
+
+
+def test_preset_switches_and_overrides(workstation, monkeypatch, tmp_path):
+    from rtd_vw import presets, wizard
+
+    d = wizard.Wizard(workstation, "local", template=True)
+    try:
+        for key, item in presets.CATALOG.items():
+            d.set_value("preset", key)
+            assert d.value("template_role") == item.role
+            assert d.value("distribution") == item.distribution
+            if d.value("media") != "official":
+                d.set_value("media", "/install.iso")
+                d.set_value("sha256", "c" * 64)
+            assert d.model().preset == key
+        d.set_value("preset", "ubuntu-lamp")
+        assert d.model().media == "official" and d.model().template_role == "server"
+        path = tmp_path / "answer"
+        path.write_text("override")
+        monkeypatch.setattr(wizard, "choose", lambda *_: str(path))
+        d.choose_answer()
+        assert not d.model().preset and d.override == "override"
+        d.set_value("preset", "ubuntu-kde")
+        assert d.override is None
+        d.set_value("install_mode", "manual")
+        assert not d.model().preset
+    finally:
+        d.destroy()

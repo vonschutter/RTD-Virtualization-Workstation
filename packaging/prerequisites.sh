@@ -52,6 +52,16 @@ select_packages() {
     esac
 }
 
+# Only snapshot package changes around installation, not repository refreshes,
+# Python checks, wheel downloads or the rest of the workstation installation.
+install_transaction() {
+    if declare -F tracked_install >/dev/null; then
+        tracked_install "$@"
+    else
+        "$@"
+    fi
+}
+
 install_packages() {
     command -v "$manager" >/dev/null || {
         echo "Package manager $manager not found. Enable the distribution's package repositories first." >&2
@@ -70,10 +80,10 @@ install_packages() {
             if apt-cache show qemu-system-modules-spice 2>/dev/null | grep '^Package: qemu-system-modules-spice$' >/dev/null; then
                 set -- "$@" qemu-system-modules-spice
             fi
-            apt-get install -y --no-remove "$@"
+            install_transaction apt-get install -y --no-remove "$@"
             ;;
-        dnf) dnf install -y "$@" ;;
-        zypper) zypper --non-interactive install "$@" ;;
+        dnf) install_transaction dnf install -y "$@" ;;
+        zypper) install_transaction zypper --non-interactive install "$@" ;;
     esac
 }
 
@@ -188,7 +198,7 @@ ensure_prerequisites() {
     if ! check_python_packages "$python"; then
         echo "Installing compatible Python packages in $app/.venv (system Python is unchanged)."
         if [[ $family == debian ]]; then
-            apt-get install -y --no-remove python3-venv
+            install_transaction apt-get install -y --no-remove python3-venv
         else
             install_packages python3-pip
         fi

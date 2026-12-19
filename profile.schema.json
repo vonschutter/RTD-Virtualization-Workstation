@@ -94,6 +94,72 @@
       "title": "Host",
       "type": "string"
     },
+    "preset": {
+      "default": "",
+      "enum": [
+        "",
+        "ubuntu-server",
+        "ubuntu-lamp",
+        "ubuntu-postfix",
+        "ubuntu-bind",
+        "ubuntu-dhcp",
+        "ubuntu-samba",
+        "ubuntu-print",
+        "ubuntu-graphical",
+        "ubuntu-docker",
+        "ubuntu-minecraft",
+        "debian-print",
+        "debian-minimal",
+        "fedora-minimal",
+        "fedora-ansible",
+        "debian-kvm",
+        "debian-minecraft",
+        "debian-ansible",
+        "ubuntu-gnome",
+        "ubuntu-kde",
+        "ubuntu-xfce",
+        "ubuntu-mate",
+        "ubuntu-lxqt",
+        "ubuntu-cinnamon",
+        "debian-gnome",
+        "debian-cinnamon",
+        "debian-kde",
+        "debian-lxde",
+        "fedora-workstation",
+        "fedora-kde",
+        "fedora-mate",
+        "fedora-cinnamon",
+        "fedora-budgie",
+        "fedora-i3",
+        "fedora-sway",
+        "opensuse-kde",
+        "opensuse-gnome",
+        "opensuse-xfce",
+        "opensuse-lxde",
+        "opensuse-mate",
+        "opensuse-cinnamon",
+        "windows-10",
+        "windows-11",
+        "zorin-core",
+        "kali-standard",
+        "rhel-workstation"
+      ],
+      "title": "Preset",
+      "type": "string"
+    },
+    "full_name": {
+      "default": "",
+      "maxLength": 80,
+      "pattern": "^[\\p{L}\\p{M}0-9 ._'-]*$",
+      "title": "Full Name",
+      "type": "string"
+    },
+    "user_group": {
+      "default": "",
+      "pattern": "^([a-z][a-z0-9_-]{0,30})?$",
+      "title": "User Group",
+      "type": "string"
+    },
     "template_role": {
       "default": "none",
       "enum": [
@@ -146,7 +212,10 @@
         "fedora",
         "opensuse",
         "sles",
-        "windows"
+        "windows",
+        "rhel",
+        "zorin",
+        "kali"
       ],
       "title": "Distribution",
       "type": "string"
@@ -308,7 +377,7 @@
     },
     "password_ref": {
       "default": "keyring://rtd/guest",
-      "pattern": "^keyring://rtd/[a-zA-Z0-9_.-]+$",
+      "pattern": "^(keyring://rtd/[a-zA-Z0-9_.-]+|rtd://build-defaults)$",
       "title": "Password Ref",
       "type": "string"
     },
