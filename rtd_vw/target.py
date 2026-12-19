@@ -322,6 +322,8 @@ def command(p, iso, seed=None, pw=None):
         "--noautoconsole",
         "--wait=-1",
     ]
+    if p.get("uuid"):
+        args += ["--uuid", p["uuid"]]
     role = p.get("template_role", "none")
     if role != "none":
         stage = "manual" if p.get("install_mode") == "manual" else "building"
@@ -585,7 +587,7 @@ def deploy(p, root, report):
                     iso = vol.path()
                 else:
                     seed = vol.path()
-        report("Installing · open the console for live progress")
+        report("Installing · follow progress in the console")
         args = command(p, iso, seed, pw)
         # Newer Linux releases may not have an entry in the target OS database.
         if p["distribution"] in ("fedora", "sles", "opensuse", "kali", "rhel", "zorin"):

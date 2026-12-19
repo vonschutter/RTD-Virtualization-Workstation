@@ -465,3 +465,77 @@ def test_manager_targets_stopped_template(workstation, monkeypatch):
         monkeypatch.setattr(manager, "run", lambda: action)
         manager.present_manager()
     assert calls == [("undefine", ("lab", "lab-id")), ("lab", "lab-id")]
+
+
+def test_deployment_console_follows_only_its_guest(workstation, monkeypatch):
+    from rtd_vw import store
+    from rtd_vw.widgets import content
+
+    w = workstation
+    opened = []
+    monkeypatch.setattr(
+        w, "open_vm", lambda h, uid, console_now: opened.append((h, uid, console_now))
+    )
+    i = store.start("local", "Deploy ubuntu-dev", "a" * 32, vm_uuid="new-id")
+    w.started({"task": i})
+    dialog = w.install_progress
+    assert dialog.follow.get_active() and not dialog.open_button.get_sensitive()
+    store.finish(i, "running", "Preparing media\nInstalling")
+    dialog.update(store.tasks(i)[0])
+    assert content(dialog.log).endswith("Installing")
+    assert not opened  # A running VM with the same name is not the new guest.
+    vm = w.info["local"]["vms"][0]
+    vm["uuid"] = "new-id"
+    dialog.update()
+    assert w.install_progress is None
+    assert opened == [("local", "new-id", True)]
+    w.logs(i)
+    assert w.install_progress.open_button.get_sensitive()
+    w.install_progress.open_button.clicked()
+    assert len(opened) == 2 and w.install_progress is None
+
+
+def test_background_and_legacy_install_console(workstation, monkeypatch):
+    from rtd_vw import store
+
+    w = workstation
+    opened = []
+    monkeypatch.setattr(w, "open_vm", lambda *a, **k: opened.append(a))
+    i = store.start("local", "Deploy ubuntu-dev", "b" * 32, vm_uuid="new-id")
+    w.started({"task": i})
+    w.install_progress.background.clicked()
+    assert not w.install_progress and not opened
+    legacy = store.start("local", "Deploy ubuntu-dev", "c" * 32)
+    w.logs(legacy)
+    dialog = w.install_progress
+    assert not dialog.follow.get_active() and dialog.open_button.get_sensitive()
+    w.offline.add("local")
+    dialog.update()
+    assert not dialog.open_button.get_sensitive()
+    w.offline.clear()
+    w.hosts["local"] = "qemu:///session"
+    dialog.update()
+    assert not dialog.open_button.get_sensitive()
+    dialog.background.clicked()
+    assert not opened
+
+
+def test_debian_template_progress_enters_console_tab(workstation, monkeypatch):
+    from rtd_vw import console, store
+
+    w = workstation
+    name = "Template_Debian_VDI_Cinnamon"
+    vm = w.info["lab"]["vms"][0]
+    vm.update(name=name, template_role="vdi", template_stage="building")
+    w.rebuild()
+    connections = []
+    monkeypatch.setattr(store, "hosts", lambda: w.hosts)
+    monkeypatch.setattr(console, "graphics", lambda *args: connections.append(args))
+    monkeypatch.setattr(w, "async_call", lambda fn, *_: fn())
+    i = store.start("lab", "Deploy " + name, "d" * 32, vm_uuid="lab-id")
+    w.started({"task": i})
+    assert not connections
+    vm["state"] = "Running"
+    w.install_progress.update()
+    assert w.tabs[("lab", "lab-id")].view.get_visible_child_name() == "Console"
+    assert connections == [(w.hosts["lab"], name, "lab-id")]

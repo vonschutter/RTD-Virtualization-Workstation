@@ -24,6 +24,7 @@ def db():
         c.row_factory = sqlite3.Row
         c.executescript("""create table if not exists prefs(k text primary key,v text);
         create table if not exists tasks(id integer primary key,started real,updated real,host text,label text,state text,detail text,job text,uri text);
+        create table if not exists deployments(task integer primary key,vm_uuid text not null);
         create table if not exists hosts(name text primary key,uri text);
         insert or ignore into hosts values('local','qemu:///system');""")
         yield c
@@ -53,14 +54,17 @@ def add(name, uri):
         c.execute("insert into hosts values(?,?)", (name, uri))
 
 
-def start(host, label, job=None):
+def start(host, label, job=None, *, vm_uuid=None):
     now = time.time()
     uri = hosts()[host]
     with db() as c:
-        return c.execute(
+        task = c.execute(
             "insert into tasks(started,updated,host,label,state,detail,job,uri) values(?,?,?,?,?,?,?,?)",
             (now, now, host, label, "running", "Starting", job, uri),
         ).lastrowid
+        if vm_uuid:
+            c.execute("insert into deployments values(?,?)", (task, vm_uuid))
+        return task
 
 
 def finish(i, state, detail, updated=None):
@@ -73,10 +77,9 @@ def finish(i, state, detail, updated=None):
 
 def tasks(i=None):
     with db() as c:
+        query = "select tasks.*, deployments.vm_uuid from tasks left join deployments on tasks.id=deployments.task"
         rows = c.execute(
-            "select * from tasks order by id desc limit 200"
-            if i is None
-            else "select * from tasks where id=?",
+            query + (" order by id desc limit 200" if i is None else " where id=?"),
             () if i is None else (i,),
         )
         return [dict(row) for row in rows]

@@ -70,6 +70,107 @@ def table(columns):
     return tree
 
 
+class InstallProgress(Gtk.Dialog):
+    """Follow a deployment using the window's existing task and inventory polls."""
+
+    def __init__(self, parent, task, follow=False):
+        super().__init__(
+            title=task["label"],
+            transient_for=parent,
+            modal=True,
+            destroy_with_parent=True,
+        )
+        self.owner = parent
+        self.task = task
+        self.set_default_size(720, 440)
+        area = self.get_content_area()
+        area.set_border_width(14)
+        area.set_spacing(10)
+        self.stage = label("", "heading")
+        self.stage.set_hexpand(True)
+        self.stage.set_ellipsize(3)
+        self.spinner = Gtk.Spinner()
+        self.hint = detail("")
+        self.log = editor("", False)
+        self.log.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        pack(area, pack(box(), self.spinner, self.stage), self.hint)
+        area.pack_start(scroll(self.log), True, True, 0)
+        self.follow = Gtk.CheckButton(
+            label="Open the console automatically when the guest starts"
+        )
+        self.follow.set_active(follow)
+        pack(area, self.follow)
+        self.background = self.add_button("Run in Background", Gtk.ResponseType.CLOSE)
+        self.open_button = self.add_button("Open Console", Gtk.ResponseType.ACCEPT)
+        self.open_button.get_style_context().add_class("suggested-action")
+        self.connect("response", self.respond)
+        self.show_all()
+
+    def guest(self):
+        host = self.task["host"]
+        if self.owner.hosts.get(host) != self.task["uri"] or host in self.owner.offline:
+            return None
+        uid = self.task.get("vm_uuid")
+        if uid:
+            return self.owner.vm(host, uid)
+        # Older jobs recorded the deployment name and URI but no domain UUID.
+        data = self.owner.info.get(host)
+        if isinstance(data, dict) and self.task["state"] == "running":
+            name = self.task["label"].removeprefix("Deploy ")
+            return next((v for v in data["vms"] if v["name"] == name), None)
+
+    def update(self, task=None):
+        if task:
+            self.task = task
+        text = self.task["detail"]
+        state = self.task["state"]
+        running = state == "running"
+        vm = self.guest()
+        ready = services.permitted(vm, "console")
+        self.open_button.set_sensitive(ready)
+        self.follow.set_visible(running and not ready)
+        self.background.set_label("Run in Background" if running else "Close")
+        self.spinner.props.active = running
+        self.spinner.set_visible(running)
+        latest = text.splitlines()[-1] if text else state.capitalize()
+        self.stage.set_text(latest[10:] if latest[8:10] == "  " else latest)
+        if content(self.log) != text:
+            buf = self.log.get_buffer()
+            buf.set_text(text)
+            buf.place_cursor(buf.get_end_iter())
+            self.log.scroll_mark_onscreen(buf.get_insert())
+        if (
+            self.task["host"] in self.owner.offline
+            or self.owner.hosts.get(self.task["host"]) != self.task["uri"]
+        ):
+            hint = "Reconnect the original host to view this guest."
+        elif ready:
+            hint = "Open the console to watch the installer or respond to prompts."
+        elif vm and vm["state"] in ("Running", "Paused"):
+            hint = "This connection does not allow console access."
+        elif vm and vm.get("template_stage") == "ready" and vm["state"] == "Stopped":
+            hint = "Template ready. Choose Deploy Template to create a VM from it."
+        elif running:
+            hint = "Waiting for the guest to start. You can return here from Activity."
+        elif state == "completed":
+            hint = "Installation task finished. The console is available while the guest is running."
+        else:
+            hint = "Check the events below and the guest state before retrying."
+        self.hint.set_text(f"{self.task['host']}  ·  {hint}")
+        if ready and self.follow.get_active() and state in ("running", "completed"):
+            self.response(Gtk.ResponseType.ACCEPT)
+
+    def respond(self, _, response):
+        if response == Gtk.ResponseType.ACCEPT:
+            vm = self.guest()
+            if not services.permitted(vm, "console"):
+                return
+            self.destroy()
+            self.owner.open_vm(self.task["host"], vm["uuid"], console_now=True)
+        else:
+            self.destroy()
+
+
 class Window(Navigation, Gtk.Window):
     def __init__(self):
         super().__init__(title=TITLE)
@@ -85,6 +186,7 @@ class Window(Navigation, Gtk.Window):
         self.info = {}
         self.rtd_cache = {}
         self.pending = set()
+        self.install_progress = None
         self.tabs = {}
         self.restore_tabs = store.get("uuid-tabs", [])
         self.syncing = False
@@ -148,6 +250,7 @@ class Window(Navigation, Gtk.Window):
         )
         self.activity.pack_start(scroll(self.log), True, True, 0)
         self.setup_navigation()
+        self.notice_task = None
         self.status = label()
         self.status.set_ellipsize(3)
         self.notice = spread(
@@ -280,7 +383,27 @@ class Window(Navigation, Gtk.Window):
             def synced(rows):
                 self.syncing = False
                 self.tasks = rows
+                if self.install_progress:
+                    current = self.install_progress.task["id"]
+                    self.install_progress.update(
+                        next((r for r in rows if r["id"] == current), None)
+                    )
                 active = [t for t in rows if t["state"] == "running"]
+                if self.notice.get_visible():
+                    deployment = next(
+                        (
+                            r
+                            for r in rows
+                            if r["id"] == self.notice_task and r.get("vm_uuid")
+                        ),
+                        None,
+                    )
+                    if deployment and deployment["detail"]:
+                        self.status.set_text(
+                            deployment["label"]
+                            + "  ·  "
+                            + deployment["detail"].splitlines()[-1]
+                        )
                 ack = store.get("acknowledged", [])
                 failed = [
                     t
@@ -304,16 +427,29 @@ class Window(Navigation, Gtk.Window):
                             r
                             for r in active + failed
                             if r["host"] == pair[0]
-                            and r["label"].endswith(" " + page.name_)
+                            and (
+                                r["vm_uuid"] == pair[1]
+                                if r.get("vm_uuid")
+                                else r["label"].endswith(" " + page.name_)
+                            )
                         ),
                         None,
                     )
-                    page.stage.set_text(
+                    vm = self.vm(*pair)
+                    stage = (
                         task["detail"].splitlines()[-1]
                         if task and task["detail"]
                         else ""
                     )
-                    page.stage.set_visible(bool(task))
+                    if (
+                        not task
+                        and vm
+                        and vm.get("template_stage") == "ready"
+                        and vm["state"] == "Stopped"
+                    ):
+                        stage = "Template ready · Shut down after verification. Choose Deploy Template to create a VM."
+                    page.stage.set_text(stage)
+                    page.stage.set_visible(bool(stage))
                 model = self.log.get_model()
                 selection = self.log.get_selection()
                 _, cursor = selection.get_selected()
@@ -381,6 +517,8 @@ class Window(Navigation, Gtk.Window):
                 if h not in self.offline:
                     self.info[h] = data
                 self.rebuild()
+                if self.install_progress and self.install_progress.task["host"] == h:
+                    self.install_progress.update()
                 for pair in list(self.restore_tabs):
                     if pair[0] == h and isinstance(data, dict):
                         self.restore_tabs.remove(pair)
@@ -1355,10 +1493,23 @@ class Window(Navigation, Gtk.Window):
         self.activity.show()
         self.v.set_position(max(180, self.v.get_allocated_height() - 180))
         self.notify(f"Task {task} submitted. Follow progress in Activity.", task=task)
+        rows = store.tasks(task)
+        if rows and rows[0].get("vm_uuid"):
+            self.show_install(rows[0], follow=True)
         self.poll()
+
+    def show_install(self, task, follow=False):
+        if self.install_progress:
+            self.install_progress.destroy()
+        progress = InstallProgress(self, task, follow)
+        self.install_progress = progress
+        progress.connect("destroy", lambda *_: setattr(self, "install_progress", None))
+        progress.update()
 
     def logs(self, i):
         r = store.tasks(i)[0]
+        if r["label"].startswith("Deploy "):
+            return self.show_install(r)
         if r["state"] == "running" and r["label"].startswith("Download "):
             choice = form(
                 self,

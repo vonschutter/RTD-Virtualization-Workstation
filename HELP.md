@@ -124,8 +124,8 @@ This walkthrough creates a regular Ubuntu Server guest. Use a disposable machine
 3. Under **Resources**, try **S** if the host has enough capacity. The original S preset uses 2 vCPUs, 4096 MiB of memory and a 40 GiB disk. Check the active pool and choose an internet-connected network.
 4. Under **Account & Setup**, confirm the username and saved password name. Use **Set Password** if needed. Add public keys or commands for this guest. Expand **Localization, Packages & Snapshot** to change those options.
 5. On **Review**, check the target, media, disk sizes, network and user. Use **Edit** beside a section to correct it. **View Redacted Configuration** lets you inspect the generated plan without the guest password.
-6. Choose **Create Virtual Machine** once. Review any scripts before granting trust. Open **Activity** and inspect the new task. Downloading and preparing the disks may take time before a machine appears.
-7. Select the machine and choose **Open Console**. Wait for Activity to report verification, then sign in with the guest account. A running VM alone does not mean installation has finished.
+6. Choose **Create Virtual Machine** once. Review any scripts before granting trust. The live progress window shows preparation and download events. The console opens automatically when the guest starts.
+7. If you chose **Run in Background**, return to **Activity** and choose the deployment, then **Open Console**. Wait for Activity to report verification, then sign in with the guest account. A running VM alone does not mean installation has finished.
 
 ![Account, SSH keys and commands for one installation](docs/account.png)
 
@@ -136,7 +136,7 @@ This walkthrough creates a regular Ubuntu Server guest. Use a disposable machine
 1. Choose **New Virtual Machine**, confirm the host and guest name, and choose the OS and release. Select **Boot ISO · interactive setup**.
 2. Use official media or supply the ISO and trusted checksum. Review the hardware, storage pool and network. For Windows 11 check Secure Boot, TPM, SATA storage and an adapter supported by your media.
 3. Continue to **Review**. The assistant skips Account & Setup because it will not send passwords, answer files, post-install jobs or a baseline snapshot request.
-4. Choose **Create Virtual Machine**, then select the running VM and choose **Open Console**. Click the display to direct the keyboard to the guest. Follow the guest installer's prompts, including account and disk selection.
+4. Choose **Create Virtual Machine** and wait for the console to open. Click the display to direct the keyboard to the guest. Follow the guest installer's prompts, including account and disk selection.
 5. Complete reboots in the console. If prompted to boot from the installer again, let the installed disk boot instead. Check that the installer is no longer mounted before reusing the machine as a template.
 6. Log in and verify the OS yourself. Install the QEMU guest agent for later managed automation and the SPICE agent for supported graphical integration.
 
@@ -219,10 +219,19 @@ A template is a reusable base guest. Prepare a **Server template** for services 
 2. Select a connected host. Keep the proposed name or enter a descriptive suffix. The wizard adds the OS and role, for example `Template_Debian_VDI_KDE`. The built-in installer uses hyphens instead of underscores in the guest hostname.
 3. Leave official media enabled where available, or supply a verified ISO. Choose a modest base disk size. Clones can grow their disk but cannot shrink it through the size menu.
 4. Choose hardware, account settings and any common packages. Avoid personal keys, production secrets and fixed host-specific network settings in a reusable image.
-5. Confirm the role and host in **Review**. Choose **Create Template**. Follow Activity. Automatic setup checks the guest agent, runs approved jobs and shuts down the template before marking it ready.
+5. Confirm the role and host in **Review**. Choose **Create Template**. Keep the progress window open to follow the installer automatically. Automatic setup checks the guest agent, runs approved jobs and shuts down the template before marking it ready.
 6. Expand **Templates** in the sidebar. A folded badge indicates a template. A building template cannot be cloned. For a manual build, finish setup, verify the disk boots without the ISO, then shut down the guest yourself.
 
 ![Machine page with the server template role selected](docs/new-machine.png)
+
+### Watch the installer
+
+1. The live progress window follows media preparation, download and startup on the selected host. **Open Console** becomes available when the guest starts, which may take a few seconds to appear in the host inventory.
+2. Leave automatic opening selected to switch straight to the console. To keep reading events instead, clear the checkbox. During an unattended installation, you usually only need to watch. For a manual build, follow the installer prompts.
+3. Choose **Run in Background** to keep working without an automatic switch. This does not cancel the build. Press **F8**, select the deployment in **Activity** and choose **Open Console** to return. You can also use **Details** on the task banner.
+4. The display can disconnect during reboots. Use the event history to check whether verification has finished. An automated template normally shuts down after verification. Once it is ready, use **Deploy Template** rather than starting the template again.
+
+![Live Debian template installation events with Open Console](docs/install-progress.png)
 
 ### Remove a template
 

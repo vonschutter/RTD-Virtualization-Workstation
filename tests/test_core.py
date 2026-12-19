@@ -454,3 +454,16 @@ def test_remove_stopped_template_and_reject_reserved_clone(isolated, monkeypatch
     services.action("local", name, "undefine", "template", uuid=uid)
     assert name not in [vm.name() for vm in conn.listAllDomains()]
     libvirt.virConnect.close(conn)
+
+
+def test_deployment_records_console_uuid(isolated, monkeypatch):
+    plan = {}
+    monkeypatch.setattr(
+        transport, "launch", lambda uri, data: plan.update(data, uri=uri)
+    )
+    result = services.submit(
+        guest(install_mode="manual", media="/test.iso", sha256="d" * 64)
+    )
+    row = store.tasks(result["task"])[0]
+    args = target.command(plan, "/test.iso")
+    assert row["vm_uuid"] == args[args.index("--uuid") + 1] == plan["uuid"]

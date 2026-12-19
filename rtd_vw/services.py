@@ -6,6 +6,7 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 from contextlib import closing
+from uuid import uuid4
 
 import libvirt
 
@@ -165,6 +166,8 @@ def submit(
         data = providers.plan(
             p, store.SCRIPTS, trust, override=override, commands=commands
         )
+        # Bind Activity to the real domain before virt-install starts, even on SSH hosts.
+        data["uuid"] = str(uuid4())
     if reviewed is not None and reviewed != data["post_install"]:
         raise ValueError("Script changed after review; please review again")
     i = store.start(
@@ -175,6 +178,7 @@ def submit(
             else ("Automate " if rerun else "Deploy ") + p.name
         ),
         data["id"],
+        vm_uuid=data.get("uuid") if not rerun else None,
     )
     try:
         transport.launch(uri, data)
