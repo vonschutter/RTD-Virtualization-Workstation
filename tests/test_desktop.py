@@ -595,7 +595,7 @@ def test_media_manager_picker(workstation, monkeypatch):
         d.destroy()
 
 
-def test_header_views_replace_both_tab_rows(workstation):
+def test_machine_switcher_without_workspace_tabs(workstation):
     from rtd_vw import desktop
 
     w = workstation
@@ -603,9 +603,16 @@ def test_header_views_replace_both_tab_rows(workstation):
     w.open_vm("lab", "lab-id")
     assert not w.pages.get_show_tabs()
     page = w.tabs[w.selected]
-    assert not any(
-        isinstance(c, desktop.Gtk.StackSwitcher) for c in page.get_children()
+    (switch,) = (
+        c for c in page.get_children() if isinstance(c, desktop.Gtk.StackSwitcher)
     )
+    assert switch.get_visible() and switch.get_stack() == page.view
+    controls = {b.get_child().get_text(): b for b in switch.get_children()}
+    assert list(controls) == ["Overview", "Console", "Snapshots"]
+    controls["Console"].clicked()
+    assert page.view.get_visible_child_name() == "Console"
+    controls["Overview"].clicked()
+    assert page.view.get_visible_child_name() == "Overview"
 
     def select(title):
         menu = w.views.get_popup()

@@ -45,7 +45,7 @@ Neither option targets VM disks or personal preferences. Packages already presen
 
 1. Select **Overview** for recent machines and host summaries. Select a host name or **Manage** to see that host's machines and resources.
 2. Press **Ctrl+F** in the main window. Type part of a machine name, host display name or state, such as `Stopped`. Clear the query to restore the full inventory. **F9** shows or hides the sidebar.
-3. Select a machine in the sidebar. Use **Views** in the header to choose **Overview**, **Console** or **Snapshots**, switch between open machines and SSH sessions, or **Close View**. Check the host name and VM name in the header before using the three-dot **Machine Actions** menu. Two hosts can have identically named machines.
+3. Select a machine in the sidebar. Choose **Overview**, **Console** or **Snapshots** above the machine display. Use **Views** in the header to switch between open machines and SSH sessions, or **Close View**. Check the host name and VM name in the header before using the three-dot **Machine Actions** menu. Two hosts can have identically named machines.
 4. Right-click a machine and choose **Toggle Favorite** to pin it. Choose it again to remove the favorite. A template belongs under **Templates** instead of the ordinary machine list.
 5. On the machine's **Overview**, review the allocation and CPU chart. Enter a note such as the purpose of the guest and choose **Save notes**. Do not record passwords here.
 
@@ -341,7 +341,7 @@ These integration features require SPICE. VNC supports display and reconnect, no
 ### Make and restore a checkpoint
 
 1. Save work and check free pool space. Use compatible QCOW2 storage. A snapshot is not an independent backup.
-2. Open **Views → Snapshots → Take Snapshot**. Enter a unique name such as `before-upgrade`. Refresh the snapshot tree and confirm the entry is present. The dot marks the current snapshot.
+2. Open **Snapshots → Take Snapshot**. Enter a unique name such as `before-upgrade`. Refresh the snapshot tree and confirm the entry is present. The dot marks the current snapshot.
 3. To roll back, choose **Restore** and confirm the intended snapshot by name. Changes made after the checkpoint can be lost. Verify the guest after restoration.
 4. Choose **Delete Snapshot** only when you no longer need that restore point. Check the tree and related checkpoints before confirming.
 
