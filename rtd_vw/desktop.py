@@ -202,10 +202,9 @@ class Window(Navigation, Gtk.Window):
         self.v = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
         self.pages = Gtk.Notebook(scrollable=True)
         self.home = box(True, 12, 22)
-        self.home_tab = Gtk.Label(label="Overview")
-        self.pages.append_page(scroll(self.home), self.home_tab)
+        self.pages.append_page(scroll(self.home), None)
         self.pages.set_show_tabs(False)
-        self.pages.connect("page-reordered", self.keep_home_first)
+        self.pages.set_show_border(False)
         self.pages.connect("switch-page", self.switched)
         self.nav = box(True, 8)
         self.nav.get_style_context().add_class("rail")
@@ -282,11 +281,6 @@ class Window(Navigation, Gtk.Window):
         self.refresh()
         GLib.timeout_add_seconds(8, self.refresh)
         GLib.timeout_add_seconds(3, self.poll)
-
-    def keep_home_first(self, pages, page, index):
-        home = self.home.get_ancestor(Gtk.ScrolledWindow)
-        if index == 0 and page != home:
-            pages.reorder_child(home, 0)
 
     def save(self, *_):
         for key, value in [
@@ -553,7 +547,6 @@ class Window(Navigation, Gtk.Window):
 
     def dashboard(self):
         host = self.host_view
-        self.home_tab.set_text(host or "Overview")
         machines = [
             (h, v)
             for h, data in self.info.items()
@@ -795,7 +788,8 @@ class Window(Navigation, Gtk.Window):
 
     def show_host(self, h):
         self.host_view = h
-        self.host = h
+        if h:
+            self.host = h
         self.pages.set_current_page(0)
         self.dashboard()
         self.sync_selection()
@@ -806,22 +800,13 @@ class Window(Navigation, Gtk.Window):
         self.info.pop(h, None)
         self.connection(True)
 
-    def tab(self, page, title):
+    def add_workspace(self, page):
         def close():
             self.tabs.pop(getattr(page, "pair", None), None)
             page.destroy()
-            self.pages.set_show_tabs(self.pages.get_n_pages() > 1)
 
         page.close_tab = close
-        self.pages.set_show_tabs(True)
-        page.tab_label = label(title)
-        page.close_button = icon_button(
-            "window-close-symbolic", "Close " + title, close
-        )
-        head = pack(box(False, 4), page.tab_label, page.close_button)
-        head.show_all()
-        self.pages.append_page(page, head)
-        self.pages.set_tab_reorderable(page, True)
+        self.pages.append_page(page, None)
         page.show_all()
         self.pages.set_current_page(self.pages.page_num(page))
 
@@ -856,10 +841,9 @@ class Window(Navigation, Gtk.Window):
         page.controls = {}
         self.tabs[pair] = page
         page.view = Gtk.Stack()
-        switch = Gtk.StackSwitcher(stack=page.view, halign=Gtk.Align.CENTER, margin=6)
         page.stage = label()
         page.stage.set_ellipsize(3)
-        pack(page, switch, page.stage)
+        pack(page, page.stage)
         page.pack_start(page.view, True, True, 0)
         page.summary = label(self.describe(vm, h))
         page.perf = label(self.stats(vm))
@@ -988,7 +972,7 @@ class Window(Navigation, Gtk.Window):
                     pack(body, controls)
                     graphical.remove(body)
                     window.add(body)
-                    describe(move, "Return Display to Tab")
+                    describe(move, "Return Display to Main Window")
                     window.show_all()
                     self.enable()
 
@@ -1000,7 +984,6 @@ class Window(Navigation, Gtk.Window):
                     icon_button(
                         "input-keyboard-symbolic", "Send Ctrl+Alt+Delete", view.cad
                     ),
-                    button("Fit", view.fit, style="flat"),
                     icon_button(
                         "camera-photo-symbolic",
                         "Save Screenshot",
@@ -1126,7 +1109,7 @@ class Window(Navigation, Gtk.Window):
             self.enable()
 
         page.view.connect("notify::visible-child-name", changed)
-        self.tab(page, n + " · " + h)
+        self.add_workspace(page)
         page.stage.hide()
         if console_now:
             display()
@@ -1412,7 +1395,7 @@ class Window(Navigation, Gtk.Window):
             return message(self, "Select an SSH host first.")
         terminal = console.terminal(uri)
         terminal.ssh_title = "SSH · " + self.host
-        self.tab(terminal, terminal.ssh_title)
+        self.add_workspace(terminal)
 
     def profiles(self, target=None):
         names = sorted(p.name for p in store.PROFILES.glob("*.yaml"))

@@ -110,6 +110,12 @@ class Display(Gtk.Box):
             menu.append(item)
             return item
 
+        self.fit_guest = option("Fit Guest to Console", True, self.update_fit)
+        self.fit_guest.set_tooltip_text(
+            "Scale the desktop to fit. With the SPICE agent, also resize the guest resolution."
+            if protocol == "spice"
+            else "Scale the desktop to fit without changing the guest resolution."
+        )
         self.retry = option("Reconnect Automatically", True, self.retry_changed)
         if protocol == "spice":
             self.clip = option(
@@ -163,7 +169,7 @@ class Display(Gtk.Box):
             self.watchdog = GLib.timeout_add_seconds(25, self.timed_out)
             if self.protocol == "vnc":
                 view = self.view = GtkVnc.Display.new()
-                view.set_scaling(True)
+                view.set_scaling(self.fit_guest.get_active())
                 view.set_force_size(False)
                 view.set_pointer_grab(True)
                 view.set_keyboard_grab(True)
@@ -252,8 +258,7 @@ class Display(Gtk.Box):
             view = SpiceClientGtk.Display.new_with_monitor(self.session, cid, mid)
         else:
             view = SpiceClientGtk.Display.new(self.session, cid)
-        view.props.scaling = True
-        view.props.resize_guest = True
+        view.props.scaling = view.props.resize_guest = self.fit_guest.get_active()
         for signal in ("notify::has-focus", "map", "unmap"):
             view.connect_after(signal, self.focus_changed)
         return view
@@ -460,13 +465,15 @@ class Display(Gtk.Box):
             self.timer = 0
         self.cleanup()
 
-    def fit(self):
-        if self.view is None:
-            return
+    def update_fit(self, item):
+        enabled = item.get_active()
         if self.protocol == "vnc":
-            self.view.set_scaling(not self.view.get_scaling())
-        else:
-            self.view.set_property("scaling", not self.view.get_property("scaling"))
+            if self.view is not None:
+                self.view.set_scaling(enabled)
+            return
+        for view in [self.view, *(w.get_child() for w in self.windows.values())]:
+            if view is not None:
+                view.props.scaling = view.props.resize_guest = enabled
 
     def screenshot(self, path):
         if path and self.view is not None:

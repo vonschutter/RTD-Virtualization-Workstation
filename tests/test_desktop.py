@@ -593,3 +593,34 @@ def test_media_manager_picker(workstation, monkeypatch):
         assert d.value("sha256") == "a" * 64
     finally:
         d.destroy()
+
+
+def test_header_views_replace_both_tab_rows(workstation):
+    from rtd_vw import desktop
+
+    w = workstation
+    w.open_vm("local", "local-id")
+    w.open_vm("lab", "lab-id")
+    assert not w.pages.get_show_tabs()
+    page = w.tabs[w.selected]
+    assert not any(
+        isinstance(c, desktop.Gtk.StackSwitcher) for c in page.get_children()
+    )
+
+    def select(title):
+        menu = w.views.get_popup()
+        menu.show()
+        items = {item.get_label(): item for item in menu.get_children()}
+        menu.hide()
+        items[title].activate()
+
+    select("Console")
+    assert page.view.get_visible_child_name() == "Console"
+    select("Overview")
+    assert page.view.get_visible_child_name() == "Overview"
+    select("ubuntu-dev · local")
+    assert w.selected == ("local", "local-id")
+    select("Close View")
+    assert w.selected == ("lab", "lab-id")
+    select("All Hosts")
+    assert w.pages.get_current_page() == 0 and w.host == "lab"

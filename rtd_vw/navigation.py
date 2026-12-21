@@ -1,4 +1,4 @@
-"""Inventory navigation and contextual commands. Only an active tab owns global VM actions."""
+"""Inventory navigation and contextual commands. Only an active workspace owns global VM actions."""
 
 from . import services, store, wizard
 from .widgets import (
@@ -92,6 +92,12 @@ class Navigation:
         self.header.pack_start(
             icon_button("sidebar-show-symbolic", "Toggle Sidebar (F9)", self.toggle_nav)
         )
+        self.views = Gtk.MenuButton(label="Views ▾")
+        describe(self.views, "Switch views or close the current view")
+        menu = Gtk.Menu()
+        menu.connect("show", self.populate_views)
+        self.views.set_popup(menu)
+        self.header.pack_start(self.views)
         self.app_menu = menu_button(
             "Main Menu",
             "open-menu-symbolic",
@@ -178,7 +184,7 @@ class Navigation:
         document(
             self,
             "Keyboard Shortcuts",
-            "F1    Workstation Help\nCtrl+N    New virtual machine\nCtrl+F    Search inventory\nCtrl+W    Close tab\nCtrl+Page Up / Down    Switch tabs\nF5    Refresh\nF8    Activity\nF9    Sidebar\nF11    Full screen\n\nRelease guest input with Ctrl+Alt before using workstation shortcuts.",
+            "F1    Workstation Help\nCtrl+N    New virtual machine\nCtrl+F    Search inventory\nCtrl+W    Close view\nCtrl+Page Up / Down    Switch views\nF5    Refresh\nF8    Activity\nF9    Sidebar\nF11    Full screen\n\nRelease guest input with Ctrl+Alt before using workstation shortcuts.",
         )
 
     def key_pressed(self, widget, event):
@@ -416,9 +422,6 @@ class Navigation:
             if vm and vm["name"] != page.name_:
                 page.name_ = vm["name"]
                 page.heading.set_text(page.name_)
-                title = page.name_ + " · " + pair[0]
-                page.tab_label.set_text(title)
-                describe(page.close_button, "Close " + title)
             page.summary.set_text(
                 self.describe(vm, pair[0])
                 if vm
@@ -485,6 +488,40 @@ class Navigation:
             self.sync_selection()
         if self.compact:
             self.nav.hide()
+
+    def populate_views(self, menu):
+        """Bind each action to the workspace displayed when the menu opened."""
+        for child in menu.get_children():
+            child.destroy()
+
+        def entry(title, action):
+            item = Gtk.MenuItem(label=title)
+            item.connect("activate", lambda _: action())
+            menu.append(item)
+
+        active = self.pages.get_nth_page(self.pages.get_current_page())
+        if hasattr(active, "pair"):
+            for name in ("Overview", "Console", "Snapshots"):
+                entry(name, lambda name=name: active.view.set_visible_child_name(name))
+            menu.append(Gtk.SeparatorMenuItem())
+        entry("All Hosts", lambda: self.show_host(None))
+        for page in self.pages.get_children()[1:]:
+            title = (
+                f"{page.name_} · {page.pair[0]}"
+                if hasattr(page, "pair")
+                else page.ssh_title
+            )
+            entry(
+                title,
+                lambda page=page: self.pages.set_current_page(
+                    self.pages.page_num(page)
+                ),
+            )
+        if hasattr(active, "close_tab"):
+            menu.append(Gtk.SeparatorMenuItem())
+            entry("Close View", active.close_tab)
+        for child in menu.get_children():
+            child.show()
 
     def switched(self, tabs, page, index):
         self.ssh_title = getattr(page, "ssh_title", None)

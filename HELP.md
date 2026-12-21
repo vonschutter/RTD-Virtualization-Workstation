@@ -45,7 +45,7 @@ Neither option targets VM disks or personal preferences. Packages already presen
 
 1. Select **Overview** for recent machines and host summaries. Select a host name or **Manage** to see that host's machines and resources.
 2. Press **Ctrl+F** in the main window. Type part of a machine name, host display name or state, such as `Stopped`. Clear the query to restore the full inventory. **F9** shows or hides the sidebar.
-3. Select a machine to open its tab. Check the host name and VM name in the header before using the three-dot **Machine Actions** menu. Two hosts can have identically named machines.
+3. Select a machine in the sidebar. Use **Views** in the header to choose **Overview**, **Console** or **Snapshots**, switch between open machines and SSH sessions, or **Close View**. Check the host name and VM name in the header before using the three-dot **Machine Actions** menu. Two hosts can have identically named machines.
 4. Right-click a machine and choose **Toggle Favorite** to pin it. Choose it again to remove the favorite. A template belongs under **Templates** instead of the ordinary machine list.
 5. On the machine's **Overview**, review the allocation and CPU chart. Enter a note such as the purpose of the guest and choose **Save notes**. Do not record passwords here.
 
@@ -280,11 +280,11 @@ Ubuntu GNOME and the default Ubuntu VDI from 24.04 onward use the official Deskt
 ## Use the console and serial port
 
 1. Select a running or paused machine. Choose **Open Console** or **Machine Actions → Open Console**. A paused guest cannot process input until resumed.
-2. Click the guest display to type into it. Press **Ctrl+Alt** to release input before using workstation shortcuts. Select **Fit** to adjust the view. Use the keyboard icon to send Ctrl+Alt+Delete to the guest.
+2. Click the guest display to type into it. Press **Ctrl+Alt** to release input before using workstation shortcuts. Choose **Console Options → Fit Guest to Console** (on by default). SPICE asks the guest agent to match the available resolution. Without an agent, or with VNC, the viewer scales the image instead. Turn it off for native pixels. The setting survives reconnects while the view stays open. Use the keyboard icon to send Ctrl+Alt+Delete to the guest.
 3. Use the camera icon to save a PNG. Check that the display does not contain passwords or confidential information first.
-4. Choose the window icon to detach the display. Move it to another monitor or return it to the tab using the same control. Use **F11** outside guest focus for full screen.
+4. Choose the window icon to detach the display. Move it to another monitor or return it to the main window using the same control. Use **F11** outside guest focus for full screen.
 5. Choose **Serial Terminal** for a guest serial console. A blank terminal can mean that the guest has no serial console or login service configured. Use the display connection button to return to graphics.
-6. If the connection drops, **Console Options → Reconnect Automatically** retries with increasing delays up to 30 seconds. **Reconnect** retries immediately. Closing the tab stops retries without stopping the VM.
+6. If the connection drops, **Console Options → Reconnect Automatically** retries with increasing delays up to 30 seconds. **Reconnect** retries immediately. Closing the view stops retries without stopping the VM.
 
 ![Console controls together below the guest display](docs/console.png)
 
@@ -316,7 +316,7 @@ These integration features require SPICE. VNC supports display and reconnect, no
 
 1. For a new VM, open **Resources → Advanced Hardware**, choose **SPICE** and set **Monitors** from 1 to 4. For an existing SPICE VM, shut down the guest first.
 2. On the stopped machine, open **Settings → Graphics spice → SPICE Devices**. Choose the monitor count and any needed agent channel, USB or audio devices. Review and apply the changes.
-3. Close and reopen the machine tab after changing the hardware. Start the guest, open its console and log in to the desktop.
+3. Close and reopen the machine view after changing the hardware. Start the guest, open its console and log in to the desktop.
 4. Open **Console Options → Show Monitor 2**. Repeat for other configured displays. Move each window to the intended physical monitor.
 5. In the guest's display settings, enable the extra outputs, arrange their relative positions and select an extended desktop. Use compatible graphics drivers and a running SPICE agent.
 6. If a window stays blank, confirm the guest recognizes the output. Detaching the primary display only moves that display; it does not add another virtual monitor.
@@ -334,14 +334,14 @@ These integration features require SPICE. VNC supports display and reconnect, no
 
 ### Operate a guest safely
 
-1. Confirm the active tab and host. Open **Machine Actions → Power**. Use **Start** for a stopped guest, **Pause** to suspend execution in memory and **Resume** to continue.
+1. Confirm the active view and host. Open **Machine Actions → Power**. Use **Start** for a stopped guest, **Pause** to suspend execution in memory and **Resume** to continue.
 2. Prefer **Shut Down** or **Restart** for a running guest. Wait for its state to change. **Force Power Off** and **Reset** can lose unsaved data or damage a filesystem.
-3. Closing a tab only closes the workstation view. To stop the guest, explicitly request shutdown and check its state.
+3. Closing a view only closes the workstation view. To stop the guest, explicitly request shutdown and check its state.
 
 ### Make and restore a checkpoint
 
 1. Save work and check free pool space. Use compatible QCOW2 storage. A snapshot is not an independent backup.
-2. Open **Snapshots → Take Snapshot**. Enter a unique name such as `before-upgrade`. Refresh the snapshot tree and confirm the entry is present. The dot marks the current snapshot.
+2. Open **Views → Snapshots → Take Snapshot**. Enter a unique name such as `before-upgrade`. Refresh the snapshot tree and confirm the entry is present. The dot marks the current snapshot.
 3. To roll back, choose **Restore** and confirm the intended snapshot by name. Changes made after the checkpoint can be lost. Verify the guest after restoration.
 4. Choose **Delete Snapshot** only when you no longer need that restore point. Check the tree and related checkpoints before confirming.
 
@@ -375,7 +375,7 @@ Shut down the guest, verify the host and back up the definition and important da
 ## Track tasks and recover failures
 
 1. Press **F8** or choose **Activity**. Match the task label, host and time. Select the task to inspect its event history. For a running standalone download, choose **Show details**.
-2. Distinguish an accepted submission from a completed installation. Target work runs separately from the desktop. Closing a tab or restarting the workstation does not cancel an installation.
+2. Distinguish an accepted submission from a completed installation. Target work runs separately from the desktop. Closing a view or restarting the workstation does not cancel an installation.
 3. If submission is **unconfirmed**, do not immediately submit again. Reconnect the host, refresh with **F5**, inspect Activity and check the target inventory for a matching domain. The worker may already be running.
 4. If verification times out, open the console. Check for installer prompts, a missing guest agent, network failures or a failed post-install command. A guest may already be installed even though verification failed.
 5. If a clone or install fails, inspect the domain, storage volumes and attached CDs before retrying. Failed jobs can leave partial disks or sensitive staged answer media. Do not delete files based only on their names.
@@ -417,7 +417,7 @@ Shut down the guest, verify the host and back up the definition and important da
 ### Main window
 
 - **F1** opens Help. **Ctrl+N** creates a VM. **Ctrl+F** searches inventory.
-- **Ctrl+Page Up** and **Ctrl+Page Down** switch tabs. **Ctrl+W** closes the current machine tab.
+- **Ctrl+Page Up** and **Ctrl+Page Down** switch views. **Ctrl+W** closes the current machine view.
 - **F5** refreshes. **F8** toggles Activity. **F9** toggles the sidebar. **F11** toggles full screen.
 - **Ctrl+Alt** releases guest input. Click outside a guest display or terminal before using application shortcuts.
 

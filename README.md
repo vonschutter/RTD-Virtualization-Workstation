@@ -105,7 +105,7 @@ The same options apply to **New Virtual Machine** and **Create Template**.
 2. Select **New Virtual Machine** (Ctrl+N). Choose Ubuntu Server 24.04 or Debian 13, check the suggested name, and leave the verified download enabled.
 3. In **Resources**, check memory, processors, disk, pool and network. Session connections default to user networking. In **Account & Setup**, select a saved password or choose **Set Password**. Only its name is saved in the profile.
 4. Review the settings and choose **Create Virtual Machine**. Review any guest administrator scripts before trusting them. **Machine Actions → Run Scripts Again** repeats a profile’s steps on an existing guest without reinstalling.
-5. Open **Activity** (F8) for progress and logs. Select a machine, then **Open Console**. Reconnect the display after a reboot if needed. Ctrl+Alt releases guest input. F9 toggles the sidebar, F11 toggles full screen, and Ctrl+W closes a tab without stopping its guest. After an unconfirmed submission, check the task and host before retrying.
+5. Open **Activity** (F8) for progress and logs. Select a machine, then **Open Console**. Use **Views** in the header to switch between machines, Overview, Console and Snapshots. **Console Options → Fit Guest to Console** scales SPICE and VNC displays and requests a matching resolution from the SPICE guest agent. Reconnect the display after a reboot if needed. Ctrl+Alt releases guest input. F9 toggles the sidebar, F11 toggles full screen, and Ctrl+W closes a view without stopping its guest. After an unconfirmed submission, check the task and host before retrying.
 6. For a full clone shut down the source, then select **Clone**. Choose isolated Linux guest-agent customization for a compatible systemd guest. Unchanged clones retain in-guest identity. Never bring duplicate identities onto a production network.
 
 **Deployment permissions:** The local or SSH account needs libvirt access and writable target state. The worker checks access before downloading and uses a private, temporary virt-install cache, independent of the desktop virt-manager cache. See [permission troubleshooting](HELP.md#permission-denied-during-deployment).
@@ -124,11 +124,11 @@ Reconnect, Serial Terminal, display controls and the Ctrl+Alt release hint share
 - **USB Devices…** lets you select individual devices on the workstation. Unmount storage first. Deselect to return a device to the workstation. Reconnection releases redirected devices; select them again if needed.
 - **Guest Audio** starts on. **Share Microphone** starts off. Changing either reconnects the display and releases USB devices. The guest needs a working sound driver and the workstation needs a GStreamer audio backend.
 - **Show Monitor 2** and subsequent entries open separate windows you can move onto other screens. If necessary, enable those outputs in the guest’s display settings. Each console remembers open monitor windows across a reconnect.
-- **Reconnect Automatically** retries dropped connections with increasing delays up to 30 seconds. **Reconnect** tries immediately. Closing the VM tab or disconnecting the host stops retries. VNC supports reconnect; the other options above require SPICE.
+- **Reconnect Automatically** retries dropped connections with increasing delays up to 30 seconds. **Reconnect** tries immediately. Closing the VM view or disconnecting the host stops retries. VNC supports reconnect; the other options above require SPICE.
 
 For **new machines**, choose **Resources → Advanced Hardware → Display → SPICE** and set **Monitors** (1–4). New SPICE guests get an agent channel, two USB redirection slots and SPICE audio. Ubuntu, Debian and Fedora setup requests the `spice-vdagent` package; a desktop session and compatible graphics drivers are still required.
 
-For **existing SPICE machines**, shut down the guest and open **Settings → Graphics spice → SPICE Devices…**. Choose the additions and monitor count, review the draft, then apply. This does not install guest software. Install and start the SPICE guest agent in the guest (SPICE Guest Tools on Windows). Close and reopen an existing console tab after changing display hardware.
+For **existing SPICE machines**, shut down the guest and open **Settings → Graphics spice → SPICE Devices…**. Choose the additions and monitor count, review the draft, then apply. This does not install guest software. Install and start the SPICE guest agent in the guest (SPICE Guest Tools on Windows). Close and reopen an existing console view after changing display hardware.
 
 ## CLI
 

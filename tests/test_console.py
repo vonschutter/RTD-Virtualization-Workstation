@@ -92,3 +92,31 @@ def test_console_retry_lifecycle(monkeypatch, protocol):
     finally:
         d.destroy()
     assert d.closed and not d.timer and not d.watchdog
+
+
+@pytest.mark.skipif(
+    not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")),
+    reason="GTK display needed",
+)
+@pytest.mark.parametrize("protocol", ["spice", "vnc"])
+def test_fit_guest_option(monkeypatch, protocol):
+    from rtd_vw import console
+
+    monkeypatch.setattr(console.Display, "start", lambda self: None)
+    d = console.Display("qemu:///session", "test-id", protocol)
+    try:
+        assert d.fit_guest.get_active()
+        if protocol == "spice":
+            d.session = console.SpiceClientGLib.Session.new()
+            d.view = d.make_view((0, 0))
+        else:
+            d.view = console.GtkVnc.Display.new()
+        for enabled in (False, True):
+            d.fit_guest.set_active(enabled)
+            if protocol == "spice":
+                assert d.view.props.resize_guest == d.view.props.scaling == enabled
+                assert d.make_view((0, 0)).props.resize_guest == enabled
+            else:
+                assert d.view.get_scaling() == enabled
+    finally:
+        d.destroy()
