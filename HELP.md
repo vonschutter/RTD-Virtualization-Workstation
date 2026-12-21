@@ -71,6 +71,16 @@ Neither option targets VM disks or personal preferences. Packages already presen
 
 ## Prepare storage and networks
 
+### Configure the local VM host
+
+1. Open **☰ → Preferences → Local VM Host**. The disk and network selectors use **Local Computer** even when a remote VM is selected. Connect Local Computer first to populate those lists.
+2. **VM definitions** is the local folder for **Save Profile**, **Open Profile** and **Export Profile**. It defaults to `~/.local/share/rtd-vw/profiles` unless XDG data storage is customized. The workstation also writes a private `rtd-<UUID>.xml` copy after local creation, cloning or hardware edits. Libvirt manages the active definitions. Editing or deleting a copy does not change the VM. These copies are not disk backups.
+3. **Bootable ISOs** is the destination for local downloads and **Media Manager → Add ISO**. Use **Browse** or type an absolute path or a path starting with `~/`. Save creates missing folders and checks new paths for write access.
+4. Choose **VM disks · QCOW2** and **Template disks · QCOW2** separately. Select an existing pool or click **Browse** to choose or create a dedicated folder on your home partition or another mounted drive. For a new location, select an empty folder or one containing only virtual disk images, then confirm **Register Folder**. Registration is immediate; **Cancel** discards the preference changes but does not remove a registered pool. Existing disks are not moved or attached. Keep external drives mounted at the same path when using their VMs.
+5. Under **Default network**, choose **Automatic**, **User networking** or an active virtual network. Click **Save** and open a new creation wizard. Existing machines, disks and files are not moved. To use a profile from the old folder, choose **Import Profile** and save it again.
+
+![Local VM Host preferences showing folders, storage pools and networking](docs/local-host.png)
+
 ### Store machines and templates in your home folder
 
 1. Open **☰ → Storage Locations**. Choose the host and either **Virtual machines** or **Templates**. Defaults are independent for each host connection and type. This changes new deployments only; it does not move existing disks.
@@ -114,7 +124,7 @@ Neither option targets VM disks or personal preferences. Packages already presen
 1. Open **☰ → Media Manager** and choose a connected host. The list shows readable ISO images on that host. Select a row to see its full path or choose **Calculate SHA-256**. Use **Refresh** after adding files outside Workstation.
 2. Choose **Add ISO** to copy a local ISO to the selected host. The target checks the transfer digest before publishing the file. Existing files are never overwritten. For a remote host, the copy uses the same verified SSH connection as deployment.
 3. Choose **Download** to fetch an official installer. Follow the job in **Activity**. Pause, resume and cancel apply to standalone downloads, not an installation in progress.
-4. In the creation assistant, leave **Find or download the verified official installer** enabled. Workstation checks the release checksum and looks first in `/var/lib/libvirt/boot`, then in `~/Virtual-DVDs/Downloaded` on the target. It also checks the spelling `Donloaded` and the older private cache. A filename alone is not proof of a match. Missing verified images download to `~/Virtual-DVDs/Downloaded`.
+4. In the creation assistant, leave **Find or download the verified official installer** enabled. Workstation checks the release checksum and looks first in `/var/lib/libvirt/boot`, then in the configured local ISO folder and `~/Virtual-DVDs/Downloaded` on the target. It also checks the spelling `Donloaded` and the older private cache. A filename alone is not proof of a match. Missing verified images download to the chosen local folder or, by default and on SSH hosts, `~/Virtual-DVDs/Downloaded`.
 5. **Release** suggests the newest published stable version for supported catalogs. Choose another release, such as Ubuntu 26.04 LTS, to stay on that series. Edited values, pinned recipes and saved profiles take priority. If a catalog is unreachable, the picker has built-in suggestions; Activity identifies any previously verified build used offline.
 
 ![Media Manager with boot pool and home directory images](docs/media.png)
@@ -280,11 +290,19 @@ Ubuntu GNOME and the default Ubuntu VDI from 24.04 onward use the official Deskt
 ## Use the console and serial port
 
 1. Select a running or paused machine. Choose **Open Console** or **Machine Actions → Open Console**. A paused guest cannot process input until resumed.
-2. Click the guest display to type into it. Press **Ctrl+Alt** to release input before using workstation shortcuts. Choose **Console Options → Fit Guest to Console** (on by default). SPICE asks the guest agent to match the available resolution. Without an agent, or with VNC, the viewer scales the image instead. Turn it off for native pixels. The setting survives reconnects while the view stays open. Use the keyboard icon to send Ctrl+Alt+Delete to the guest.
+2. Click the guest display to type into it. Press **Ctrl+Alt** to release input before using workstation shortcuts. Use the keyboard icon to send Ctrl+Alt+Delete to the guest.
 3. Use the camera icon to save a PNG. Check that the display does not contain passwords or confidential information first.
 4. Choose the window icon to detach the display. Move it to another monitor or return it to the main window using the same control. Use **F11** outside guest focus for full screen.
 5. Choose **Serial Terminal** for a guest serial console. A blank terminal can mean that the guest has no serial console or login service configured. Use the display connection button to return to graphics.
 6. If the connection drops, **Console Options → Reconnect Automatically** retries with increasing delays up to 30 seconds. **Reconnect** retries immediately. Closing the view stops retries without stopping the VM.
+
+### Match the guest resolution to the console
+
+1. Open **Console Options → Scale Display** and enable **Auto resize VM with window** (SPICE only, on by default). This asks the guest to change its desktop resolution, independently of image scaling.
+2. Resize the window or press **F9** to hide the sidebar. Check the resolution in the guest’s display settings. To verify that the image is not simply being stretched, select **Never** while leaving auto resize checked.
+3. If the status says **Waiting for guest agent**, check that the VM has a SPICE agent channel. Install **spice-vdagent** on Linux or **SPICE Guest Tools** on Windows and sign in to a graphical desktop. The console retries the current size when the agent connects. Some guest display drivers or desktop sessions may not support the requested resolution.
+
+**Always**, **Only when Fullscreen** and **Never** control viewer scaling on both SPICE and VNC. Scaling changes the displayed image, not the guest resolution. To keep the VM at a fixed resolution, turn off auto resize and choose **Always**. These choices survive reconnects while the view stays open.
 
 ![Console controls together below the guest display](docs/console.png)
 

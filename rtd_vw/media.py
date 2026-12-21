@@ -196,7 +196,7 @@ class Manager(Gtk.Dialog):
                     (name, str(path.parent), f"{r['size'] / 2**30:.2f} GiB", str(path))
                 )
             self.status.set_text(
-                f"{len(rows)} images on {host}. Add ISO copies a file from this computer to the host’s Virtual-DVDs/Downloaded folder."
+                f"{len(rows)} images on {host}. Add ISO copies to {transport.media_directory(uri) or '~/Virtual-DVDs/Downloaded'}."
             )
 
         self.work(

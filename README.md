@@ -75,7 +75,9 @@ New drafts use available RTD account settings and one local SSH public key by de
 
 ## Choose media and storage
 
-- **☰ → [Media Manager](docs/media.png)** lists local or SSH host media. Add ISO copies and verifies a local file on that host. Automatic installation checks the current release checksum against `/var/lib/libvirt/boot`, then `~/Virtual-DVDs/Downloaded`, the legacy spelling `Donloaded` and the private cache before downloading.
+- **☰ → Preferences → [Local VM Host](docs/local-host.png)** sets the local profile and XML copy folder, ISO destination, VM and template disk pools and default network. Use **Browse** beside either QCOW2 selector to choose a dedicated disk folder, including on another drive. Libvirt still manages live definitions. Existing files are not moved.
+
+- **☰ → [Media Manager](docs/media.png)** lists local or SSH host media. Add ISO copies and verifies a local file on that host. Automatic installation checks the current release checksum against `/var/lib/libvirt/boot`, then the configured local ISO folder, `~/Virtual-DVDs/Downloaded`, the legacy spelling `Donloaded` and the private cache before downloading.
 - New drafts suggest current Ubuntu, Debian, Fedora and openSUSE releases. Use **Release** to choose a different version, including Ubuntu 26.04 LTS. Saved profiles retain their release.
 - **☰ → Storage Locations** sets per-host defaults for VMs and templates. Choose an active pool or create a [home directory pool](HELP.md#store-machines-and-templates-in-your-home-folder). Override it under **Resources** or choose the destination when cloning.
 
@@ -105,12 +107,12 @@ The same options apply to **New Virtual Machine** and **Create Template**.
 2. Select **New Virtual Machine** (Ctrl+N). Choose Ubuntu Server 24.04 or Debian 13, check the suggested name, and leave the verified download enabled.
 3. In **Resources**, check memory, processors, disk, pool and network. Session connections default to user networking. In **Account & Setup**, select a saved password or choose **Set Password**. Only its name is saved in the profile.
 4. Review the settings and choose **Create Virtual Machine**. Review any guest administrator scripts before trusting them. **Machine Actions → Run Scripts Again** repeats a profile’s steps on an existing guest without reinstalling.
-5. Open **Activity** (F8) for progress and logs. Select a machine, then **Open Console**. Use the **Overview**, **Console** and **Snapshots** buttons above the display. Switch machines from the sidebar or the **Views** menu. **Console Options → Fit Guest to Console** scales SPICE and VNC displays and requests a matching resolution from the SPICE guest agent. Reconnect the display after a reboot if needed. Ctrl+Alt releases guest input. F9 toggles the sidebar, F11 toggles full screen, and Ctrl+W closes a view without stopping its guest. After an unconfirmed submission, check the task and host before retrying.
+5. Open **Activity** (F8) for progress and logs. Select a machine, then **Open Console**. Use the **Overview**, **Console** and **Snapshots** buttons above the display. Switch machines from the sidebar or the **Views** menu. **Console Options → Scale Display → Auto resize VM with window** requests the actual console resolution from the SPICE guest agent. The separate scaling choices affect only the displayed image on SPICE and VNC. Reconnect the display after a reboot if needed. Ctrl+Alt releases guest input. F9 toggles the sidebar, F11 toggles full screen, and Ctrl+W closes a view without stopping its guest. After an unconfirmed submission, check the task and host before retrying.
 6. For a full clone shut down the source, then select **Clone**. Choose isolated Linux guest-agent customization for a compatible systemd guest. Unchanged clones retain in-guest identity. Never bring duplicate identities onto a production network.
 
 **Deployment permissions:** The local or SSH account needs libvirt access and writable target state. The worker checks access before downloading and uses a private, temporary virt-install cache, independent of the desktop virt-manager cache. See [permission troubleshooting](HELP.md#permission-denied-during-deployment).
 
-**Storage:** profiles, guest script library, notes and SQLite history are under `$XDG_DATA_HOME/rtd-vw` (default `~/.local/share/rtd-vw`). Official ISO downloads go to `~/Virtual-DVDs/Downloaded` on the target. Cache receipts and job events use `$XDG_STATE_HOME/rtd-vw` (default `~/.local/state/rtd-vw`). Target ISO paths are not desktop paths. Allow room for the original ISO, system-pool staging copy, VM disks and snapshots.
+**Storage:** by default, profiles, guest script library, notes and SQLite history are under `$XDG_DATA_HOME/rtd-vw` (default `~/.local/share/rtd-vw`). Unless customized locally, official ISO downloads go to `~/Virtual-DVDs/Downloaded` on the target. Cache receipts and job events use `$XDG_STATE_HOME/rtd-vw` (default `~/.local/state/rtd-vw`). Target ISO paths are not desktop paths. Allow room for the original ISO, system-pool staging copy, VM disks and snapshots.
 
 ## Console Options
 

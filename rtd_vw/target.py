@@ -259,9 +259,19 @@ def directory_images(directory, uri=None):
     )
 
 
-def media_dirs(cache):
+def media_dirs(cache, directory=None):
     home = download_directory()
-    return [BOOT, home, home.with_name("Donloaded"), cache]
+    return list(
+        dict.fromkeys(
+            [
+                BOOT,
+                Path(directory) if directory else home,
+                home,
+                home.with_name("Donloaded"),
+                cache,
+            ]
+        )
+    )
 
 
 def media_identity(name):
@@ -283,10 +293,10 @@ def media_identity(name):
     return {}
 
 
-def media_inventory(uri):
+def media_inventory(uri, iso_directory=None):
     cache = state_root() / "iso"
     rows = []
-    for directory in media_dirs(cache):
+    for directory in media_dirs(cache, iso_directory):
         for path in directory_images(directory, uri):
             meta = media_identity(path.name)
             if directory == cache and re.fullmatch("[0-9a-f]{64}", path.stem):
@@ -326,20 +336,70 @@ def home_pool(uri, name, folder):
         path.exists() and (not path.is_dir() or path.stat().st_uid != os.getuid())
     ):
         raise ValueError("Choose a folder owned by the target account, not a link")
+    return register_disk_pool(uri, name, path, (home, path))
+
+
+def local_disk_pool(uri, folder):
+    """Use a selected local directory for new disks without moving existing images."""
+    if uri not in ("qemu:///system", "qemu:///session"):
+        raise ValueError("Select a local QEMU connection")
+    path = Path(folder).resolve(strict=True)
+    home = Path.home().resolve()
+    if not path.is_dir() or path == home or path in home.parents:
+        raise ValueError(
+            "Choose a dedicated virtual disk folder, not your home or a parent folder"
+        )
+    name = "rtd-disks-" + hashlib.sha256(os.fsencode(path)).hexdigest()[:12]
+    # Only adjust traversal on the selected folder and private user-owned parents.
+    traversal = [path]
+    for parent in path.parents:
+        if parent == Path("/"):
+            break
+        attrs = parent.stat()
+        if attrs.st_uid == os.getuid() and not attrs.st_mode & 0o001:
+            traversal.append(parent)
+        if parent == home:
+            break
+    return register_disk_pool(uri, name, path, reversed(traversal), selected=True)
+
+
+def register_disk_pool(uri, name, path, traversal, *, selected=False):
     with closing(libvirt.open(uri)) as conn, ExitStack() as rollback:
         for pool in conn.listAllStoragePools():
-            location = ET.fromstring(pool.XMLDesc(0)).findtext("target/path")
+            xml = ET.fromstring(pool.XMLDesc(0))
+            location = xml.findtext("target/path")
             if location == str(path) or pool.name() == name:
-                if location != str(path) or pool.name() != name:
+                if selected and xml.get("type") != "dir":
+                    raise ValueError(
+                        "Choose an existing directory pool or a different folder"
+                    )
+                if location != str(path) or (not selected and pool.name() != name):
                     raise ValueError(
                         f"Existing storage pool {pool.name()} uses {location}. Select it or choose a new name."
                     )
                 if not pool.isActive():
                     pool.create()
                 return pool.name()
-        if path.exists() and any(path.iterdir()):
-            raise ValueError("Select an empty folder dedicated to virtual disks")
-        path.mkdir(mode=0o700, exist_ok=True)
+        if selected:
+            if path.stat().st_uid != os.getuid() or not os.access(
+                path, os.W_OK | os.X_OK
+            ):
+                raise ValueError(
+                    "Choose a writable folder you own or select an existing storage pool"
+                )
+            if any(
+                f.is_symlink()
+                or not f.is_file()
+                or f.suffix.lower() not in {".qcow", ".qcow2", ".raw", ".img"}
+                for f in path.iterdir()
+            ):
+                raise ValueError(
+                    "Create a dedicated subfolder for virtual disks. This folder contains other files."
+                )
+        else:
+            if path.exists() and any(path.iterdir()):
+                raise ValueError("Select an empty folder dedicated to virtual disks")
+            path.mkdir(mode=0o700, exist_ok=True)
         if uri == "qemu:///system":
             label = ET.fromstring(conn.getCapabilities()).findtext(
                 ".//secmodel[model='dac']/baselabel[@type='kvm']", ""
@@ -351,7 +411,7 @@ def home_pool(uri, name, folder):
                 )
             uid = int(match[1])
             if uid not in (0, os.getuid()):
-                for directory in (home, path):
+                for directory in traversal:
                     entries = run(["getfacl", "-cpn", str(directory)]).splitlines()
                     prefix = f"user:{uid}:"
                     existing = next(
@@ -427,7 +487,7 @@ def cached_offline(p, cache, report):
             or not name.lower().endswith(".iso")
         ):
             continue
-        for directory in media_dirs(cache):
+        for directory in media_dirs(cache, p.get("iso_directory")):
             path = directory / name
             if path.is_file() and os.access(path, os.R_OK):
                 report(
@@ -498,7 +558,7 @@ def acquire(p, cache, report):
     official = p["media"] == "official"
     name = Path(url).name if official else digest + ".iso"
     if official:
-        for directory in media_dirs(cache):
+        for directory in media_dirs(cache, p.get("iso_directory")):
             # Try canonical names even without directory listing permission.
             candidates = [directory / name, directory / (digest + ".iso")]
             candidates.extend(
@@ -521,7 +581,10 @@ def acquire(p, cache, report):
                     report(f"Using verified installer from {directory}")
                     remember_media(p, cache, path, digest)
                     return path
-    dest = download_directory() if official else cache
+    dest = Path(p.get("iso_directory") or (download_directory() if official else cache))
+    if not official and dest != cache and (cache / name).is_file():
+        if checksum(cache / name) == digest:
+            return cache / name
     dest.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = dest / name
     if path.exists() or path.is_symlink():
@@ -905,6 +968,19 @@ def discard_unattached(conn, name, volumes):
                     pass  # Preserve the original installation error.
 
 
+def save_definition(dom, directory):
+    """Keep an atomic, private copy of persistent XML without libvirt secret flags."""
+    folder = Path(directory)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    dest = folder / ("rtd-" + dom.UUIDString() + ".xml")
+    xml = dom.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE)
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        source = Path(tmp) / "definition.xml"
+        source.touch(mode=0o600)
+        source.write_text(xml)
+        source.replace(dest)
+
+
 def deploy(p, root, report):
     report("Checking virtualization access and installation workspace")
     try:
@@ -981,7 +1057,7 @@ def deploy(p, root, report):
                     None,
                     libvirt.VIR_DOMAIN_AFFECT_CONFIG,
                 )
-            return
+            return dom
         if not dom.isActive():
             dom.create()
         report("Removing installer media")
@@ -1026,6 +1102,8 @@ def deploy(p, root, report):
             None,
             libvirt.VIR_DOMAIN_AFFECT_CONFIG,
         )
+
+    return dom
 
 
 def state_root():
@@ -1076,7 +1154,12 @@ def worker(p):
         elif p.get("download"):
             report(str(acquire(p, root / "iso", report)), "completed")
         else:
-            deploy(p, root, report)
+            dom = deploy(p, root, report)
+            if p.get("definition_directory"):
+                try:
+                    save_definition(dom, p["definition_directory"])
+                except (OSError, libvirt.libvirtError) as exc:
+                    report(f"VM created but XML copy could not be saved: {exc}")
             if p.get("install_mode") == "manual":
                 report(
                     "Installer started · finish setup in Console, then shut down",

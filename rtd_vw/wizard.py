@@ -1,5 +1,6 @@
 """Guided provisioning. Keep a draft separate from the validated deployment plan."""
 
+import tempfile
 from pathlib import Path
 
 import keyring
@@ -702,6 +703,17 @@ class Wizard(Gtk.Dialog):
                     before = (
                         "default" if "default" in choices or not choices else choices[0]
                     )
+                    if (
+                        key == "network"
+                        and host == "local"
+                        and "network_type" not in self.dirty
+                    ):
+                        network = store.get("local-network")
+                        if network in choices:
+                            before = network
+                            self.set_value("network_type", "network")
+                        elif network == "":
+                            self.set_value("network_type", "user")
                     if key == "pool":
                         preferred = resources.preferred_pool(
                             self.parent_window.hosts[host],
@@ -1265,13 +1277,18 @@ class Wizard(Gtk.Dialog):
         if not r:
             return
         try:
-            dest = store.PROFILES / (services.valid(r[0]) + ".yaml")
+            dest = store.profiles() / (services.valid(r[0]) + ".yaml")
+            dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             if dest.is_symlink():
                 raise ValueError("Choose another profile name.")
             if not dest.exists() or confirm(
                 self, "Replace saved profile?", dest.name, "Replace"
             ):
-                dest.write_text(profile.dump(p))
+                with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+                    draft = Path(tmp) / "profile.yaml"
+                    draft.touch(mode=0o600)
+                    draft.write_text(profile.dump(p))
+                    draft.replace(dest)
                 self.problem.set_text("Profile saved: " + dest.name)
                 self.problem.show()
         except Exception as exc:

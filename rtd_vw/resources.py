@@ -194,7 +194,7 @@ def storage_location(parent, owner, host, templates, selected, done):
 
     def apply(name):
         if parent is owner or result[1]:
-            store.put("pool:" + uri + ":" + kind, name)
+            set_preferred_pool(uri, templates, name)
         done(name)
 
     if result[0] != home:
@@ -239,7 +239,13 @@ def storage_location(parent, owner, host, templates, selected, done):
     )
 
 
+def pool_key(uri, templates):
+    return "pool:" + uri + ":" + ("templates" if templates else "virtual machines")
+
+
+def set_preferred_pool(uri, templates, name):
+    store.put(pool_key(uri, templates), name)
+
+
 def preferred_pool(uri, templates):
-    return store.get(
-        "pool:" + uri + ":" + ("templates" if templates else "virtual machines")
-    )
+    return store.get(pool_key(uri, templates))

@@ -631,3 +631,110 @@ def test_machine_switcher_without_workspace_tabs(workstation):
     assert w.selected == ("lab", "lab-id")
     select("All Hosts")
     assert w.pages.get_current_page() == 0 and w.host == "lab"
+
+
+def test_local_host_preferences(workstation, monkeypatch, tmp_path):
+    from rtd_vw import defaults, resources, store, wizard
+    from rtd_vw.widgets import Gtk
+
+    w = workstation
+    w.info["local"]["pools"].append(dict(name="home", active=True, free=100 * 2**30))
+    folders = {
+        "VM definitions": tmp_path / "My Definitions",
+        "Bootable ISOs": tmp_path / "My DVDs",
+    }
+
+    def change(dialog):
+        tabs = dialog.get_content_area().get_children()[0]
+        area = next(
+            page
+            for page in tabs.get_children()
+            if tabs.get_tab_label_text(page) == "Local VM Host"
+        )
+
+        def fill(widget):
+            name = widget.get_accessible().get_name()
+            if isinstance(widget, Gtk.Entry) and name in folders:
+                widget.set_text(str(folders[name]))
+            if isinstance(widget, Gtk.ComboBoxText):
+                value = {
+                    "VM disks": "home",
+                    "Template disks": "images",
+                    "Default network": "user",
+                }.get(name)
+                if value:
+                    assert widget.set_active_id(value)
+            if isinstance(widget, Gtk.Container):
+                for child in widget.get_children():
+                    fill(child)
+
+        fill(area)
+        return response
+
+    monkeypatch.setattr(Gtk.Dialog, "run", change)
+    monkeypatch.setattr(defaults, "message", lambda parent, reason: pytest.fail(reason))
+    response = 0
+    w.preferences()
+    assert not store.get("local-paths") and not folders["VM definitions"].exists()
+    response = 1
+    w.preferences()
+    assert store.profiles() == folders["VM definitions"]
+    assert store.local_paths()["iso"] == str(folders["Bootable ISOs"])
+    assert all(f.is_dir() for f in folders.values())
+    assert resources.preferred_pool(w.hosts["local"], True) == "images"
+    draft = wizard.Wizard(w, "local")
+    try:
+        assert draft.value("pool") == "home"
+        assert draft.value("network_type") == "user"
+        monkeypatch.setattr(wizard, "form", lambda *_: ["new-machine"])
+        draft.save_profile()
+        assert (store.profiles() / "new-machine.yaml").is_file()
+        draft.set_value("host", "lab")
+        assert (
+            draft.value("pool") == "images" and draft.value("network_type") == "network"
+        )
+    finally:
+        draft.destroy()
+
+
+def test_browse_qcow_folder(workstation, monkeypatch, tmp_path):
+    from rtd_vw import defaults, resources, services, target
+    from rtd_vw.widgets import Gtk
+
+    w = workstation
+    path = str(tmp_path / "QCOW disks")
+    pool = dict(
+        name="rtd-disks-123", path=path, active=True, directory=True, free=1024**3
+    )
+    calls = []
+    monkeypatch.setattr(defaults, "choose_folder", lambda *_: path)
+    monkeypatch.setattr(defaults, "confirm", lambda *_: True)
+    monkeypatch.setattr(
+        target,
+        "local_disk_pool",
+        lambda uri, folder: calls.append((uri, folder)) or pool["name"],
+    )
+    monkeypatch.setattr(services, "inventory", lambda uri: dict(pools=[pool]))
+    monkeypatch.setattr(w, "async_call", lambda work, done, fail: done(work()))
+    dialog = Gtk.Dialog()
+    area = Gtk.Box()
+    dialog.get_content_area().add(area)
+    validate, save = defaults.local_host_tab(area, dialog, w)
+    dialog.show_all()
+    try:
+        for title in ("VM disks", "Template disks"):
+            button = next(
+                child
+                for row in area.get_children()
+                if isinstance(row, Gtk.Box)
+                for child in row.get_children()
+                if child.get_accessible().get_name() == "Browse " + title
+            )
+            button.clicked()
+        assert calls == [(w.hosts["local"], path)]
+        assert not resources.preferred_pool(w.hosts["local"], False)
+        save(validate())
+        for templates in (True, False):
+            assert resources.preferred_pool(w.hosts["local"], templates) == pool["name"]
+    finally:
+        dialog.destroy()

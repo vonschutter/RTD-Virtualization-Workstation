@@ -110,12 +110,29 @@ class Display(Gtk.Box):
             menu.append(item)
             return item
 
-        self.fit_guest = option("Fit Guest to Console", True, self.update_fit)
-        self.fit_guest.set_tooltip_text(
-            "Scale the desktop to fit. With the SPICE agent, also resize the guest resolution."
-            if protocol == "spice"
-            else "Scale the desktop to fit without changing the guest resolution."
-        )
+        self.resize_timer = 0
+        self.last_size = None
+        self.scale_modes = {}
+        scale = Gtk.MenuItem(label="Scale Display")
+        submenu = Gtk.Menu()
+        scale.set_submenu(submenu)
+        menu.append(scale)
+        group = None
+        for mode in ("Always", "Only when Fullscreen", "Never"):
+            item = Gtk.RadioMenuItem.new_with_label_from_widget(group, mode)
+            group = self.scale_modes[mode] = item
+            item.connect("toggled", self.update_scaling)
+            submenu.append(item)
+        if protocol == "spice":
+            submenu.append(Gtk.SeparatorMenuItem())
+            self.auto_resize = Gtk.CheckMenuItem(
+                label="Auto resize VM with window", active=True
+            )
+            self.auto_resize.connect("toggled", self.resize_changed)
+            submenu.append(self.auto_resize)
+            self.resize_hint()
+        self.connect("size-allocate", self.queue_resolution)
+        self.connect("map", self.queue_resolution)
         self.retry = option("Reconnect Automatically", True, self.retry_changed)
         if protocol == "spice":
             self.clip = option(
@@ -169,7 +186,7 @@ class Display(Gtk.Box):
             self.watchdog = GLib.timeout_add_seconds(25, self.timed_out)
             if self.protocol == "vnc":
                 view = self.view = GtkVnc.Display.new()
-                view.set_scaling(self.fit_guest.get_active())
+                self.track_scaling(view)
                 view.set_force_size(False)
                 view.set_pointer_grab(True)
                 view.set_keyboard_grab(True)
@@ -258,7 +275,8 @@ class Display(Gtk.Box):
             view = SpiceClientGtk.Display.new_with_monitor(self.session, cid, mid)
         else:
             view = SpiceClientGtk.Display.new(self.session, cid)
-        view.props.scaling = view.props.resize_guest = self.fit_guest.get_active()
+        self.track_scaling(view)
+        view.props.resize_guest = self.auto_resize.get_active()
         for signal in ("notify::has-focus", "map", "unmap"):
             view.connect_after(signal, self.focus_changed)
         return view
@@ -280,9 +298,71 @@ class Display(Gtk.Box):
         return False
 
     def agent_changed(self, channel, *_):
-        if self.main is channel and channel.props.agent_connected:
+        if self.main is not channel:
+            return
+        self.last_size = None
+        self.resize_hint()
+        if channel.props.agent_connected:
             for key in self.wanted:
                 self.request_monitor(key, True)
+            self.queue_resolution()
+
+    def resize_hint(self):
+        connected = self.main and self.main.props.agent_connected
+        hint = (
+            "Change the guest resolution to match the console."
+            if connected
+            else "Waiting for the SPICE agent. Install SPICE Guest Tools or spice-vdagent and sign in to the guest desktop."
+        )
+        self.auto_resize.set_tooltip_text(hint)
+        if self.view and self.view.props.ready and not self.timer:
+            self.report(
+                "SPICE · Waiting for guest agent"
+                if self.auto_resize.get_active() and not connected
+                else "SPICE"
+            )
+            self.status.set_tooltip_text(hint)
+
+    def resize_changed(self, item):
+        for view in self.displays():
+            view.props.resize_guest = item.get_active()
+        self.last_size = None
+        self.resize_hint()
+        self.queue_resolution()
+
+    def queue_resolution(self, *_):
+        # The agent may appear after the last GTK allocation. Explicitly send
+        # the viewport size then, not the current guest framebuffer dimensions.
+        if self.resize_timer:
+            GLib.source_remove(self.resize_timer)
+            self.resize_timer = 0
+        if (
+            self.main
+            and self.main.props.agent_connected
+            and self.auto_resize.get_active()
+        ):
+            self.resize_timer = GLib.timeout_add(150, self.send_resolution)
+
+    def send_resolution(self):
+        self.resize_timer = 0
+        if not (
+            self.main
+            and self.main.props.agent_connected
+            and self.auto_resize.get_active()
+            and self.view
+            and self.get_mapped()
+            and self.view.get_mapped()
+        ):
+            return False
+        viewport = self.get_parent()
+        area = viewport if isinstance(viewport, Gtk.Viewport) else self
+        size = (area.get_allocated_width(), area.get_allocated_height())
+        if min(size) > 1 and size != self.last_size:
+            self.main.update_display(0, 0, 0, *size, False)
+            self.main.update_display_enabled(0, True, False)
+            if self.main.send_monitor_config():
+                self.last_size = size
+        return False
 
     def request_monitor(self, key, enabled):
         if not self.main or not self.main.props.agent_connected:
@@ -377,9 +457,8 @@ class Display(Gtk.Box):
             self.watchdog = 0
         self.report(self.protocol.upper())
         if self.protocol == "spice":
-            self.status.set_tooltip_text(
-                "SPICE · Use Console Options to share the clipboard, redirect USB or manage monitors."
-            )
+            self.resize_hint()
+            self.queue_resolution()
 
     def timed_out(self):
         self.watchdog = 0
@@ -423,6 +502,10 @@ class Display(Gtk.Box):
         self.start()
 
     def cleanup(self):
+        if self.resize_timer:
+            GLib.source_remove(self.resize_timer)
+            self.resize_timer = 0
+        self.last_size = None
         if self.watchdog:
             GLib.source_remove(self.watchdog)
             self.watchdog = 0
@@ -465,15 +548,49 @@ class Display(Gtk.Box):
             self.timer = 0
         self.cleanup()
 
-    def update_fit(self, item):
-        enabled = item.get_active()
+    def displays(self):
+        if self.view is not None:
+            yield self.view
+        for window in self.windows.values():
+            yield window.get_child()
+
+    def track_scaling(self, view):
+        # A detached display or additional monitor has its own fullscreen state.
+        def mapped(widget):
+            window = widget.get_toplevel()
+            handler = window.connect("window-state-event", state_changed)
+            widget.scale_handler = (window, handler)
+            self.apply_scaling(widget)
+
+        def state_changed(window, event):
+            if event.changed_mask & Gdk.WindowState.FULLSCREEN:
+                self.apply_scaling(view, event.new_window_state)
+
+        def unmapped(widget):
+            window, handler = widget.scale_handler
+            window.disconnect(handler)
+
+        view.connect("map", mapped)
+        view.connect("unmap", unmapped)
+        self.apply_scaling(view)
+
+    def apply_scaling(self, view, state=None):
+        if state is None:
+            window = view.get_toplevel().get_window()
+            state = window.get_state() if window else 0
+        enabled = self.scale_modes["Always"].get_active() or (
+            self.scale_modes["Only when Fullscreen"].get_active()
+            and bool(state & Gdk.WindowState.FULLSCREEN)
+        )
         if self.protocol == "vnc":
-            if self.view is not None:
-                self.view.set_scaling(enabled)
-            return
-        for view in [self.view, *(w.get_child() for w in self.windows.values())]:
-            if view is not None:
-                view.props.scaling = view.props.resize_guest = enabled
+            view.set_scaling(enabled)
+        else:
+            view.props.scaling = enabled
+
+    def update_scaling(self, item):
+        if item.get_active():
+            for view in self.displays():
+                self.apply_scaling(view)
 
     def screenshot(self, path):
         if path and self.view is not None:

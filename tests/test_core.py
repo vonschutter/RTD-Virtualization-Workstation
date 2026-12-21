@@ -688,3 +688,89 @@ def test_interrupted_official_download(isolated, monkeypatch):
             guest(version="26.04").model_dump(), isolated / "cache", lambda *_: None
         )
     assert not list(target.download_directory().iterdir())
+
+
+def test_custom_local_paths_and_remote_isolation(isolated, monkeypatch):
+    monkeypatch.setenv("HOME", str(isolated))
+    definitions = isolated / "VM definitions"
+    media = isolated / "ISO images"
+    store.put("local-paths", dict(definitions=str(definitions), iso=str(media)))
+    remote = "qemu+ssh://lab/system"
+    store.add("lab", remote)
+    plans = {}
+    monkeypatch.setattr(
+        transport, "launch", lambda uri, plan: plans.update({uri: plan})
+    )
+    for host in ("local", "lab"):
+        services.submit(
+            guest(host=host, install_mode="manual", media="/test.iso", sha256="d" * 64)
+        )
+    local = plans["qemu:///system"]
+    assert local["definition_directory"] == str(definitions)
+    assert local["iso_directory"] == str(media)
+    assert (
+        "iso_directory" not in plans[remote]
+        and "definition_directory" not in plans[remote]
+    )
+    assert not transport.media_directory(remote)
+    src = isolated / "test.iso"
+    src.write_bytes(b"manual")
+    assert transport.add_media("qemu:///session", src) == str(media / src.name)
+    monkeypatch.setattr(target, "BOOT", isolated / "boot")
+    digest = hashlib.sha256(b"official").hexdigest()
+    monkeypatch.setattr(
+        target, "official", lambda *_: ("https://example.test/ubuntu.iso", digest)
+    )
+    monkeypatch.setattr(
+        target, "fetch", lambda url, path, report: path.write_bytes(b"official")
+    )
+    plan = local | dict(media="official")
+    assert (
+        target.acquire(plan, isolated / "cache", lambda *_: None)
+        == media / "ubuntu.iso"
+    )
+    assert {
+        row["path"] for row in target.media_inventory("qemu:///session", str(media))
+    } == {str(media / "ubuntu.iso"), str(media / src.name)}
+    with libvirt.open("test:///default") as conn:
+        dom = conn.lookupByName("test")
+        services.copy_local_definition(remote, dom)
+        assert not definitions.exists()
+        services.copy_local_definition("qemu:///system", dom)
+        xml = definitions / ("rtd-" + dom.UUIDString() + ".xml")
+        assert xml.stat().st_mode & 0o777 == 0o600
+        assert xml.read_text() == dom.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE)
+
+
+def test_local_disk_folder_registration(isolated, monkeypatch):
+    from unittest.mock import Mock
+    from xml.etree import ElementTree as ET
+
+    monkeypatch.setenv("HOME", str(isolated))
+    uri = "qemu:///session"
+    conn = Mock()
+    monkeypatch.setattr(target.libvirt, "open", lambda _: conn)
+    conn.listAllStoragePools.return_value = []
+    folder = isolated / "Storage" / "VM disks"
+    folder.mkdir(parents=True)
+    with pytest.raises(ValueError, match="dedicated"):
+        target.local_disk_pool(uri, isolated)
+    with pytest.raises(ValueError, match="local QEMU"):
+        target.local_disk_pool("qemu+ssh://lab/system", folder)
+    other = folder / "notes.txt"
+    other.touch()
+    with pytest.raises(ValueError, match="other files"):
+        target.local_disk_pool(uri, folder)
+    other.unlink()
+    image = folder / "existing.qcow2"
+    image.write_bytes(b"existing")
+    pool = conn.storagePoolDefineXML.return_value
+    pool.name.return_value = "existing-pool"
+    target.local_disk_pool(uri, folder)
+    xml = conn.storagePoolDefineXML.call_args.args[0]
+    assert ET.fromstring(xml).findtext("target/path") == str(folder)
+    pool.XMLDesc.return_value = xml
+    conn.listAllStoragePools.return_value = [pool]
+    assert target.local_disk_pool(uri, folder) == "existing-pool"
+    conn.storagePoolDefineXML.assert_called_once()
+    assert image.read_bytes() == b"existing"

@@ -18,7 +18,7 @@ PROFILES = ROOT / "profiles"
 
 @contextmanager
 def db():
-    for path in (ROOT, SCRIPTS, PROFILES):
+    for path in (ROOT, SCRIPTS):
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
     with closing(sqlite3.connect(ROOT / "history.db", timeout=10)) as c, c:
         c.row_factory = sqlite3.Row
@@ -39,6 +39,16 @@ def get(key, default=None):
 def put(key, value):
     with db() as c:
         c.execute("insert or replace into prefs values(?,?)", (key, json.dumps(value)))
+
+
+def local_paths():
+    return dict(
+        definitions=str(PROFILES), iso=str(Path.home() / "Virtual-DVDs" / "Downloaded")
+    ) | get("local-paths", {})
+
+
+def profiles():
+    return Path(local_paths()["definitions"])
 
 
 def hosts():

@@ -99,24 +99,101 @@ def test_console_retry_lifecycle(monkeypatch, protocol):
     reason="GTK display needed",
 )
 @pytest.mark.parametrize("protocol", ["spice", "vnc"])
-def test_fit_guest_option(monkeypatch, protocol):
+def test_scaling_independent_of_guest_resolution(monkeypatch, protocol):
     from rtd_vw import console
 
     monkeypatch.setattr(console.Display, "start", lambda self: None)
     d = console.Display("qemu:///session", "test-id", protocol)
     try:
-        assert d.fit_guest.get_active()
+        assert d.scale_modes["Always"].get_active()
         if protocol == "spice":
             d.session = console.SpiceClientGLib.Session.new()
             d.view = d.make_view((0, 0))
+            assert d.view.props.resize_guest
+            scaled = lambda: d.view.props.scaling
         else:
             d.view = console.GtkVnc.Display.new()
-        for enabled in (False, True):
-            d.fit_guest.set_active(enabled)
-            if protocol == "spice":
-                assert d.view.props.resize_guest == d.view.props.scaling == enabled
-                assert d.make_view((0, 0)).props.resize_guest == enabled
-            else:
-                assert d.view.get_scaling() == enabled
+            d.track_scaling(d.view)
+            scaled = d.view.get_scaling
+            assert not hasattr(d, "auto_resize")
+        assert scaled()
+        d.scale_modes["Only when Fullscreen"].set_active(True)
+        assert not scaled()
+        d.apply_scaling(d.view, console.Gdk.WindowState.FULLSCREEN)
+        assert scaled()
+        d.scale_modes["Never"].set_active(True)
+        assert not scaled()
+        if protocol == "spice":
+            assert d.view.props.resize_guest
+            d.auto_resize.set_active(False)
+            d.scale_modes["Always"].set_active(True)
+            assert scaled() and not d.view.props.resize_guest
+            assert not d.make_view((0, 0)).props.resize_guest
     finally:
         d.destroy()
+
+
+@pytest.mark.skipif(
+    not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")),
+    reason="GTK display needed",
+)
+def test_spice_sends_viewport_resolution_on_agent_connect_and_resize(monkeypatch):
+    from unittest.mock import Mock
+
+    from rtd_vw import console
+
+    monkeypatch.setattr(console.Display, "start", lambda self: None)
+    d = console.Display("qemu:///session", "test-id", "spice")
+    win = console.Gtk.Window()
+    frame = console.Gtk.ScrolledWindow()
+    frame.set_policy(console.Gtk.PolicyType.EXTERNAL, console.Gtk.PolicyType.EXTERNAL)
+    win.add(frame)
+    frame.add(d)
+    d.session = console.SpiceClientGLib.Session.new()
+    d.view = d.make_view((0, 0))
+    d.pack_start(d.view, True, True, 0)
+    channel = d.main = Mock()
+    channel.props.agent_connected = False
+    win.set_default_size(850, 620)
+    win.show_all()
+
+    def flush():
+        assert d.resize_timer
+        console.GLib.source_remove(d.resize_timer)
+        d.send_resolution()
+
+    try:
+        assert not d.resize_timer
+        channel.props.agent_connected = True
+        d.agent_changed(channel)
+        flush()
+        channel.update_display.assert_called_once_with(0, 0, 0, 850, 620, False)
+        channel.send_monitor_config.assert_called_once()
+        d.scale_modes["Never"].set_active(True)
+        rect = frame.get_allocation()
+        rect.width, rect.height = 760, 504
+        frame.size_allocate(rect)
+        flush()
+        channel.update_display.assert_called_with(0, 0, 0, 760, 504, False)
+        d.auto_resize.set_active(False)
+        d.queue_resolution()
+        assert not d.resize_timer
+        d.auto_resize.set_active(True)
+        flush()
+        assert channel.send_monitor_config.call_count == 3
+        d.queue_resolution()
+        flush()
+        assert channel.send_monitor_config.call_count == 3
+        channel.props.agent_connected = False
+        d.agent_changed(channel)
+        d.queue_resolution()
+        assert not d.resize_timer
+        channel.props.agent_connected = True
+        d.agent_changed(channel)
+        flush()
+        assert channel.send_monitor_config.call_count == 4
+        d.queue_resolution()
+        d.cleanup()
+        assert not d.resize_timer
+    finally:
+        win.destroy()

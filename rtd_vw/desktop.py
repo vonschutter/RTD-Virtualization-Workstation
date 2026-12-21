@@ -1399,7 +1399,7 @@ class Window(Navigation, Gtk.Window):
         self.add_workspace(terminal)
 
     def profiles(self, target=None):
-        names = sorted(p.name for p in store.PROFILES.glob("*.yaml"))
+        names = sorted(p.name for p in store.profiles().glob("*.yaml"))
         if not names:
             return message(self, "Save a profile in New VM or import YAML from File.")
         r = form(self, "Quick deployment", [("Profile", names)], "Review")
@@ -1408,7 +1408,7 @@ class Window(Navigation, Gtk.Window):
                 lambda: wizard.Wizard(
                     self,
                     self.host,
-                    profile.load(store.PROFILES / r[0]),
+                    profile.load(store.profiles() / r[0]),
                     rerun_target=target,
                 ).present_wizard()
             )
@@ -1419,14 +1419,16 @@ class Window(Navigation, Gtk.Window):
             wizard.Wizard(self, self.host, profile.load(path)).present_wizard()
 
     def export_profile(self):
-        names = sorted(p.name for p in store.PROFILES.glob("*.yaml"))
+        names = sorted(p.name for p in store.profiles().glob("*.yaml"))
         if not names:
             return message(self, "Save a profile first.")
         r = form(self, "Export profile", [("Profile", names)])
         if r:
             path = choose(self, "Export YAML", True)
             if path:
-                Path(path).write_text(profile.dump(profile.load(store.PROFILES / r[0])))
+                Path(path).write_text(
+                    profile.dump(profile.load(store.profiles() / r[0]))
+                )
 
     def scripts(self):
         names = sorted(

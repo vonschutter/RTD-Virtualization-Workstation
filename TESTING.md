@@ -57,3 +57,7 @@ Do not extrapolate loopback SSH to a separate production server. System-daemon i
 ## RTD preset and account coverage
 
 The suite selects every bundled preset in GTK and checks profile round trips, renderer output and virt-install arguments. Synthetic account tests cover hash reuse, Windows rejection of Linux hashes, SSH public-key preference, duplicate removal, copy opt-out and symlink exclusion. The Tumbleweed media test uses a mock checksum catalog. These checks do not certify full OS installs, guest package availability or service configuration.
+
+### SPICE guest resolution
+
+Booted the Ubuntu 26.04.1 Desktop live ISO in disposable QEMU/KVM with Virtio video, a private SPICE Unix socket and the SPICE agent channel, without a disk or network. The embedded viewer reported a 1280 × 800 framebuffer before the agent connected, then 1120 × 720 to match the console. With **Scale Display → Never** and **Auto resize VM with window** still checked, enlarging the console to 1280 × 800 changed the guest framebuffer to 1280 × 800. Checked the SPICE display pixbuf dimensions, not a scaled window screenshot.

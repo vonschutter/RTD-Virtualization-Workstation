@@ -146,8 +146,16 @@ except Exception as exc:
     return json.loads(result.stdout)
 
 
+def media_directory(uri):
+    if address(uri):
+        return ""
+    from . import store
+
+    return store.local_paths()["iso"]
+
+
 def media(uri):
-    return target_call(uri, "media_inventory")
+    return target_call(uri, "media_inventory", media_directory(uri))
 
 
 def add_media(uri, source):
@@ -163,7 +171,7 @@ def add_media(uri, source):
     code = """
 import hashlib,os,sys,tempfile,shutil
 from pathlib import Path
-directory = Path.home() / "Virtual-DVDs" / "Downloaded"
+directory = Path(sys.argv[3]) if sys.argv[3] else Path.home() / "Virtual-DVDs" / "Downloaded"
 directory.mkdir(mode=0o700,parents=True,exist_ok=True)
 dest = directory / Path(sys.argv[1]).name
 if dest.exists(): sys.exit("An ISO with this name already exists.")
@@ -182,7 +190,7 @@ print(dest)
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
         stream.seek(0)
         result = subprocess.run(
-            python(uri, code, path.name, digest),
+            python(uri, code, path.name, digest, media_directory(uri)),
             stdin=stream,
             capture_output=True,
             timeout=21600,

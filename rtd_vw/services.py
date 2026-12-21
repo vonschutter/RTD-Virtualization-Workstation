@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import libvirt
 
-from . import providers, store, transport
+from . import providers, store, target, transport
 
 STATES = [
     "Unknown",
@@ -189,6 +189,11 @@ def submit(
         vm_uuid=data.get("uuid") if not rerun else None,
     )
     try:
+        if not transport.address(uri) and not rerun:
+            paths = store.local_paths()
+            data["iso_directory"] = paths["iso"]
+            if not download:
+                data["definition_directory"] = paths["definitions"]
         transport.launch(uri, data)
     except PermissionError as exc:
         store.finish(i, "failed", str(exc))
@@ -345,6 +350,16 @@ def prepare_clone(conn, source, clone, size):
         conn.defineXML(ET.tostring(root, encoding="unicode"))
 
 
+def copy_local_definition(uri, dom):
+    if not transport.address(uri):
+        try:
+            target.save_definition(dom, store.profiles())
+        except (OSError, libvirt.libvirtError) as exc:
+            raise RuntimeError(
+                f"VM changes applied but the XML copy could not be saved: {exc}"
+            ) from exc
+
+
 def action(host, name, op, value=None, *, uuid=None):
     uri = store.hosts()[host]
 
@@ -379,7 +394,8 @@ def action(host, name, op, value=None, *, uuid=None):
                 ):
                     raise ValueError("Cannot change VM identity")
                 store.put("backup:" + host + d.UUIDString(), d.XMLDesc(2))
-                c.defineXMLFlags(value, 1)
+                updated = c.defineXMLFlags(value, 1)
+                copy_local_definition(uri, updated)
             elif op == "clone":
                 if d.isActive():
                     raise ValueError("Shut down the source first")
@@ -431,8 +447,7 @@ def action(host, name, op, value=None, *, uuid=None):
                             "Clone exists; identity worker launch failed",
                         )
                         raise
-                    return {"task": task}
-                if custom in (True, "sysprep"):
+                elif custom in (True, "sysprep"):
                     args = [
                         "virt-sysprep",
                         "-c",
@@ -452,6 +467,10 @@ def action(host, name, op, value=None, *, uuid=None):
                         raise RuntimeError(
                             "Clone exists but sysprep failed; keep it stopped"
                         )
+                if not transport.address(uri):
+                    copy_local_definition(uri, c.lookupByName(new))
+                if custom == "agent":
+                    return {"task": task}
             else:
                 raise ValueError("Unknown operation")
 
