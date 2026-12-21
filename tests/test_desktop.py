@@ -767,3 +767,73 @@ def test_browse_qcow_folder(workstation, monkeypatch, tmp_path):
         assert "nvram" not in [row[0] for row in draft.fields["pool"].get_model()]
     finally:
         draft.destroy()
+
+
+def test_host_graphs_and_visibility(workstation, monkeypatch):
+    from rtd_vw import metrics
+
+    w = workstation
+    running = set()
+    monkeypatch.setattr(metrics.HostMonitor, "tick", lambda m: running.add(m.uri))
+    monkeypatch.setattr(metrics.HostMonitor, "stop", lambda m: running.discard(m.uri))
+    for data in w.info.values():
+        data["disk_path"] = "/var/lib/libvirt/images"
+    w.dashboard()
+    assert running == set(w.hosts.values())
+    monitor = w.monitors["local"]
+    gib = 2**30
+    for i in range(40):
+        monitor.sample([i * 3, i * 10], [4 * gib, 16 * gib], [5 * gib, 10 * gib])
+    assert [v for v, _ in monitor.values] == [0.3, 0.25, 0.5]
+    assert all(len(series) == 31 for series in monitor.history)
+    assert monitor.widgets[0][0].get_text() == "30%"
+    w.show_host("local")
+    assert running == {w.hosts["local"]}
+    assert w.monitors["local"] is monitor
+    monitor.sample([0, 0], None, None)
+    assert all(pair[0] is None for pair in monitor.values)
+    w.open_vm("local", "local-id")
+    assert not running
+    w.show_host("local")
+    assert running == {w.hosts["local"]}
+    w.info["local"]["disk_path"] = "/home/alex/Virtual Machines"
+    w.dashboard()
+    assert w.monitors["local"] is not monitor
+    assert w.monitors["local"].path == "/home/alex/Virtual Machines"
+    w.info.pop("local")
+    w.dashboard()
+    assert not running
+
+
+def test_host_stream_receives_and_stops(tmp_path):
+    from rtd_vw import metrics
+    from rtd_vw.widgets import GLib
+
+    monitor = metrics.HostMonitor("qemu:///session", str(tmp_path))
+    panel = monitor.panel(2)
+    loop = GLib.MainLoop()
+
+    def check():
+        if len(monitor.history[0]) >= 2:
+            loop.quit()
+            return False
+        return True
+
+    monitor.tick()
+    process = monitor.process
+    timer = GLib.timeout_add(50, check)
+    deadline = GLib.timeout_add_seconds(6, loop.quit)
+    try:
+        loop.run()
+        assert monitor.process is process and process is not None
+        assert all(value is not None and 0 <= value <= 1 for value, _ in monitor.values)
+        monitor.failed()
+        monitor.tick()
+        assert not monitor.process
+        assert all(value is None for value, _ in monitor.values)
+    finally:
+        monitor.stop()
+        panel.destroy()
+        for source in (timer, deadline):
+            if loop.get_context().find_source_by_id(source):
+                GLib.source_remove(source)

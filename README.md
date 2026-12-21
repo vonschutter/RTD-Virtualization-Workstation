@@ -83,7 +83,9 @@ New drafts use available RTD account settings and one local SSH public key by de
 
 ## Create and deploy templates
 
-![Overview with local and remote hosts, operating system badges and a separate Templates group](docs/desktop.png)
+**Overview** and each [host status page](docs/host-status.png) show one minute of CPU, memory and disk usage, updated every two seconds. Disk usage is for the filesystem holding the default VM disk folder. No additional monitoring software is required.
+
+![Overview with per-host resource graphs and recent machines](docs/desktop.png)
 
 1. Open **☰ → Preferences**. In [Auto Install](docs/preferences.png), set the guest username, password, language, keyboard and time zone. **Keys & Commands** accepts one SSH public key per line, plus separate Bash and PowerShell commands. These defaults apply to new drafts on every host. Profiles keep their own values. New passwords live in the desktop keyring; leave the password fields blank to keep an existing credential. No shared password, keys or commands ship with the application. Do not put secrets in command text.
 2. Open **☰ → [Template Manager](docs/templates.png)**. Choose **Servers** or **Desktops (VDI)**, select a preset and click **Create Template**. For interactive ISO setup with full hardware controls, choose **Custom Template** instead. Names follow the RTD pattern, such as `Template_Ubuntu_Server_LAMP`. VDI presets use the [graphical installer](HELP.md#graphical-desktop-installation) where supported, including Debian GTK with Preseed. The [assistant](docs/new-machine.png) checks the selected host’s ISO store, rechecks the digest, and downloads missing official media. Use **Media Manager** to browse, add or download an ISO. For licensed Windows or SLES media supply a target path or HTTPS URL and SHA-256.

@@ -25,7 +25,7 @@ from . import (
     transport,
     wizard,
 )
-from .metrics import Usage
+from .metrics import HostMonitor, Usage
 from .navigation import ACTIONS, Navigation
 from .widgets import (
     Gdk,
@@ -201,7 +201,11 @@ class Window(Navigation, Gtk.Window):
         self.h = Gtk.Paned()
         self.v = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
         self.pages = Gtk.Notebook(scrollable=True)
+        self.monitors = {}
         self.home = box(True, 12, 22)
+        self.home.connect("map", lambda *_: self.sample_hosts())
+        self.home.connect("unmap", self.stop_monitors)
+        self.connect("destroy", self.stop_monitors)
         self.pages.append_page(scroll(self.home), None)
         self.pages.set_show_tabs(False)
         self.pages.set_show_border(False)
@@ -279,6 +283,7 @@ class Window(Navigation, Gtk.Window):
         self.notice.hide()
         self.rebuild()
         self.refresh()
+        GLib.timeout_add_seconds(2, self.sample_hosts)
         GLib.timeout_add_seconds(8, self.refresh)
         GLib.timeout_add_seconds(3, self.poll)
 
@@ -481,8 +486,35 @@ class Window(Navigation, Gtk.Window):
             self.async_call(lambda: (store.sync(), store.tasks())[1], synced, failed)
         return True
 
+    def sample_hosts(self):
+        if not self.get_visible():
+            return False
+        if self.home.get_mapped():
+            for monitor in self.monitors.values():
+                monitor.tick()
+        return True
+
+    def stop_monitors(self, *_):
+        for monitor in self.monitors.values():
+            monitor.stop()
+
     def host_inventory(self, uri):
         data = services.inventory(uri)
+        # Multiple libvirt pools can share one filesystem. Measure only the
+        # default VM destination, not a sum of possibly duplicated capacities.
+        preferred = resources.preferred_pool(uri, False)
+        pool = preferred or resources.default_disk_pool(data["pools"])
+        data["disk_path"] = next(
+            (
+                p["path"]
+                for p in data["pools"]
+                if p["name"] == pool
+                and resources.disk_pool(p)
+                and p.get("directory")
+                and p.get("path")
+            ),
+            "" if preferred else "/",
+        )
         # Read RTD-Setup metadata once per host per minute, not every UI tick.
         stamp, metadata = self.rtd_cache.get(uri, (0, {}))
         if time.monotonic() - stamp > 60 or not stamp:
@@ -564,7 +596,7 @@ class Window(Navigation, Gtk.Window):
             )
 
         machines.sort(key=recent)
-        # Keep focused controls alive when only the live memory readings change.
+        # Keep controls and sample streams alive across inventory refreshes.
         signature = (
             host,
             tuple(
@@ -576,7 +608,7 @@ class Window(Navigation, Gtk.Window):
                     h,
                     uri,
                     h in self.offline,
-                    (data["memory"], data["cpus"])
+                    (data["memory"], data["cpus"], data.get("disk_path"))
                     if isinstance(data := self.info.get(h), dict)
                     else str(data),
                 )
@@ -584,11 +616,9 @@ class Window(Navigation, Gtk.Window):
             ),
         )
         if signature == getattr(self, "dashboard_signature", None):
-            for h, (info, bar) in self.memory_widgets.items():
-                self.update_memory(self.info[h], info, bar)
             return
         self.dashboard_signature = signature
-        self.memory_widgets = {}
+        previous, self.monitors = self.monitors, {}
         clear(self.home)
         pack(
             self.home,
@@ -620,56 +650,6 @@ class Window(Navigation, Gtk.Window):
         self.highlight_text.set_ellipsize(3)
         self.highlight.add(self.highlight_text)
         pack(self.home, self.highlight)
-        if machines:
-            pack(self.home, label("Machines" if host else "Recent Machines", "heading"))
-            listing = card()
-            for h, v in machines if host else machines[:6]:
-                row = button(
-                    "", lambda h=h, u=v["uuid"]: self.open_vm(h, u), style="flat"
-                )
-                describe(row, f"Open {v['name']} on {h} · {v['state']}")
-                title = label(v["name"], "heading")
-                title.set_ellipsize(3)
-                inner = spread(
-                    pack(
-                        box(True, 3),
-                        pack(
-                            box(),
-                            Gtk.Image.new_from_pixbuf(
-                                icons.guest(v.get("os", "unknown"))
-                            ),
-                            title,
-                        ),
-                        label(
-                            f"{h}   ·   {v['cpu']} vCPU   ·   {v['memory'] / 1024:g} GiB",
-                            "muted",
-                        ),
-                    ),
-                    label(v["state"]),
-                    Gtk.Image.new_from_icon_name(
-                        "go-next-symbolic", Gtk.IconSize.BUTTON
-                    ),
-                )
-                for w in inner.get_children() + inner.get_children()[0].get_children():
-                    if isinstance(w, Gtk.Label):
-                        w.set_selectable(False)
-                row.add(inner)
-                row.get_style_context().add_class("machine-row")
-                pack(listing, row)
-            pack(self.home, listing)
-        elif any(
-            isinstance(self.info.get(h), dict) for h in ([host] if host else self.hosts)
-        ):
-            pack(
-                self.home,
-                card(
-                    label("Create your first virtual machine", "heading"),
-                    detail(
-                        "Choose an operating system and a name. The setup assistant can download and verify the installer for you."
-                    ),
-                    button("Use a Saved Profile…", self.profiles),
-                ),
-            )
         if not host:
             pack(
                 self.home,
@@ -683,20 +663,27 @@ class Window(Navigation, Gtk.Window):
         for h in [host] if host else self.hosts:
             data = self.info.get(h)
             if isinstance(data, dict):
-                info = detail("")
-                bar = Gtk.ProgressBar(tooltip_text="Host memory in use")
-                self.memory_widgets[h] = info, bar
-                self.update_memory(data, info, bar)
+                uri = self.hosts[h]
+                path = data.get("disk_path", "")
+                monitor = previous.get(h)
+                if monitor and (monitor.uri, monitor.path) == (uri, path):
+                    previous.pop(h)
+                else:
+                    monitor = HostMonitor(uri, path)
+                if "disk_path" in data and h not in self.offline:
+                    self.monitors[h] = monitor
+                count = sum(not vm.get("is_template") for vm in data["vms"])
+                summary = detail(f"{count} machine" + ("" if count == 1 else "s"))
                 title = label("Local Computer" if h == "local" else h, "heading")
                 item = card(
                     spread(
                         title,
+                        summary,
                         button("Manage", lambda h=h: self.show_host(h), style="flat"),
                     )
                     if not host
-                    else label(self.hosts[h], "muted"),
-                    info,
-                    bar,
+                    else spread(detail(uri), summary),
+                    monitor.panel(data["cpus"]),
                 )
                 if host:
                     more = menu_button(
@@ -753,6 +740,59 @@ class Window(Navigation, Gtk.Window):
             else:
                 item = card(label("Connecting to " + h + "…"))
             pack(self.home, item)
+        for monitor in previous.values():
+            monitor.stop()
+        self.sample_hosts()
+        if machines:
+            pack(self.home, label("Machines" if host else "Recent Machines", "heading"))
+            listing = card()
+            for h, v in machines if host else machines[:6]:
+                row = button(
+                    "", lambda h=h, u=v["uuid"]: self.open_vm(h, u), style="flat"
+                )
+                describe(row, f"Open {v['name']} on {h} · {v['state']}")
+                title = label(v["name"], "heading")
+                title.set_ellipsize(3)
+                inner = spread(
+                    pack(
+                        box(True, 3),
+                        pack(
+                            box(),
+                            Gtk.Image.new_from_pixbuf(
+                                icons.guest(v.get("os", "unknown"))
+                            ),
+                            title,
+                        ),
+                        label(
+                            f"{h}   ·   {v['cpu']} vCPU   ·   {v['memory'] / 1024:g} GiB",
+                            "muted",
+                        ),
+                    ),
+                    label(v["state"]),
+                    Gtk.Image.new_from_icon_name(
+                        "go-next-symbolic", Gtk.IconSize.BUTTON
+                    ),
+                )
+                for w in inner.get_children() + inner.get_children()[0].get_children():
+                    if isinstance(w, Gtk.Label):
+                        w.set_selectable(False)
+                row.add(inner)
+                row.get_style_context().add_class("machine-row")
+                pack(listing, row)
+            pack(self.home, listing)
+        elif any(
+            isinstance(self.info.get(h), dict) for h in ([host] if host else self.hosts)
+        ):
+            pack(
+                self.home,
+                card(
+                    label("Create your first virtual machine", "heading"),
+                    detail(
+                        "Choose an operating system and a name. The setup assistant can download and verify the installer for you."
+                    ),
+                    button("Use a Saved Profile…", self.profiles),
+                ),
+            )
         self.home.show_all()
         self.update_highlight()
 
@@ -777,14 +817,6 @@ class Window(Navigation, Gtk.Window):
 
     def show_highlight(self):
         self.logs(self.highlight.task_id)
-
-    @staticmethod
-    def update_memory(data, info, bar):
-        ram = data["memory"]
-        info.set_text(
-            f"{sum(not v.get('is_template') for v in data['vms'])} machines   ·   {data['cpus']} CPUs   ·   {data['free'] / 1024:.1f} of {ram / 1024:.1f} GiB free"
-        )
-        bar.set_fraction(max(0, min(1, 1 - data["free"] / max(1, ram))))
 
     def show_host(self, h):
         self.host_view = h

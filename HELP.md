@@ -53,6 +53,18 @@ Neither option targets VM disks or personal preferences. Packages already presen
 
 **Reading the icons:** A computer represents the local host and a server represents another host. Colored badges indicate known operating systems. A folded corner identifies a template. A generic VM badge means the OS could not be identified.
 
+### Read host resource graphs
+
+Choose **Overview** to compare hosts, or select **Local Computer** or a remote host to focus on it. The graphs show the last minute, with a new sample every two seconds. Each graph uses a fixed 0–100% scale.
+
+- **CPU** shows how busy all logical processors were during the previous interval. Allow two samples for the first percentage. Waiting for disk I/O is not counted as CPU work.
+- **Memory** shows used RAM out of total RAM. Linux counts reclaimable memory as available, so filesystem caches do not appear as exhausted RAM.
+- **Disk** shows used space out of total capacity on the filesystem containing the default VM disk folder, not disk transfer speed. Hover to see the path. With no default directory pool, the host root filesystem is shown. If a custom location is unavailable, the graph does not silently substitute another disk.
+
+A dash means no reading, not zero usage. Workstation retries failed connections. Switching to a VM or terminal pauses dashboard sampling; this does not stop VMs or installations.
+
+![Selected host with CPU, memory and disk history](docs/host-status.png)
+
 ## Connect an SSH host
 
 ### Prepare the target
