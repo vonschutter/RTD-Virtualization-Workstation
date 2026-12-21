@@ -1206,7 +1206,7 @@ class Window(Navigation, Gtk.Window):
             pools = {
                 f"{p['name']} · {p['path']}": p["name"]
                 for p in self.info[h]["pools"]
-                if p["active"] and p.get("directory")
+                if resources.disk_pool(p) and p.get("directory")
             }
             locations = sorted(
                 ["Same as source", *pools],

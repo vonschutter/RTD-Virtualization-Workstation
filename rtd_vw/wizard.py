@@ -687,7 +687,12 @@ class Wizard(Gtk.Dialog):
             for key, collection in [("pool", "pools"), ("network", "networks")]:
                 w = self.fields[key]
                 before = self.value(key)
-                choices = [x["name"] for x in data.get(collection, []) if x["active"]]
+                entries = data.get(collection, [])
+                choices = [
+                    x["name"]
+                    for x in entries
+                    if (resources.disk_pool(x) if key == "pool" else x["active"])
+                ]
                 w.remove_all()
                 for choice in choices:
                     w.append_text(choice)
@@ -719,8 +724,7 @@ class Wizard(Gtk.Dialog):
                             self.parent_window.hosts[host],
                             self.value("template_role") != "none",
                         )
-                        if preferred in choices:
-                            before = preferred
+                        before = preferred or resources.default_disk_pool(entries)
                 self.set_value(key, before)
             self.capacity.set_text(
                 "User networking provides outbound access without a host bridge."

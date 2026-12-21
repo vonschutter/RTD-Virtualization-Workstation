@@ -638,10 +638,18 @@ def test_local_host_preferences(workstation, monkeypatch, tmp_path):
     from rtd_vw.widgets import Gtk
 
     w = workstation
-    w.info["local"]["pools"].append(dict(name="home", active=True, free=100 * 2**30))
+    disks = tmp_path / "My VM disks"
+    disks.mkdir()
+    w.info["local"]["pools"].append(
+        dict(
+            name="home", active=True, path=str(disks), directory=True, free=100 * 2**30
+        )
+    )
+    resources.set_preferred_pool(w.hosts["local"], True, "images")
     folders = {
         "VM definitions": tmp_path / "My Definitions",
         "Bootable ISOs": tmp_path / "My DVDs",
+        "VM disk files (.qcow2)": disks,
     }
 
     def change(dialog):
@@ -657,13 +665,8 @@ def test_local_host_preferences(workstation, monkeypatch, tmp_path):
             if isinstance(widget, Gtk.Entry) and name in folders:
                 widget.set_text(str(folders[name]))
             if isinstance(widget, Gtk.ComboBoxText):
-                value = {
-                    "VM disks": "home",
-                    "Template disks": "images",
-                    "Default network": "user",
-                }.get(name)
-                if value:
-                    assert widget.set_active_id(value)
+                assert name == "Default network"
+                assert widget.set_active_id("user")
             if isinstance(widget, Gtk.Container):
                 for child in widget.get_children():
                     fill(child)
@@ -698,13 +701,26 @@ def test_local_host_preferences(workstation, monkeypatch, tmp_path):
 
 
 def test_browse_qcow_folder(workstation, monkeypatch, tmp_path):
-    from rtd_vw import defaults, resources, services, target
-    from rtd_vw.widgets import Gtk
+    from pathlib import Path
+
+    from rtd_vw import defaults, resources, services, target, wizard
+    from rtd_vw.widgets import Gtk, GLib
 
     w = workstation
     path = str(tmp_path / "QCOW disks")
     pool = dict(
-        name="rtd-disks-123", path=path, active=True, directory=True, free=1024**3
+        name="rtd-disks-123", path=path, active=True, directory=True, free=100 * 2**30
+    )
+    items = w.info["local"]["pools"]
+    items[0]["path"] = "/var/lib/libvirt/images"
+    items.insert(
+        0,
+        dict(
+            name="nvram",
+            active=True,
+            directory=True,
+            path="/var/lib/libvirt/qemu/nvram",
+        ),
     )
     calls = []
     monkeypatch.setattr(defaults, "choose_folder", lambda *_: path)
@@ -714,27 +730,40 @@ def test_browse_qcow_folder(workstation, monkeypatch, tmp_path):
         "local_disk_pool",
         lambda uri, folder: calls.append((uri, folder)) or pool["name"],
     )
-    monkeypatch.setattr(services, "inventory", lambda uri: dict(pools=[pool]))
-    monkeypatch.setattr(w, "async_call", lambda work, done, fail: done(work()))
-    dialog = Gtk.Dialog()
-    area = Gtk.Box()
-    dialog.get_content_area().add(area)
-    validate, save = defaults.local_host_tab(area, dialog, w)
-    dialog.show_all()
+    monkeypatch.setattr(services, "inventory", lambda uri: dict(pools=items + [pool]))
+    monkeypatch.setattr(defaults, "message", lambda parent, reason: pytest.fail(reason))
+
+    def descendants(widget):
+        yield widget
+        if isinstance(widget, Gtk.Container):
+            for child in widget.get_children():
+                yield from descendants(child)
+
+    def browse():
+        dialog = next(
+            win
+            for win in Gtk.Window.list_toplevels()
+            if win.get_title() == "Preferences"
+        )
+        widgets = {
+            child.get_accessible().get_name(): child for child in descendants(dialog)
+        }
+        entry = widgets["VM disk files (.qcow2)"]
+        calls.append(entry.get_text())
+        widgets["Browse VM disk files (.qcow2)"].clicked()
+        calls.append(entry.get_text())
+        calls.append(Path(path).exists())
+        dialog.response(1)
+        return False
+
+    GLib.idle_add(browse)
+    w.preferences()
+    assert calls == ["/var/lib/libvirt/images", path, False, (w.hosts["local"], path)]
+    assert Path(path).is_dir()
+    assert resources.preferred_pool(w.hosts["local"], False) == pool["name"]
+    draft = wizard.Wizard(w, "local")
     try:
-        for title in ("VM disks", "Template disks"):
-            button = next(
-                child
-                for row in area.get_children()
-                if isinstance(row, Gtk.Box)
-                for child in row.get_children()
-                if child.get_accessible().get_name() == "Browse " + title
-            )
-            button.clicked()
-        assert calls == [(w.hosts["local"], path)]
-        assert not resources.preferred_pool(w.hosts["local"], False)
-        save(validate())
-        for templates in (True, False):
-            assert resources.preferred_pool(w.hosts["local"], templates) == pool["name"]
+        assert draft.value("pool") == pool["name"]
+        assert "nvram" not in [row[0] for row in draft.fields["pool"].get_model()]
     finally:
-        dialog.destroy()
+        draft.destroy()

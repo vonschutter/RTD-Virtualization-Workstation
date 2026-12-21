@@ -67,7 +67,7 @@ def choose_folder(parent, title, current):
 
 
 def local_host_tab(area, dialog, parent):
-    """Edit a draft; creating a libvirt pool is a separate, explicit operation."""
+    """Use ordinary folder paths here; resolve disk paths to libvirt pools on Save."""
     from . import resources, services, target
 
     uri = parent.hosts["local"]
@@ -75,7 +75,22 @@ def local_host_tab(area, dialog, parent):
     online = isinstance(info, dict) and "local" not in parent.offline
     paths = store.local_paths()
     folders = {}
-    pools = {}
+    available = info["pools"] if online else []
+    preferred = resources.preferred_pool(uri, False)
+    active = {
+        item["name"]: item["path"]
+        for item in available
+        if resources.disk_pool(item)
+        and item.get("directory", True)
+        and item.get("path")
+    }
+    default = resources.default_disk_pool(available)
+    paths["disks"] = (
+        active.get(preferred)
+        or (paths.get("disks") if preferred else None)
+        or active.get(default)
+        or "/var/lib/libvirt/images"
+    )
 
     def folder(key, title):
         field = Gtk.Entry(text=paths[key], width_chars=34)
@@ -87,101 +102,9 @@ def local_host_tab(area, dialog, parent):
             if selected:
                 field.set_text(selected)
 
-        pack(area, spread(label(title), field, button("Browse…", browse)))
-
-    refreshers = {}
-    available = list(info["pools"]) if online else []
-
-    def pool(templates, title):
-        choice = Gtk.ComboBoxText()
-        choice.get_accessible().set_name(title)
-        pools[templates] = choice
-        choice.set_sensitive(online)
-        path = detail("")
-        path.set_ellipsize(3)
-        path.set_max_width_chars(55)
-        locations = {}
-
-        def update(*_):
-            text = locations.get(choice.get_active_id()) or "Use the host default"
-            path.set_text(text)
-            path.set_tooltip_text(text)
-
-        def refresh(name):
-            choice.remove_all()
-            choice.append("", "Automatic")
-            locations.clear()
-            for item in available:
-                if item["active"]:
-                    locations[item["name"]] = item.get("path") or "Managed storage"
-                    name_label = item["name"]
-                    if name_label.startswith("rtd-disks-") and item.get("path"):
-                        name_label = Path(item["path"]).name
-                    choice.append(item["name"], name_label)
-            if name and name not in locations:
-                choice.append(name, name + " (unavailable)")
-            choice.set_active_id(name or "")
-
-        def choose_pool():
-            folder = choose_folder(
-                dialog, title + " · QCOW2 folder", locations.get(choice.get_active_id())
-            )
-            if not folder:
-                return
-            folder = str(Path(folder).resolve())
-            for item in available:
-                if (
-                    item["active"]
-                    and item.get("directory")
-                    and item.get("path") == folder
-                ):
-                    refresh(item["name"])
-                    return
-            access = (
-                " QEMU may need traversal access to this folder and private parent folders you own."
-                if uri.endswith("/system")
-                else ""
-            )
-            if not confirm(
-                dialog,
-                "Register this disk folder?",
-                f"{folder}\n\nLibvirt will manage this folder as a storage pool immediately, even if you cancel Preferences.{access} Existing disks will not be moved or attached.",
-                "Register Folder",
-                False,
-            ):
-                return
-
-            def create():
-                name = target.local_disk_pool(uri, folder)
-                return name, services.inventory(uri)["pools"]
-
-            def created(result):
-                name, items = result
-                available[:] = items
-                if isinstance(parent.info.get("local"), dict):
-                    parent.info["local"]["pools"] = items
-                if dialog.get_visible():
-                    dialog.set_sensitive(True)
-                    for key, update_choices in refreshers.items():
-                        update_choices(
-                            name if key == templates else pools[key].get_active_id()
-                        )
-
-            def failed(reason):
-                if dialog.get_visible():
-                    dialog.set_sensitive(True)
-                    message(dialog, reason)
-
-            dialog.set_sensitive(False)
-            parent.async_call(create, created, failed)
-
-        refreshers[templates] = refresh
-        choice.connect("changed", update)
-        refresh(resources.preferred_pool(uri, templates))
-        change = button("Browse…", choose_pool)
+        change = button("Browse…", browse)
         change.get_accessible().set_name("Browse " + title)
-        change.set_sensitive(online)
-        pack(area, spread(label(title + " · QCOW2"), choice, change), path)
+        pack(area, spread(label(title), field, change))
 
     pack(area, label("Local storage", "heading"))
     folder("definitions", "VM definitions")
@@ -191,6 +114,13 @@ def local_host_tab(area, dialog, parent):
             "Saved YAML profiles and XML copies of local VMs. Libvirt manages the live definitions."
         ),
     )
+    folder("disks", "VM disk files (.qcow2)")
+    pack(
+        area,
+        detail(
+            "Where new local VM disks and clones are stored. Changing this folder does not move existing disks."
+        ),
+    )
     folder("iso", "Bootable ISOs")
     pack(
         area,
@@ -198,9 +128,7 @@ def local_host_tab(area, dialog, parent):
             "Destination for local imports and downloads. The libvirt boot folder is still searched first."
         ),
     )
-    pack(area, label("New machines and templates", "heading"))
-    pool(False, "VM disks")
-    pool(True, "Template disks")
+    pack(area, label("Networking", "heading"))
     network = Gtk.ComboBoxText()
     network.get_accessible().set_name("Default network")
     network.append("auto", "Automatic")
@@ -216,14 +144,49 @@ def local_host_tab(area, dialog, parent):
     )
     network.set_sensitive(online)
     pack(area, spread(label("Default network"), network))
-    pack(
-        area,
-        detail(
-            "Browse to a dedicated disk folder on this computer or another drive. Existing disks stay in place."
-            if online
-            else "Connect Local Computer to change pools and networks."
-        ),
-    )
+    if not online:
+        pack(
+            area,
+            detail("Connect Local Computer to change the disk folder and network."),
+        )
+
+    def register(folder):
+        access = (
+            " QEMU will receive traversal access where needed on private folders you own."
+            if uri.endswith("/system")
+            else ""
+        )
+        if not confirm(
+            dialog,
+            "Use this folder for VM disks?",
+            f"{folder}\n\nWorkstation will create the folder if needed and register it with libvirt.{access} Existing files will not be moved.",
+            "Use Folder",
+            False,
+        ):
+            return
+
+        def create():
+            directory = Path(folder)
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            name = target.local_disk_pool(uri, folder)
+            return name, services.inventory(uri)["pools"]
+
+        def created(result):
+            name, items = result
+            if isinstance(parent.info.get("local"), dict):
+                parent.info["local"]["pools"] = items
+            if dialog.get_visible():
+                dialog.set_sensitive(True)
+                active[name] = folder
+                dialog.response(1)
+
+        def failed(reason):
+            if dialog.get_visible():
+                dialog.set_sensitive(True)
+                message(dialog, reason)
+
+        dialog.set_sensitive(False)
+        parent.async_call(create, created, failed)
 
     def validate():
         selected = {}
@@ -234,21 +197,45 @@ def local_host_tab(area, dialog, parent):
                 raise ValueError(
                     "Choose an absolute folder path or one starting with ~/."
                 )
+            if raw == paths[key]:
+                selected[key] = raw
+                continue
             path = path.resolve()
-            if str(path) != paths[key]:
+            if key != "disks":
                 path.mkdir(mode=0o700, parents=True, exist_ok=True)
                 with tempfile.TemporaryFile(dir=path):
                     pass
             selected[key] = str(path)
+        folder = selected["disks"]
+        if folder != paths["disks"]:
+            if not online:
+                raise ValueError(
+                    "Connect Local Computer before changing its disk folder."
+                )
+            if resources.reserved_disk_path(folder) or any(
+                item.get("path") == folder and item["name"].lower() in {"nvram", "boot"}
+                for item in available
+            ):
+                raise ValueError(
+                    "Choose a disk folder, not the host firmware or installer folder."
+                )
+            if folder in (selected["definitions"], selected["iso"]):
+                raise ValueError("Choose a separate folder for virtual disk files.")
+            if folder not in active.values():
+                register(folder)
+                return None
         return selected
 
     def save(selected):
         store.put("local-paths", selected)
         if online:
-            for templates, choice in pools.items():
-                resources.set_preferred_pool(
-                    uri, templates, choice.get_active_id() or None
+            if selected["disks"] != paths["disks"]:
+                name = next(
+                    name
+                    for name, folder in active.items()
+                    if folder == selected["disks"]
                 )
+                resources.set_preferred_pool(uri, False, name)
             key = network.get_active_id()
             store.put(
                 "local-network",
@@ -427,6 +414,8 @@ def preferences(parent):
                 if any(len(s.encode()) > 24576 for s in scripts.values()):
                     raise ValueError("Keep each command list under 24 KiB.")
                 selected = validate_local()
+                if selected is None:
+                    continue
                 if password:
                     if keyring.get_password("rtd-vw", ref) is not None and not confirm(
                         dialog,

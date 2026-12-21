@@ -181,7 +181,7 @@ def storage_location(parent, owner, host, templates, selected, done):
             "name"
         ]
         for p in info["pools"]
-        if p["active"]
+        if disk_pool(p)
     }
     home = "Create a folder in my home on " + host
     options = sorted(choices, key=lambda title: choices[title] != selected)
@@ -239,6 +239,30 @@ def storage_location(parent, owner, host, templates, selected, done):
     )
 
 
+def reserved_disk_path(path):
+    return path.rstrip("/") in {"/var/lib/libvirt/qemu/nvram", "/var/lib/libvirt/boot"}
+
+
+def disk_pool(item):
+    """Exclude firmware and installer stores from virtual disk destinations."""
+    return (
+        item["active"]
+        and item["name"].lower() not in {"nvram", "boot"}
+        and not reserved_disk_path(item.get("path") or "")
+    )
+
+
+def default_disk_pool(pools):
+    available = [p for p in pools if disk_pool(p)]
+    for item in available:
+        if item.get("path") == "/var/lib/libvirt/images":
+            return item["name"]
+    return next(
+        (p["name"] for p in available if p["name"] == "default"),
+        available[0]["name"] if available else "default",
+    )
+
+
 def pool_key(uri, templates):
     return "pool:" + uri + ":" + ("templates" if templates else "virtual machines")
 
@@ -248,4 +272,7 @@ def set_preferred_pool(uri, templates, name):
 
 
 def preferred_pool(uri, templates):
-    return store.get(pool_key(uri, templates))
+    name = store.get(pool_key(uri, templates))
+    if templates and not name and uri in ("qemu:///system", "qemu:///session"):
+        name = store.get(pool_key(uri, False))
+    return None if name and name.lower() in {"nvram", "boot"} else name

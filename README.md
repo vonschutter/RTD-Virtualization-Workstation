@@ -75,7 +75,7 @@ New drafts use available RTD account settings and one local SSH public key by de
 
 ## Choose media and storage
 
-- **☰ → Preferences → [Local VM Host](docs/local-host.png)** sets the local profile and XML copy folder, ISO destination, VM and template disk pools and default network. Use **Browse** beside either QCOW2 selector to choose a dedicated disk folder, including on another drive. Libvirt still manages live definitions. Existing files are not moved.
+- **☰ → Preferences → [Local VM Host](docs/local-host.png)** sets the local profile and XML copy folder, disk folder, ISO destination and default network. Under **Local storage → VM disk files (.qcow2)**, enter a path or use **Browse** to choose where to store new disks instead of `/var/lib/libvirt/images`. Libvirt still manages live definitions. Existing files are not moved.
 
 - **☰ → [Media Manager](docs/media.png)** lists local or SSH host media. Add ISO copies and verifies a local file on that host. Automatic installation checks the current release checksum against `/var/lib/libvirt/boot`, then the configured local ISO folder, `~/Virtual-DVDs/Downloaded`, the legacy spelling `Donloaded` and the private cache before downloading.
 - New drafts suggest current Ubuntu, Debian, Fedora and openSUSE releases. Use **Release** to choose a different version, including Ubuntu 26.04 LTS. Saved profiles retain their release.

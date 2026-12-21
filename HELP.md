@@ -73,13 +73,13 @@ Neither option targets VM disks or personal preferences. Packages already presen
 
 ### Configure the local VM host
 
-1. Open **☰ → Preferences → Local VM Host**. The disk and network selectors use **Local Computer** even when a remote VM is selected. Connect Local Computer first to populate those lists.
+1. Open **☰ → Preferences → Local VM Host**. Connect **Local Computer** to change its disk folder and network, even when a remote VM is selected.
 2. **VM definitions** is the local folder for **Save Profile**, **Open Profile** and **Export Profile**. It defaults to `~/.local/share/rtd-vw/profiles` unless XDG data storage is customized. The workstation also writes a private `rtd-<UUID>.xml` copy after local creation, cloning or hardware edits. Libvirt manages the active definitions. Editing or deleting a copy does not change the VM. These copies are not disk backups.
-3. **Bootable ISOs** is the destination for local downloads and **Media Manager → Add ISO**. Use **Browse** or type an absolute path or a path starting with `~/`. Save creates missing folders and checks new paths for write access.
-4. Choose **VM disks · QCOW2** and **Template disks · QCOW2** separately. Select an existing pool or click **Browse** to choose or create a dedicated folder on your home partition or another mounted drive. For a new location, select an empty folder or one containing only virtual disk images, then confirm **Register Folder**. Registration is immediate; **Cancel** discards the preference changes but does not remove a registered pool. Existing disks are not moved or attached. Keep external drives mounted at the same path when using their VMs.
+3. Under **Local storage → VM disk files (.qcow2)**, replace `/var/lib/libvirt/images` with a folder such as `~/Virtual Machines/Disks`, or click **Browse** to choose a folder on another drive. Use a dedicated folder, not your whole home directory. Click **Save**, then **Use Folder** if prompted. Workstation creates a missing folder and registers it with libvirt. This is the default for new local disks and clones. Templates use it unless you choose a separate location under **☰ → Storage Locations**. Existing files are not moved; keep external drives mounted at the same path.
+4. **Bootable ISOs** is the destination for local downloads and **Media Manager → Add ISO**. Use **Browse** or type an absolute path or a path starting with `~/`. Save creates missing folders and checks new paths for write access.
 5. Under **Default network**, choose **Automatic**, **User networking** or an active virtual network. Click **Save** and open a new creation wizard. Existing machines, disks and files are not moved. To use a profile from the old folder, choose **Import Profile** and save it again.
 
-![Local VM Host preferences showing folders, storage pools and networking](docs/local-host.png)
+![Local VM Host preferences showing VM definitions, disk files, bootable ISOs and networking](docs/local-host.png)
 
 ### Store machines and templates in your home folder
 
