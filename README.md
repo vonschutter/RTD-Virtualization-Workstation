@@ -63,7 +63,14 @@ The launcher checks the selected Python interpreter, GTK and console bindings be
 
 The launcher also works by absolute path or symlink. It uses the project virtual environment when present, otherwise the system Python 3.11+. The GTK, libvirt and Python dependencies listed in [the packaging script](packaging/build-deb.sh) must be installed. Unlock your system keyring before creating a guest.
 
-On Ubuntu 26.04, you can instead install the Debian package from [dist](dist/) and launch **RTD Virtualization Workstation** from the application menu or run `rtd-workstation` in a terminal.
+On Ubuntu 26.04, you can instead build and install the Debian package from the project directory:
+
+```bash
+sh packaging/build-deb.sh
+sudo apt install ./dist/rtd-vw_0.4.0_all.deb
+```
+
+The build script creates the package locally in `dist/`; the generated package is not included in the repository. Launch **RTD Virtualization Workstation** from the application menu or run `rtd-workstation` in a terminal.
 
 A target needs KVM, a running libvirt QEMU driver, permissions to manage domains and storage, an active directory pool, a reachable network, Python 3.11+, python3-libvirt, virt-install, osinfo-db, xorriso, cpio, GnuPG and gpgv. Official Ubuntu downloads use the target’s Ubuntu archive keyring or the Ubuntu CD signing key installed by this script under `/opt/rtd-virtualization-workstation`. The latter is checked against fingerprint `843938DF228D22F7B3742BC0D94AA3F0EFE21092` and is not added to system trust. For Secure Boot/TPM install suitable OVMF firmware and swtpm. Remote access uses the desktop OpenSSH agent or an SSH config alias; verify and provision known_hosts first. No password prompts or unattended key acceptance. For SSH hosts the same user must be able to run the target tools noninteractively.
 
