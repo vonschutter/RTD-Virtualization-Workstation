@@ -80,6 +80,7 @@ def workstation(tmp_path, monkeypatch):
         ("PROFILES", tmp_path / "profiles"),
     ):
         monkeypatch.setattr(store, attr, path)
+    monkeypatch.setattr(desktop.Window, "inventory_tick", lambda *_, **kw: False)
     monkeypatch.setattr(desktop.Window, "refresh", lambda *_: False)
     monkeypatch.setattr(desktop.Window, "poll", lambda *_: False)
     w = desktop.Window()
@@ -1033,3 +1034,91 @@ def test_server_name_is_independent_of_connection(workstation, monkeypatch, offl
     d = desktop.ConnectionEditor(w, "lab")
     assert d.server_name.get_text() == "isis" and d.address.get_text() == "lab"
     d.destroy()
+
+
+def test_repeated_disconnect_releases_viewers_and_controls(workstation, monkeypatch):
+    import gc
+    import weakref
+    from rtd_vw import console
+
+    w = workstation
+    monkeypatch.setattr(w, "async_call", lambda work, done, fail: done(work()))
+    monkeypatch.setattr(
+        console, "graphics", lambda uri, name, uid: ("spice", uid, (1,))
+    )
+    monkeypatch.setattr(
+        console, "stream", lambda *_: (_ for _ in ()).throw(OSError("offline"))
+    )
+    original = w.info["local"]
+    retained = []
+    for _ in range(100):
+        w.info["local"] = original
+        w.open_vm("local", "local-id", True)
+        page = w.tabs["local", "local-id"]
+        retained.append(weakref.ref(page.viewer))
+        bar = page.controls["console"].get_parent()
+        assert len(bar.get_children()) == 4
+        w.connection(False)
+        assert len(bar.get_children()) == 3
+        w.connection(True)
+    # Let queued native teardown complete before checking weak references.
+    loop = console.GLib.MainLoop()
+    console.GLib.idle_add(loop.quit, priority=console.GLib.PRIORITY_LOW + 1)
+    loop.run()
+    gc.collect()
+    assert not any(ref() is not None for ref in retained)
+
+
+def test_disconnecting_closes_only_selected_host_terminals(workstation, monkeypatch):
+    from rtd_vw import desktop
+
+    w = workstation
+    w.open_vm("local", "local-id")
+    page = w.tabs["local", "local-id"]
+    page.serial.add(desktop.Gtk.Label(label="serial"))
+    terminals = []
+    for name in ("local", "lab"):
+        term = desktop.Gtk.Box()
+        term.ssh_host = name
+        term.ssh_title = name
+        w.add_workspace(term)
+        terminals.append(term)
+    w.host = "local"
+    monkeypatch.setattr(desktop, "confirm", lambda *_: False)
+    w.connection(False)
+    assert page.serial.get_children() and "local" not in w.offline
+    monkeypatch.setattr(desktop, "confirm", lambda *_: True)
+    w.connection(False)
+    assert not page.serial.get_children()
+    assert w.pages.page_num(terminals[0]) == -1
+    assert w.pages.page_num(terminals[1]) >= 0
+
+
+def test_activity_preserves_unchanged_rows_and_selection(workstation):
+    w = workstation
+    w.tasks = [
+        dict(
+            id=i,
+            started=0,
+            updated=1,
+            host="local",
+            label="sample",
+            state="completed",
+            detail="ok",
+        )
+        for i in [3, 2, 1]
+    ]
+    w.render_activity()
+    model = w.log.get_model()
+    writes = []
+    for signal in ("row-deleted", "row-inserted", "row-changed"):
+        model.connect(signal, lambda *_: writes.append(1))
+    w.log.get_selection().select_path(1)
+    w.render_activity()
+    assert not writes
+    w.tasks.insert(0, w.tasks[0] | {"id": 4})
+    w.tasks.pop()
+    w.render_activity()
+    assert [row[0] for row in model] == ["4", "3", "2"]
+    _, it = w.log.get_selection().get_selected()
+    assert model[it][0] == "2"

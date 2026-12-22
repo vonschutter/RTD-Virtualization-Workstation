@@ -89,7 +89,7 @@ A dash means no reading, not zero usage. Workstation retries failed connections.
 4. Choose **Test and Connect** to check access before saving. A failed test leaves the saved connection unchanged. If SSH reports a changed host key, verify the new fingerprint with the host administrator before updating your trusted keys.
 5. Alternatively, choose **Save Offline** to save without contacting the host. Choose **Connect** when it is reachable.
 
-The original alias remains the internal identifier for saved profiles. If you also change the destination, profiles will use the new destination. Earlier tasks retain their original connection. If asked to close open consoles and SSH terminals, finish any shell work first. Closing the views does not shut down VMs.
+The original alias remains the internal identifier for saved profiles. If you also change the destination, profiles will use the new destination. Earlier tasks retain their original connection. If asked to close open consoles and SSH terminals, finish any shell work first. Closing the views does not shut down VMs. **Disconnect** also closes this host’s serial and SSH terminals after confirmation. Save shell work first. Detached jobs continue on the target; reconnect to resume monitoring.
 
 ![Edit Connection with a sample SSH endpoint](docs/edit-connection.png)
 
@@ -152,6 +152,13 @@ The original alias remains the internal identifier for saved profiles. If you al
 5. **Release** suggests the newest published stable version for supported catalogs. Choose another release, such as Ubuntu 26.04 LTS, to stay on that series. Edited values, pinned recipes and saved profiles take priority. If a catalog is unreachable, the picker has built-in suggestions; Activity identifies any previously verified build used offline.
 
 ![Media Manager with boot pool and home directory images](docs/media.png)
+
+### Clean up installation copies
+
+1. On a system connection, finish or abandon the installation and shut down the guest. Keep the DVD attached until all installer stages are complete.
+2. Open **☰ → Media Manager**, select the original host and choose **Clean Up Staged Media…**. Select the guest’s installer or answer copy and choose **Review**.
+3. Check the exact path and guest. **Delete Copy** can eject that copy from the original stopped guest and remove it from the pool. It is not a general disk or ISO deletion tool.
+4. An active worker, different guest, snapshot, saved state or changed file can block cleanup. Check **Activity** and the guest’s storage before trying again. Only copies with ownership receipts from this version are tracked. Do not delete unrecognized files by name.
 
 ### Supply your own media
 
@@ -266,7 +273,7 @@ These are package and installer recipes, not production service configurations. 
 ### Bring in existing RTD accounts
 
 1. Before you save Workstation preferences, new drafts use your local RTD build defaults when available. To reload them later, choose **☰ → Preferences → Auto Install → Load RTD Defaults**. Review the fields before choosing **Save**. This does not edit the RTD file.
-2. The credential label **RTD defaults** refers to your original build password. A Linux password hash is reused directly, not displayed or hashed again. For Windows, choose **Set Password** and save a separate keyring credential. Keep the original file private. If it is removed, select a new credential.
+2. The credential label **RTD defaults** refers to your original build password. A Linux password hash is reused directly, not displayed or hashed again. For Windows, choose **Set Password** and save a separate keyring credential. Use owner-only permissions (0600) on the original defaults file. Workstation ignores passwords and hashes from files accessible to other users; select a new keyring password instead. If it is removed, select a new credential.
 3. Open **Keys & Commands**. Unless RTD disables key copying, the assistant initially selects one local public key, preferring Ed25519 then RSA. **Add Local Public Keys** adds the other supported public keys from your desktop account. No remote or private key files are imported.
 4. Each listed key can authorize a guest login. Remove keys you do not want copied and save. Clear the list and save to opt out. Existing YAML profiles keep their original keys; making a template also makes those keys available to its clones.
 
@@ -321,10 +328,11 @@ Ubuntu GNOME and the default Ubuntu VDI from 24.04 onward use the official Deskt
 
 1. Choose **Deploy Template** on the overview. On **Installed**, check the source name and host, then choose **Deploy**. Check any RTD metadata, then continue. For an ordinary stopped machine, use **Machine Actions → Clone**.
 2. Accept the suggested VM name or enter your own. For example, `Template_Ubuntu_Server_LAMP` becomes `ubuntu-server-lamp-01`. The number increases if needed. Names starting with `template` in any capitalization are reserved. The full copy is created on the source host. Make sure the pool has room for all source disks and any requested growth.
-3. Choose a guest identity policy. **Unchanged** copies in-guest identity. Keep duplicates off shared networks. **Isolated Linux guest-agent boot** personalizes a compatible systemd guest with network links down. **Offline virt-sysprep** needs the appropriate libguestfs tools on the host.
+3. Select a guest identity policy to enable **Deploy**. No option rotates account passwords or removes authorized user keys. **Unchanged** copies in-guest identity. Keep duplicates off shared networks. **Isolated Linux guest-agent boot** personalizes a compatible systemd guest with network links down. **Offline virt-sysprep** needs the appropriate libguestfs tools on the host.
 4. Check **Store disks in**. Keep the source allocation or choose a **T-Shirt size**. CPU and memory follow the preset. The first private managed disk grows only when the requested size is larger. Extra disks are not scaled.
-5. Choose **Deploy** or **Clone**. Check Activity for completion, including personalization. If a later step fails, the clone may already exist. Inspect it before retrying.
-6. Open the new guest from the host list. Verify its hostname, credentials, SSH host keys and network identity before connecting it to a shared network. Expand partitions and filesystems inside the guest to use any extra disk capacity.
+5. Choose **Deploy** or **Clone** and review the credential warning. The copy runs on the target, not in the window. Keep the source shut down until **Activity** confirms completion, including personalization. Do not start it from another manager during copying.
+6. If a clone shows **Setup incomplete**, Workstation blocks normal startup. Inspect the task log and disks. If personalization failed, leave the guest isolated. After checking that the worker has stopped, remove only the failed definition if appropriate, retaining its disks, and retry with a fresh name. Do not manually clear the safety marker.
+7. Open the new guest from the host list. Verify its hostname, credentials, SSH host keys and network identity before connecting it to a shared network. Expand partitions and filesystems inside the guest to use any extra disk capacity.
 
 ![Deployment dialog with identity policy and size selection](docs/deployment.png)
 
@@ -338,6 +346,16 @@ Ubuntu GNOME and the default Ubuntu VDI from 24.04 onward use the official Deskt
 4. Choose the window icon to detach the display. Move it to another monitor or return it to the main window using the same control. Use **F11** outside guest focus for full screen.
 5. Choose **Serial Terminal** for a guest serial console. A blank terminal can mean that the guest has no serial console or login service configured. Use the display connection button to return to graphics.
 6. If the connection drops, **Console Options → Reconnect Automatically** retries with increasing delays up to 30 seconds. **Reconnect** retries immediately. Closing the view stops retries without stopping the VM.
+
+### Take over a remote SPICE console
+
+1. Open the guest’s **Console**. On **Console already in use** or **Reconnect paused**, choose **Take Over Console…** next to **Reconnect** or under **Console Options**. Check the VM and host before confirming. Cancel leaves the first viewer connected.
+2. Confirm **Take Over Console** to move the display here. The other viewer shows **Console moved** and pauses automatic reconnect. Its redirected USB devices disconnect; do not interrupt active storage transfers. The VM keeps running, and the same guest desktop stays signed in.
+3. **Reconnect** is different: it only tries to connect normally and never forces a transfer. To release the first console yourself, use **Views → Close View** on the first workstation. Switching to Overview or minimizing the window does not release it.
+
+Both RTD viewers must support takeover and use the same SSH account, libvirt scope and guest UUID. This does not terminate unrelated SSH sessions or control VNC or third-party viewers. If **No compatible viewer found** appears, RTD has not taken control. If the first viewer is already closed, choose **Reconnect**. Otherwise, on the older workstation choose **Views → Close View** or exit RTD. If the older version has **Console Options → Reconnect Automatically**, turning that off there also prevents it from reclaiming the display. Restart both clients with the updated application for future handoffs. No workstation package is needed on the virtualization host.
+
+**Reconnect paused**: older viewers and other console applications may retake the display automatically. If the connection drops repeatedly soon after opening, Workstation pauses retries rather than competing for the display. Close other viewers, check the host connection and choose **Reconnect**. A single dropped connection still retries automatically when enabled.
 
 ### Match the guest resolution to the console
 
@@ -437,7 +455,7 @@ Shut down the guest, verify the host and back up the definition and important da
 
 1. Press **F8** or choose **Activity**. Match the task label, host and time. Select the task to inspect its event history. For a running standalone download, choose **Show details**.
 2. Distinguish an accepted submission from a completed installation. Target work runs separately from the desktop. Closing a view or restarting the workstation does not cancel an installation.
-3. If submission is **unconfirmed**, do not immediately submit again. Reconnect the host, refresh with **F5**, inspect Activity and check the target inventory for a matching domain. The worker may already be running.
+3. If submission is **unconfirmed**, do not immediately submit again. Reconnect the host, refresh with **F5**, inspect Activity and check the target inventory for a matching domain. The worker may already be running. A silent installer with an active worker is not considered abandoned. A missing journal or stopped worker with no final result can become unconfirmed after two minutes. F5 also resets retry delays. No job is automatically resubmitted.
 4. If verification times out, open the console. Check for installer prompts, a missing guest agent, network failures or a failed post-install command. A guest may already be installed even though verification failed.
 5. If a clone or install fails, inspect the domain, storage volumes and attached CDs before retrying. Failed jobs can leave partial disks or sensitive staged answer media. Do not delete files based only on their names.
 6. Use **Activity → Export** to save the task history as JSON. Review it for private host names, paths and other details before sharing it. **Acknowledge Alerts** is not a retry or repair action.
@@ -497,4 +515,5 @@ Use `rtd-vw` with the Debian package. From a checkout replace it with `./rtd-wor
 4. Inspect the ISO cache: `rtd-vw iso list --host lab`
 5. Validate a profile without deploying it: `rtd-vw profile validate examples/interactive.yaml`
 6. Inspect recent work: `rtd-vw task list` and `rtd-vw task logs 1`
-7. Display the available operations and flags: `rtd-vw --help` or `rtd-vw vm clone --help`
+7. Clone a stopped compatible Linux template: `rtd-vw vm clone Template_Ubuntu_Server --name lab-01 --guest-identity`. Choose exactly one of `--guest-identity`, `--sysprep` or `--keep-identity`. The last option preserves duplicate identities. Follow the returned task ID until completion.
+8. Display the available operations and flags: `rtd-vw --help` or `rtd-vw vm clone --help`

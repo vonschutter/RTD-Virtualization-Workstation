@@ -134,8 +134,8 @@ legacy_files() {
         {AGENTS,ARCHITECTURE,CONFIGURATION_SCHEMA,GNOME_UX_PLAN,HELP,IMPLEMENTATION_PLAN,README,REQUIREMENTS,RTD_INTEGRATION,SUPPORTED_OPERATING_SYSTEMS,TESTING}.md \
         packaging/{build-deb.sh,prerequisites.sh,ubuntu-cd.asc} tools/index.py image/README/1797540654759.png \
         docs/{account,console,debian-graphical,deployment,desktop,edit-connection,help,host-status,install-progress,local-host,machine,media,new-machine,overview,preferences,remote-console,resources,review,sizes,templates}.png \
-        examples/{debian-lab,interactive,server-template,ubuntu-dev}.yaml tests/test_{console,core,desktop,install,presets,unattended}.py \
-        rtd_vw/{__init__,__main__,answers,cli,console,defaults,desktop,hardware,help_viewer,icons,legacy,media,metrics,navigation,presets,profile,providers,resources,rtd,services,store,target,templates,transport,widgets,wizard}.py \
+        examples/{debian-lab,interactive,server-template,ubuntu-dev}.yaml tests/test_{console,core,desktop,hardening,install,presets,unattended}.py \
+        rtd_vw/{__init__,__main__,answers,background,cli,cloning,console,defaults,desktop,hardware,help_viewer,icons,inventory,legacy,media,metrics,navigation,presets,profile,providers,resources,rtd,services,store,target,templates,transport,widgets,wizard}.py \
         rtd_vw/ssh-strict rtd_vw/workstation.css
 }
 

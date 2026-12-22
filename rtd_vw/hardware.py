@@ -2,6 +2,7 @@
 
 import xml.etree.ElementTree as ET
 
+from .cloning import memory_mib, resize
 from .widgets import (
     Gtk,
     box,
@@ -15,38 +16,6 @@ from .widgets import (
     pack,
     scroll,
 )
-
-
-def memory_mib(root):
-    node = root.find("memory")
-    if node is None:
-        raise ValueError("Missing memory size")
-    unit = node.get("unit", "KiB").lower()
-    scales = {"b": 1, "bytes": 1}
-    for power, prefix in enumerate("kmgtpe", 1):
-        scales[prefix] = scales[prefix + "ib"] = 1024**power
-        scales[prefix + "b"] = 1000**power
-    if unit not in scales:
-        raise ValueError("Unknown memory unit")
-    return int(node.text) * scales[unit] // 2**20
-
-
-def resize(root, cpu, ram):
-    if not 1 <= cpu <= 512 or not 128 <= ram <= 4194304:
-        raise ValueError("Invalid CPU or memory size")
-    if cpu != int(root.findtext("vcpu")):
-        if root.find("vcpus") is not None or root.find("cpu/numa") is not None:
-            raise ValueError("Explicit vCPU or NUMA layout: edit XML instead")
-        root.find("vcpu").text = str(cpu)
-        root.find("vcpu").attrib.pop("current", None)
-        topology = root.find("cpu/topology")
-        if topology is not None:
-            topology.attrib.clear()
-            topology.attrib.update(sockets="1", cores=str(cpu), threads="1")
-    if ram != memory_mib(root):
-        for node in root.findall("memory") + root.findall("currentMemory"):
-            node.set("unit", "MiB")
-            node.text = str(ram)
 
 
 def title(device):

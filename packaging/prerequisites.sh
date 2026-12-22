@@ -23,7 +23,7 @@ select_packages() {
             manager=apt-get
             packages+=(python3 python3-gi python3-gi-cairo python3-libvirt python3-keyring
                 python3-secretstorage python3-yaml python3-pydantic gir1.2-gtk-3.0
-                gir1.2-gtk-vnc-2.0 gir1.2-spiceclientgtk-3.0 gir1.2-vte-2.91
+                gir1.2-gtk-vnc-2.0 gir1.2-libvirt-glib-1.0 gir1.2-spiceclientgtk-3.0 gir1.2-vte-2.91
                 gstreamer1.0-plugins-good openssh-client libvirt-clients
                 libvirt-daemon-system qemu-system-x86 qemu-system-gui qemu-utils
                 guestfs-tools ovmf swtpm-tools gpg gpgv tzdata)
@@ -32,7 +32,7 @@ select_packages() {
             manager=dnf
             packages+=(python3 python3-gobject python3-cairo python3-libvirt python3-keyring
                 'python3dist(secretstorage)' 'python3dist(pyyaml)' python3-pydantic
-                gtk3 gtk-vnc2 spice-gtk3 vte291 gstreamer1-plugins-good
+                gtk3 gtk-vnc2 libvirt-glib spice-gtk3 vte291 gstreamer1-plugins-good
                 openssh-clients libvirt-client libvirt-daemon-kvm libvirt-daemon-config-network
                 qemu-kvm qemu-img qemu-ui-spice-core qemu-char-spice qemu-audio-spice
                 qemu-device-usb-redirect qemu-device-display-virtio-vga virt-install guestfs-tools edk2-ovmf
@@ -43,7 +43,7 @@ select_packages() {
             packages+=(python3 python3-gobject python3-gobject-cairo python3-pycairo
                 python3-libvirt-python python3-keyring python3-SecretStorage python3-PyYAML
                 python3-pydantic typelib-1_0-Gtk-3_0 typelib-1_0-GtkVnc-2_0
-                typelib-1_0-SpiceClientGtk-3_0 typelib-1_0-Vte-2_91
+                typelib-1_0-LibvirtGLib-1_0 typelib-1_0-SpiceClientGtk-3_0 typelib-1_0-Vte-2_91
                 gstreamer-plugins-good openssh-clients libvirt-client libvirt-daemon-qemu
                 libvirt-daemon-config-network qemu-x86 qemu-tools qemu-spice qemu-audio-spice qemu-chardev-spice
                 qemu-hw-usb-redirect qemu-hw-display-virtio-vga virt-install guestfs-tools qemu-ovmf-x86_64 gpg2 timezone)

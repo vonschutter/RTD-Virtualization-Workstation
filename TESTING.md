@@ -10,6 +10,18 @@ With system Python dependencies and pytest available, run `python3 -m pytest -q`
 
 Installer tests use temporary `DESTDIR` trees for current and legacy removal, standalone purge, repeat runs and preservation of unrelated files. Mock Debian and RPM tools verify package tracking and dependency refusal without removing host packages.
 
+## Hardening and performance checks
+
+- The isolated GTK disconnect test repeatedly opens a simulated SPICE display, disconnects the host and reconnects without closing the VM workspace. After 100 cycles the toolbar returned to its original child count each time and no old viewer weak references survived cleanup. This tests object retention, not a long-running process RSS ceiling.
+- With a private session daemon, diskless KVM guests and the native GLib event integration, tested the initial connection plus nine rapid reconnects per protocol (SPICE and VNC). Both reached display readiness every time. The event subscriber observed guest shutdown; the private host had no running domains afterward. Do not iterate the default GLib context on a separate libvirt thread.
+- An isolated session worker performed a real detached clone from a stopped disposable QCOW2 source, resized the copy and cleared its pending marker. Tested staged-volume cleanup against the private daemon with the system endpoint substituted: the stopped guest’s CD was ejected, the copy deleted and the original preserved. No production system pool was changed.
+- A synthetic 200-task GTK callback benchmark previously took 14.18 ms median with 900-line histories and Activity hidden. Using last-event summaries, the hidden callback measured 0.045 ms and an unchanged visible list 0.163 ms after warm-up on this workstation. These are callback timings, not end-to-end latency or older-hardware results.
+- [Hardening tests](tests/test_hardening.py) cover credential permissions, UUID mismatches, database migration, partial journals, unchanged writes, slow hosts, abandoned jobs, per-VM invalidation, clone isolation and refusal to delete media still in use. The full physical host matrix, multi-hour soak and fresh unattended installations are separate qualification work.
+
+## Competing remote SPICE viewers
+
+Using a disposable diskless KVM guest, isolated session daemon and pinned loopback SSH server, reproduced two viewers repeatedly replacing each other. Verified that the second updated viewer reports a busy console without disconnecting the first, that closing the first enables a manual handoff and that terminating one SSH bridge still triggers automatic recovery. Repeated with a simulated older viewer without the reservation; retries paused and manual reconnect succeeded after closing the older viewer. Tested confirmed takeover in both directions with two updated viewers on a separate disposable guest. Cancel left the original viewer connected. In each direction the displaced viewer paused and the guest remained active. After a later forced SSH interruption, only the current viewer reconnected. Automated tests also reject a mismatched libvirt scope and verify that no automatic retry replays the takeover. No production console was opened or disconnected.
+
 ## Media and home storage
 
 Enumerated the boot pool and home ISO folders on local and SSH targets without changing directory permissions. Confirmed that the signed Ubuntu 26.04 catalog selected the existing 26.04.1 Desktop ISO without downloading it. The Media Manager screenshot uses sample data. In an isolated session daemon, registered two home pools, defined a disposable template with a QCOW2 disk, and verified that a full clone landed in the other pool. System-mode ACL commands are tested with a mock, not by modifying a user's home permissions.

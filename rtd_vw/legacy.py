@@ -13,7 +13,7 @@ REFERENCE = "rtd://build-defaults"
 LABEL = "RTD defaults"
 
 
-def read_user_file(path):
+def read_user_file(path, *, defaults=False):
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as stream:
@@ -25,7 +25,16 @@ def read_user_file(path):
             ):
                 return ""
             data = stream.read(65537)
-            return data.decode() if len(data) <= 65536 else ""
+            text = data.decode() if len(data) <= 65536 else ""
+            # Check permissions on the same descriptor we read. Public keys may
+            # be shared, but never import a group/world-readable guest secret.
+            if defaults and info.st_mode & 0o077:
+                text = "\n".join(
+                    line
+                    for line in text.splitlines()
+                    if not line.startswith("Preference_InitialUserPassword=")
+                )
+            return text
     except (OSError, ValueError):
         return ""
 
@@ -51,7 +60,7 @@ def preferences():
         for field, name in fields.items()
         if os.environ.get(name)
     }
-    for line in read_user_file(path).splitlines():
+    for line in read_user_file(path, defaults=True).splitlines():
         key, sep, value = line.partition("=")
         if (
             sep
@@ -69,7 +78,9 @@ class CryptHash(str):
 def password():
     value = preferences().get("InitialUserPassword", "")
     if not value or value.startswith("*") or value.startswith("!"):
-        raise ValueError("No RTD password available. Choose Set Password.")
+        raise ValueError(
+            "No private RTD password available. Check defaults file permissions (0600) or choose Set Password."
+        )
     if value.startswith("$"):
         if not re.fullmatch(r"\$(?:[56]|y)\$[./a-zA-Z0-9=$]{8,240}", value):
             raise ValueError("Unsupported RTD password hash. Choose Set Password.")

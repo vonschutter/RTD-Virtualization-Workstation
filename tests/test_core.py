@@ -264,6 +264,7 @@ def test_identity_and_state_rechecked_at_dispatch():
     domain = connection.lookupByUUIDString.return_value
     domain.UUIDString.return_value = "different"
     domain.name.return_value = "vm"
+    domain.XMLDesc.return_value = "<domain/>"
     with pytest.raises(ValueError, match="identity"):
         services.domain(connection, "vm", "original", "off")
     domain.UUIDString.return_value = "original"
@@ -298,7 +299,11 @@ def test_unconfirmed_launch_reconciles_without_resubmitting(isolated, monkeypatc
         services.submit(guest(), download=True)
     assert store.tasks()[0]["state"] == "unconfirmed"
     monkeypatch.setattr(
-        transport, "events", lambda *_: [[100, "running", "Downloading"]]
+        transport,
+        "event_batch",
+        lambda _, jobs: {
+            job: [0, 32, [[100, "running", "Downloading"]], True, 0] for job in jobs
+        },
     )
     store.sync()
     assert store.tasks()[0]["state"] == "running"
@@ -487,7 +492,7 @@ def test_install_private_cache_and_failed_staging(isolated, monkeypatch):
     monkeypatch.setattr(missing, "get_error_code", lambda: libvirt.VIR_ERR_NO_DOMAIN)
     conn.lookupByName.side_effect = missing
     monkeypatch.setattr(target.libvirt, "open", lambda uri: conn)
-    monkeypatch.setattr(target, "upload", lambda *_: volume)
+    monkeypatch.setattr(target, "stage_media", lambda *_: volume)
     volume.path.return_value = "/pool/staged.iso"
     seen = []
 
@@ -504,6 +509,7 @@ def test_install_private_cache_and_failed_staging(isolated, monkeypatch):
 
     def acquire(*args):
         assert len(seen) == 1
+        (isolated / "verified.iso").touch()
         return isolated / "verified.iso"
 
     monkeypatch.setattr(target, "run", run)

@@ -10,6 +10,7 @@ from .widgets import (
     button,
     choose,
     combo,
+    confirm,
     detail,
     form,
     label,
@@ -102,6 +103,9 @@ class Manager(Gtk.Dialog):
                 self.download,
             ),
         )
+        self.cleanup = button("Clean Up Staged Media…", self.clean_media)
+        self.cleanup.set_no_show_all(True)
+        pack(area, self.cleanup)
         self.model = Gtk.ListStore(str, str, str, str)
         self.tree = Gtk.TreeView(model=self.model, search_column=0)
         for i, title in enumerate(["Image", "Location", "Size"]):
@@ -151,6 +155,7 @@ class Manager(Gtk.Dialog):
         for w in (
             self.tree,
             self.refresh,
+            self.cleanup,
             self.add_iso,
             self.download,
             self.use,
@@ -161,7 +166,13 @@ class Manager(Gtk.Dialog):
         def finish(value, failed=False):
             if generation != self.generation:
                 return
-            for w in (self.tree, self.refresh, self.add_iso, self.download):
+            for w in (
+                self.tree,
+                self.refresh,
+                self.cleanup,
+                self.add_iso,
+                self.download,
+            ):
                 w.set_sensitive(True)
             self.host.set_sensitive(self.picker is None)
             self.selection(self.tree.get_selection())
@@ -176,6 +187,11 @@ class Manager(Gtk.Dialog):
         self.model.clear()
         self.selection(self.tree.get_selection())
         host = read(self.host)
+        self.cleanup.set_visible(
+            not self.picker
+            and bool(host)
+            and self.owner.hosts[host].endswith("/system")
+        )
         if not host:
             self.status.set_text("Connect a host to manage its installation media.")
             self.add_iso.set_sensitive(False)
@@ -201,6 +217,41 @@ class Manager(Gtk.Dialog):
 
         self.work(
             "Looking for installation media…", lambda: transport.media(uri), loaded
+        )
+
+    def clean_media(self):
+        uri = self.owner.hosts[read(self.host)]
+
+        def choose_copy(rows):
+            if not rows:
+                self.status.set_text("No tracked installation copies on this host.")
+                return
+            choices = {
+                f"{r['guest']} · {r['token'].split('-')[-1]} · {r['size'] / 2**30:.2f} GiB · {r['token'][:12]}": r
+                for r in rows
+            }
+            result = form(
+                self, "Staged installation copies", [("Copy", list(choices))], "Review"
+            )
+            if not result:
+                return
+            row = choices[result[0]]
+            if confirm(
+                self,
+                "Eject and delete this installation copy?",
+                f"{row['path']}\nOnly continue if installation is finished or abandoned. This may eject the CD from the stopped guest {row['guest']}. Original media and VM disks are kept.",
+                "Delete Copy",
+            ):
+                self.work(
+                    "Checking attachments…",
+                    lambda: transport.target_call(uri, "staged_media", row["token"]),
+                    lambda _: self.status.set_text("Installation copy removed."),
+                )
+
+        self.work(
+            "Finding staged media…",
+            lambda: transport.target_call(uri, "staged_media"),
+            choose_copy,
         )
 
     def add_image(self):

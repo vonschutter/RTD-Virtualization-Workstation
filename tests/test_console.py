@@ -63,7 +63,7 @@ def test_console_retry_lifecycle(monkeypatch, protocol):
 
     attempts = []
 
-    def failed(uri, uid, children):
+    def failed(uri, uid, children, cancelled):
         attempts.append((uri, uid))
         raise OSError("isolated test")
 
@@ -197,3 +197,261 @@ def test_spice_sends_viewport_resolution_on_agent_connect_and_resize(monkeypatch
         assert not d.resize_timer
     finally:
         win.destroy()
+
+
+def test_local_graphics_does_not_wait_for_libvirt(monkeypatch):
+    from unittest.mock import Mock
+    from rtd_vw import console
+
+    pending = []
+    conn = Mock()
+    monkeypatch.setattr(
+        console.background.graphics, "submit", lambda fn: pending.append(fn) or True
+    )
+    monkeypatch.setattr(console.transport, "connect", lambda _: conn)
+    fd = console.stream("qemu:///session", "id", [])
+    conn.lookupByUUIDString.assert_not_called()
+    os.close(fd)  # A stale viewer can disappear before the worker gets a turn.
+    pending.pop()()
+    conn.lookupByUUIDString.assert_called_once_with("id")
+    graphics = conn.lookupByUUIDString.return_value.openGraphics
+    graphics.assert_called_once()
+    with pytest.raises(OSError):
+        os.fstat(graphics.call_args.args[1])
+    conn.close.assert_called_once()
+
+
+def test_remote_spice_lease_blocks_only_a_second_main_channel():
+    """Exercise the SSH payload against an isolated driver, never a user's VM."""
+    import socket
+    import subprocess
+    import sys
+    import uuid
+
+    from rtd_vw.console import BRIDGE
+
+    uid = str(uuid.uuid4())
+    cmd = [sys.executable, "-P", "-c", BRIDGE, uid, "test:///default"]
+
+    def attempt(role):
+        return subprocess.run([*cmd, role], capture_output=True, timeout=5).returncode
+
+    with socket.socket(socket.AF_UNIX) as lease:
+        lease.bind(f"\0rtd-vw.spice.{os.getuid()}.{uid}")
+        assert attempt("spice-main") == 75
+        # The test UUID doesn't exist, but these must reach libvirt, not the lease.
+        assert attempt("channel") == 1
+    assert attempt("spice-main") == 1
+    # Without a lease, takeover must stop before contacting libvirt.
+    assert attempt("spice-takeover") == 78
+
+
+@pytest.mark.skipif(
+    not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")),
+    reason="GTK display needed",
+)
+def test_remote_busy_shows_reconnect_without_retry_loop(monkeypatch):
+    import sys
+    from rtd_vw import console
+
+    roles = []
+
+    def competing(uri, script, uid, scope, role):
+        roles.append(role)
+        return [sys.executable, "-P", "-c", "raise SystemExit(75)"]
+
+    monkeypatch.setattr(console.transport, "python", competing)
+    viewer = console.Display("qemu+ssh://lab/session", "lab-id", "spice")
+    loop = console.GLib.MainLoop()
+    try:
+        viewer.status.connect(
+            "notify::label", lambda *_: loop.quit() if viewer.paused else None
+        )
+        timeout = console.GLib.timeout_add_seconds(3, loop.quit)
+        loop.run()
+        assert viewer.paused and not viewer.timer and not viewer.watchdog
+        console.GLib.source_remove(timeout)
+        assert viewer.problem.get_visible()
+        assert roles == ["spice-main"]
+        assert viewer.status.get_text() == "Console already in use"
+        assert (
+            viewer.takeover_item.get_sensitive()
+            and viewer.takeover_button.get_visible()
+        )
+    finally:
+        viewer.destroy()
+        viewer.options.destroy()
+        viewer.status.destroy()
+
+
+@pytest.mark.skipif(
+    not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")),
+    reason="GTK display needed",
+)
+def test_spice_retry_storm_pauses_but_stable_sessions_recover(monkeypatch):
+    from rtd_vw import console
+
+    monkeypatch.setattr(console.Display, "spice", lambda self: None)
+    viewer = console.Display("qemu:///session", "lab-id", "spice")
+    try:
+        viewer.ready()
+        viewer.lost()
+        assert viewer.timer and viewer.attempt == 1
+        console.GLib.source_remove(viewer.timer)
+        viewer.start()
+        viewer.ready()
+        viewer.lost()
+        viewer.lost()
+        assert viewer.paused and not viewer.timer and viewer.problem.get_visible()
+        assert viewer.takeover_item is None and not viewer.takeover_button.get_visible()
+        viewer.restart()
+        assert viewer.last_drop is None and not viewer.problem.get_visible()
+        viewer.ready()
+        viewer.attempt = 5
+        viewer.established -= 60
+        viewer.lost()
+        assert not viewer.paused and viewer.timer and viewer.attempt == 1
+    finally:
+        viewer.destroy()
+        viewer.options.destroy()
+        viewer.status.destroy()
+
+
+def test_spice_bridge_handoff_is_guest_scoped_and_explicit():
+    """Run the actual bridge on real Unix sockets, with a fake graphics backend."""
+    from contextlib import ExitStack
+    import select
+    import subprocess
+    import sys
+    import uuid
+
+    from rtd_vw.console import BRIDGE
+
+    guest = str(uuid.uuid4())
+    stub = """
+import socket, sys, types
+client, server = socket.socketpair()
+server.sendall(b'ready')
+dom = types.SimpleNamespace(openGraphicsFD=lambda *_: client.detach())
+conn = types.SimpleNamespace(lookupByUUIDString=lambda _: dom)
+sys.modules['libvirt'] = types.SimpleNamespace(open=lambda _: conn,
+    VIR_DOMAIN_OPEN_GRAPHICS_SKIPAUTH=1)
+"""
+    with ExitStack() as stack:
+
+        def launch(role, scope="qemu:///session"):
+            proc = stack.enter_context(
+                subprocess.Popen(
+                    [sys.executable, "-P", "-c", stub + BRIDGE, guest, scope, role],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+            )
+            stack.callback(proc.kill)
+            assert select.select([proc.stdout], [], [], 5)[0]
+            return proc
+
+        first = launch("spice-main")
+        assert first.stdout.read(5) == b"ready"
+        assert launch("spice-main").wait(timeout=3) == 75
+        assert launch("spice-takeover", "qemu:///system").wait(timeout=3) == 77
+        assert first.poll() is None
+        second = launch("spice-takeover")
+        assert second.stdout.read(5) == b"ready"
+        assert first.wait(timeout=3) == 76
+        assert launch("spice-main").wait(timeout=3) == 75
+        assert second.poll() is None
+
+
+@pytest.mark.skipif(
+    not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")),
+    reason="GTK display needed",
+)
+def test_takeover_is_confirmed_once_not_replayed_on_retry(monkeypatch):
+    from rtd_vw import console, widgets
+
+    pending = []
+
+    def connect(viewer):
+        viewer.fd()
+
+    def stream(uri, uuid, children, token, callback, *, takeover):
+        pending.append((takeover, callback))
+        return -1
+
+    monkeypatch.setattr(console.Display, "spice", connect)
+    monkeypatch.setattr(console, "stream", stream)
+    viewer = console.Display("qemu+ssh://lab/session", "test-id", "spice")
+    try:
+        assert not pending[0][0]
+        pending[0][1](75)
+        assert viewer.paused and viewer.takeover_button.get_visible()
+        monkeypatch.setattr(widgets, "confirm", lambda *_: False)
+        viewer.takeover_button.clicked()
+        assert viewer.paused and len(pending) == 1
+        monkeypatch.setattr(widgets, "confirm", lambda *_: True)
+        viewer.takeover_button.clicked()
+        assert pending[1][0] and not viewer.paused
+        pending[0][1](76)  # A late callback from the previous bridge.
+        assert not viewer.paused
+        viewer.start()
+        assert not pending[2][0]
+        pending[2][1](76)
+        assert (
+            viewer.paused
+            and not viewer.timer
+            and not viewer.takeover_button.get_visible()
+        )
+        assert viewer.status.get_text() == "Console moved"
+    finally:
+        viewer.destroy()
+        viewer.options.destroy()
+        viewer.status.destroy()
+
+
+@pytest.mark.skipif(
+    not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")),
+    reason="GTK display needed",
+)
+def test_remote_repeated_disconnect_offers_takeover_but_refuses_legacy_loop(
+    monkeypatch,
+):
+    from rtd_vw import console, widgets
+
+    pending = []
+
+    def stream(uri, uuid, children, token, callback, *, takeover):
+        pending.append((takeover, callback))
+        return -1
+
+    monkeypatch.setattr(console.Display, "spice", lambda viewer: viewer.fd())
+    monkeypatch.setattr(console, "stream", stream)
+    monkeypatch.setattr(widgets, "confirm", lambda *_: True)
+    viewer = console.Display("qemu+ssh://lab/session", "test-id", "spice")
+    try:
+        assert not viewer.takeover_item.get_sensitive()
+        viewer.ready()
+        viewer.lost()
+        console.GLib.source_remove(viewer.timer)
+        viewer.start()
+        viewer.ready()
+        viewer.lost()
+        assert viewer.status.get_text() == "Reconnect paused"
+        assert viewer.takeover_button.get_visible()
+        assert viewer.takeover_item.get_sensitive()
+        assert viewer.takeover_item in viewer.options.get_popup().get_children()
+        viewer.takeover_item.activate()
+        assert [flag for flag, _ in pending] == [False, False, True]
+        viewer.lost()
+        assert viewer.paused and not viewer.timer
+        pending[-1][1](78)
+        assert viewer.status.get_text() == "No compatible viewer found"
+        assert "Views → Close View" in viewer.explanation.get_text()
+        assert not viewer.timer and not viewer.takeover_item.get_sensitive()
+        viewer.restart()
+        assert not pending[-1][0]
+    finally:
+        viewer.destroy()
+        viewer.options.destroy()
+        viewer.status.destroy()

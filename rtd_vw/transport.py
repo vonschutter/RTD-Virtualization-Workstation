@@ -88,8 +88,8 @@ def ssh(uri):
 
 def python(uri, code, *args):
     if address(uri):
-        return ssh(uri) + [shlex.join(["python3", "-c", code, *args])]
-    return [sys.executable, "-c", code, *args]
+        return ssh(uri) + [shlex.join(["python3", "-P", "-c", code, *args])]
+    return [sys.executable, "-P", "-c", code, *args]
 
 
 # Fork on the target only after receiving the complete request. Close all SSH
@@ -110,15 +110,18 @@ if os.fork():os._exit(0)
 os.setsid()
 with open(os.devnull,'r+') as null:
     for fd in range(3):os.dup2(null.fileno(),fd)
-scope['worker'](plan)
+scope['worker'](plan, scope.get('clone_job'))
 """
 
 
 def launch(uri, plan):
     plan["uri"] = target_uri(uri)
+    source = Path(target.__file__).read_text()
+    if plan.get("clone"):
+        source += "\n" + Path(__file__).with_name("cloning.py").read_text()
     result = subprocess.run(
         python(uri, BOOTSTRAP),
-        input=json.dumps([Path(target.__file__).read_text(), plan]),
+        input=json.dumps([source, plan]),
         text=True,
         capture_output=True,
         timeout=40,
@@ -142,14 +145,91 @@ def launch(uri, plan):
         )
 
 
-def events(uri, job):
-    if not re.fullmatch("[a-f0-9]{32}", job):
-        raise ValueError("Invalid task")
-    code = "from pathlib import Path;import sys,os;p=Path(os.environ.get('XDG_STATE_HOME',Path.home()/'.local/state'))/'rtd-vw'/(sys.argv[1]+'.jsonl');print(p.read_text() if p.exists() else '')"
-    result = subprocess.run(
-        python(uri, code, job), capture_output=True, timeout=20, check=True
+def read_journals(requests):
+    """Self-contained: shipped unchanged to the target, no RTD import required."""
+    import fcntl
+    import json
+    import os
+    from pathlib import Path
+    import time
+
+    root = (
+        Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "rtd-vw"
     )
-    return [json.loads(line) for line in result.stdout.splitlines() if line]
+    results = {}
+    for job, offset in requests.items():
+        path = root / (job + ".jsonl")
+        try:
+            with path.open("rb") as stream:
+                stat = os.fstat(stream.fileno())
+                start = 0 if offset > stat.st_size else offset
+                stream.seek(start)
+                # Only consume complete lines. Limit catch-up work per poll.
+                raw = stream.read(256 * 1024)
+                raw = raw[: raw.rfind(b"\n") + 1]
+                events = [json.loads(line) for line in raw.splitlines() if line]
+                active = True
+                try:
+                    fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    active = False
+                except BlockingIOError:
+                    pass
+                results[job] = [
+                    start,
+                    start + len(raw),
+                    events,
+                    active,
+                    time.time() - stat.st_mtime,
+                ]
+        except FileNotFoundError:
+            results[job] = None
+        except (ValueError, OSError):
+            results[job] = "unreadable"
+    return results
+
+
+def event_batch(uri, requests):
+    import inspect
+
+    for job, offset in requests.items():
+        if (
+            not re.fullmatch("[a-f0-9]{32}", job)
+            or not isinstance(offset, int)
+            or offset < 0
+        ):
+            raise ValueError("Invalid task cursor")
+    if not address(uri):
+        return read_journals(requests)
+    code = (
+        inspect.getsource(read_journals)
+        + "\nimport sys,json;print(json.dumps(read_journals(json.load(sys.stdin))))"
+    )
+    result = subprocess.run(
+        python(uri, code),
+        input=json.dumps(requests),
+        text=True,
+        capture_output=True,
+        timeout=20,
+        check=True,
+    )
+    return json.loads(result.stdout)
+
+
+def events(uri, job):
+    """Read a complete journal for explicit callers; desktop polling uses cursors."""
+    entries = []
+    offset = 0
+    while True:
+        batch = event_batch(uri, {job: offset})[job]
+        if batch is None:
+            return entries
+        if batch == "unreadable":
+            raise ValueError("Unreadable target journal")
+        _, end, lines, _, _ = batch
+        entries.extend(lines)
+        if end <= offset or not lines:
+            return entries
+        offset = end
 
 
 def target_call(uri, operation, *args):
@@ -164,7 +244,12 @@ try:
 except Exception as exc:
     sys.exit(str(exc))
 """
-    if operation not in {"media_inventory", "media_digest", "home_pool"}:
+    if operation not in {
+        "media_inventory",
+        "media_digest",
+        "home_pool",
+        "staged_media",
+    }:
         raise ValueError("Unknown target operation")
     result = subprocess.run(
         python(uri, code),

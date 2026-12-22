@@ -1,12 +1,15 @@
 """Embedded displays. Forward a libvirt graphics socket, never a public port."""
 
+import inspect
 import os
 import socket
-import subprocess
+import time
+import threading
 import xml.etree.ElementTree as ET
 from contextlib import closing
 
 import gi
+import libvirt
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
@@ -16,6 +19,7 @@ gi.require_version("SpiceClientGtk", "3.0")
 gi.require_version("Vte", "2.91")
 from gi.repository import (
     Gdk,
+    Gio,
     GLib,
     GObject,
     Gtk,
@@ -25,22 +29,110 @@ from gi.repository import (
     Vte,
 )
 
-from . import services, transport
+from . import background, services, transport
 
-BRIDGE = """
-import sys,os,libvirt,select,socket
-conn=libvirt.open(sys.argv[2])
-dom=conn.lookupByUUIDString(sys.argv[1])
-s=socket.socket(fileno=dom.openGraphicsFD(0,libvirt.VIR_DOMAIN_OPEN_GRAPHICS_SKIPAUTH))
-while True:
-    for source in select.select([0,s],[],[])[0]:
-        chunk=os.read(0,65536) if source==0 else s.recv(65536)
-        if not chunk:sys.exit(0)
-        if source==0:s.sendall(chunk)
+
+def _graphics_bridge():
+    """Standalone SSH payload. Only the initial SPICE channel owns the lease."""
+    import errno
+    import os
+    import select
+    import socket
+    import struct
+    import sys
+
+    import libvirt
+
+    uuid, uri, role = sys.argv[1:]
+    address = f"\0rtd-vw.spice.{os.getuid()}.{uuid}"
+    request = f"take-over {uri} {uuid}\n".encode()
+
+    def same_account(peer):
+        # Abstract sockets have no filesystem ACLs. Verify both ends in-kernel.
+        credentials = peer.getsockopt(
+            socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII")
+        )
+        return struct.unpack("iII", credentials)[1] == os.getuid()
+
+    def receive(peer, expected):
+        data = b""
+        while len(data) < len(expected):
+            part = peer.recv(len(expected) - len(data))
+            if not part:
+                return False
+            data += part
+        return data == expected
+
+    lease = None
+    transfer = False
+    if role in ("spice-main", "spice-takeover"):
+        lease = socket.socket(socket.AF_UNIX)
+        try:
+            lease.bind(address)
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE:
+                raise
+            if role != "spice-takeover":
+                sys.exit(75)
+            transfer = True
         else:
-            sys.stdout.buffer.write(chunk)
-            sys.stdout.buffer.flush()
-"""
+            # No cooperating viewer: never turn a takeover into an ordinary
+            # connection that can displace an old auto-reconnecting client.
+            if role == "spice-takeover":
+                sys.exit(78)
+
+    # Check access before asking the previous viewer to release anything.
+    # No SPICE handshake is forwarded until the lease belongs to this process.
+    conn = libvirt.open(uri)
+    dom = conn.lookupByUUIDString(uuid)
+    graphics = socket.socket(
+        fileno=dom.openGraphicsFD(0, libvirt.VIR_DOMAIN_OPEN_GRAPHICS_SKIPAUTH)
+    )
+    if transfer:
+        try:
+            with socket.socket(socket.AF_UNIX) as peer:
+                peer.settimeout(3)
+                peer.connect(address)
+                if not same_account(peer):
+                    sys.exit(77)
+                peer.sendall(request)
+                if not receive(peer, b"released\n"):
+                    sys.exit(77)
+            # If a third viewer raced us, don't evict it on the same confirmation.
+            lease.bind(address)
+        except OSError:
+            sys.exit(77)
+    inputs = [0, graphics]
+    if lease is not None:
+        lease.listen(1)
+        inputs.append(lease)
+    while True:
+        for source in select.select(inputs, [], [])[0]:
+            if source is lease:
+                peer, _ = lease.accept()
+                with peer:
+                    peer.settimeout(1)
+                    try:
+                        if not same_account(peer) or not receive(peer, request):
+                            continue
+                    except OSError:
+                        continue
+                    lease.close()
+                    try:
+                        peer.sendall(b"released\n")
+                    finally:
+                        sys.exit(76)
+            chunk = os.read(0, 65536) if source == 0 else graphics.recv(65536)
+            if not chunk:
+                return
+            if source == 0:
+                graphics.sendall(chunk)
+            else:
+                sys.stdout.buffer.write(chunk)
+                sys.stdout.buffer.flush()
+
+
+BRIDGE = inspect.getsource(_graphics_bridge) + "\n_graphics_bridge()"
 
 
 def monitor_layout(root):
@@ -66,20 +158,63 @@ def graphics(uri, name, uuid=None):
         return node.get("type"), dom.UUIDString(), monitor_layout(root)
 
 
-def stream(uri, uuid, children):
+def stream(uri, uuid, children, cancelled=None, on_lease=None, *, takeover=False):
     if transport.address(uri):
-        a, b = socket.socketpair()
-        with b:
-            children.append(
-                subprocess.Popen(
-                    transport.python(uri, BRIDGE, uuid, transport.target_uri(uri)),
-                    stdin=b,
-                    stdout=b,
+        viewer, peer = socket.socketpair()
+        with viewer, peer:
+            launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.NONE)
+            try:
+                launcher.take_stdin_fd(os.dup(peer.fileno()))
+                launcher.take_stdout_fd(os.dup(peer.fileno()))
+                role = "channel"
+                if on_lease:
+                    role = "spice-takeover" if takeover else "spice-main"
+                proc = launcher.spawnv(
+                    transport.python(uri, BRIDGE, uuid, transport.target_uri(uri), role)
                 )
-            )
-        return a.detach()
-    with closing(transport.connect(uri)) as conn:
-        return conn.lookupByUUIDString(uuid).openGraphicsFD(0, 1)
+            finally:
+                launcher.close()
+            children.append(proc)
+            if on_lease:
+
+                def finished(child, result):
+                    child.wait_finish(result)
+                    if child.get_if_exited() and child.get_exit_status() in (
+                        75,
+                        76,
+                        77,
+                        78,
+                    ):
+                        on_lease(child.get_exit_status())
+
+                proc.wait_async(None, finished)
+            return viewer.detach()
+    # SPICE must receive its socket during the open-fd signal. Return the
+    # viewer end immediately, then pass the peer to libvirt in a worker.
+    # No proxy copy loop: QEMU owns its own reference after openGraphics.
+    viewer, peer = socket.socketpair()
+
+    def attach():
+        with peer:
+            if cancelled is not None and cancelled.is_set():
+                return
+            try:
+                with closing(transport.connect(uri)) as conn:
+                    dom = conn.lookupByUUIDString(uuid)
+                    if cancelled is not None and cancelled.is_set():
+                        return
+                    dom.openGraphics(
+                        0, peer.fileno(), libvirt.VIR_DOMAIN_OPEN_GRAPHICS_SKIPAUTH
+                    )
+            except (libvirt.libvirtError, OSError):
+                # Closing the peer signals failure to this attempt only.
+                return
+
+    with viewer:
+        if not background.graphics.submit(attach):
+            peer.close()
+            raise RuntimeError("Display connection queue full")
+        return viewer.detach()
 
 
 class Display(Gtk.Box):
@@ -93,12 +228,39 @@ class Display(Gtk.Box):
         self.title, self.allowed = title, allowed
         self.heads = heads
         self.children_ = []
+        self.cancelled = threading.Event()
         self.session = self.view = self.gtk_session = self.audio = self.main = None
         self.windows = {}
         self.channels = {}
         self.wanted = set()
         self.timer = self.watchdog = self.attempt = 0
         self.closed = False
+        self.paused = False
+        self.established = self.last_drop = None
+        self.problem = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=12,
+            halign=Gtk.Align.CENTER,
+            valign=Gtk.Align.CENTER,
+            margin=18,
+        )
+        self.problem.set_no_show_all(True)
+        self.explanation = Gtk.Label(
+            wrap=True, max_width_chars=52, justify=Gtk.Justification.CENTER
+        )
+        self.problem.add(self.explanation)
+        retry_button = Gtk.Button(label="Reconnect", halign=Gtk.Align.CENTER)
+        retry_button.connect("clicked", self.restart)
+        actions = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+        actions.add(retry_button)
+        self.takeover_button = Gtk.Button(label="Take Over Console…")
+        self.takeover_button.connect("clicked", self.take_over)
+        actions.add(self.takeover_button)
+        self.problem.add(actions)
+        actions.show()
+        self.explanation.show()
+        retry_button.show()
+        self.pack_start(self.problem, True, True, 0)
         self.usb_dialog = None
         self.status = Gtk.Label(xalign=0, ellipsize=3)
         self.options = Gtk.MenuButton(label="Console Options")
@@ -134,6 +296,12 @@ class Display(Gtk.Box):
         self.connect("size-allocate", self.queue_resolution)
         self.connect("map", self.queue_resolution)
         self.retry = option("Reconnect Automatically", True, self.retry_changed)
+        self.takeover_item = None
+        if protocol == "spice" and transport.address(uri):
+            self.takeover_item = Gtk.MenuItem(label="Take Over Console…")
+            self.takeover_item.set_sensitive(False)
+            self.takeover_item.connect("activate", self.take_over)
+            menu.append(self.takeover_item)
         if protocol == "spice":
             self.clip = option(
                 "Share Clipboard While Focused", False, self.sync_clipboard
@@ -174,11 +342,20 @@ class Display(Gtk.Box):
         self.status.set_text(text)
         self.status.set_tooltip_text(text)
 
-    def start(self):
+    def start(self, *, takeover=False):
         self.timer = 0
         if self.closed:
             return False
         self.cleanup()
+        self.cancelled = threading.Event()
+        self.established = None
+        self.paused = False
+        self.problem.hide()
+        self.takeover_button.hide()
+        if self.takeover_item is not None:
+            self.takeover_item.set_sensitive(False)
+        self.requesting_takeover = takeover
+        self.takeover_once = takeover
         self.report("Connecting…")
         try:
             if not self.allowed():
@@ -209,7 +386,50 @@ class Display(Gtk.Box):
         return False
 
     def fd(self):
-        return stream(self.uri, self.uuid, self.children_)
+        if (
+            self.protocol == "spice"
+            and not self.children_
+            and transport.address(self.uri)
+        ):
+            attempt = self.cancelled
+
+            def lease_ended(status):
+                if self.closed or attempt is not self.cancelled:
+                    return
+                if status == 75:
+                    self.pause_retries(
+                        "Console already in use",
+                        "This guest is open in another RTD viewer. Close that view or take control here. The VM will keep running.",
+                        offer_takeover=True,
+                    )
+                elif status == 76:
+                    self.pause_retries(
+                        "Console moved",
+                        "Another workstation took control of this console. Automatic reconnect is paused. The VM is still running.",
+                    )
+                elif status == 78:
+                    self.pause_retries(
+                        "No compatible viewer found",
+                        "Older viewers cannot release the console remotely. "
+                        "On the other workstation, choose Views → Close View. "
+                        "If it is already closed, reconnect here.",
+                    )
+                else:
+                    self.pause_retries(
+                        "Could not take over the console",
+                        "The other viewer did not release this console. Close its view or update both workstations, then reconnect.",
+                    )
+
+            takeover, self.takeover_once = self.takeover_once, False
+            return stream(
+                self.uri,
+                self.uuid,
+                self.children_,
+                attempt,
+                lease_ended,
+                takeover=takeover,
+            )
+        return stream(self.uri, self.uuid, self.children_, self.cancelled)
 
     def spice(self):
         session = self.session = SpiceClientGLib.Session.new()
@@ -250,7 +470,11 @@ class Display(Gtk.Box):
         if isinstance(channel, (S.MainChannel, S.DisplayChannel)):
 
             def event(ch, code):
-                if session is self.session and int(code) >= int(S.ChannelEvent.CLOSED):
+                if session is not self.session:
+                    return
+                if isinstance(ch, S.MainChannel) and code == S.ChannelEvent.OPENED:
+                    self.established = time.monotonic()
+                elif int(code) >= int(S.ChannelEvent.CLOSED):
                     self.lost()
 
             GObject.GObject.connect(channel, "channel-event", event)
@@ -315,7 +539,7 @@ class Display(Gtk.Box):
             else "Waiting for the SPICE agent. Install SPICE Guest Tools or spice-vdagent and sign in to the guest desktop."
         )
         self.auto_resize.set_tooltip_text(hint)
-        if self.view and self.view.props.ready and not self.timer:
+        if self.view and self.view.props.ready and not self.timer and not self.paused:
             self.report(
                 "SPICE · Waiting for guest agent"
                 if self.auto_resize.get_active() and not connected
@@ -451,7 +675,13 @@ class Display(Gtk.Box):
         self.usb_dialog = None
 
     def ready(self):
-        self.attempt = 0
+        if self.paused or self.timer or self.closed:
+            return
+        self.requesting_takeover = False
+        if self.protocol == "vnc":
+            self.attempt = 0
+        elif self.established is None:
+            self.established = time.monotonic()
         if self.watchdog:
             GLib.source_remove(self.watchdog)
             self.watchdog = 0
@@ -473,9 +703,55 @@ class Display(Gtk.Box):
         elif item.get_active() and not self.view:
             self.restart()
 
+    def pause_retries(self, title, explanation, *, offer_takeover=False):
+        self.paused = True
+        if self.takeover_item is not None:
+            self.takeover_item.set_sensitive(offer_takeover)
+            self.takeover_button.set_visible(offer_takeover)
+        for timer in (self.timer, self.watchdog):
+            if timer:
+                GLib.source_remove(timer)
+        self.timer = self.watchdog = 0
+        self.report(title)
+        self.explanation.set_text(explanation)
+        self.problem.show()
+        GLib.idle_add(self.cleanup_if_current, self.session, self.view)
+
     def lost(self, reason="Disconnected"):
-        if self.closed or self.timer:
+        if self.closed or self.timer or self.paused:
             return
+        if self.requesting_takeover:
+            # The SSH exit callback can supply a more specific reason. Do not
+            # automatically fall back to a normal connection in the meantime.
+            self.pause_retries(
+                "Takeover interrupted",
+                "Check the other viewer and the connection before trying again.",
+                offer_takeover=True,
+            )
+            return
+        # Older RTD clients and other SPICE viewers do not take a lease.
+        # Let one brief interruption recover, but don't fight another viewer
+        # for the display by resetting the retry delay on every ready signal.
+        if self.established is not None:
+            now = time.monotonic()
+            if now - self.established >= 15:
+                self.attempt = 0
+            elif (
+                self.protocol == "spice"
+                and self.retry.get_active()
+                and self.last_drop is not None
+                and now - self.last_drop < 20
+            ):
+                self.pause_retries(
+                    "Reconnect paused",
+                    "The display disconnected repeatedly. Take over from another updated RTD viewer, or close the older console with Views → Close View and reconnect."
+                    if self.takeover_item is not None
+                    else "The display disconnected repeatedly. Close any other viewer for this guest and check the host connection, then reconnect.",
+                    offer_takeover=True,
+                )
+                return
+            self.established = None
+            self.last_drop = now
         if self.watchdog:
             GLib.source_remove(self.watchdog)
             self.watchdog = 0
@@ -494,14 +770,41 @@ class Display(Gtk.Box):
             self.cleanup()
         return False
 
+    def take_over(self, *_):
+        from .widgets import confirm
+
+        if (
+            self.closed
+            or not self.paused
+            or self.takeover_item is None
+            or not self.takeover_item.get_sensitive()
+        ):
+            return
+        attempt = self.cancelled
+        if (
+            confirm(
+                self.get_toplevel(),
+                f"Take over {self.title}?",
+                "An updated RTD viewer will disconnect and stop retrying. Its redirected USB devices will disconnect too. Older viewers must be closed manually. The VM will keep running.",
+                "Take Over Console",
+            )
+            and not self.closed
+            and attempt is self.cancelled
+        ):
+            self.attempt = 0
+            self.last_drop = None
+            self.start(takeover=True)
+
     def restart(self, *_):
         if self.timer:
             GLib.source_remove(self.timer)
             self.timer = 0
         self.attempt = 0
+        self.last_drop = None
         self.start()
 
     def cleanup(self):
+        self.cancelled.set()
         if self.resize_timer:
             GLib.source_remove(self.resize_timer)
             self.resize_timer = 0
@@ -525,24 +828,19 @@ class Display(Gtk.Box):
             view.destroy()
         if session:
             session.disconnect()
+            # Channel teardown is asynchronous. Keep the native session alive
+            # until queued disconnect and widget notifications have drained.
+            GLib.idle_add(lambda _session: False, session, priority=GLib.PRIORITY_LOW)
         self.gtk_session = self.audio = None
         for proc in self.children_:
-            if proc.poll() is not None:
-                continue
-            proc.terminate()
-            GLib.child_watch_add(
-                GLib.PRIORITY_DEFAULT,
-                proc.pid,
-                lambda pid, status, p=proc: setattr(
-                    p, "returncode", os.waitstatus_to_exitcode(status)
-                ),
-            )
+            proc.force_exit()
         self.children_.clear()
 
     def stop(self, *_):
         if self.closed:
             return
         self.closed = True
+        self.problem.destroy()
         if self.timer:
             GLib.source_remove(self.timer)
             self.timer = 0

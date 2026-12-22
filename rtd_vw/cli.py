@@ -59,7 +59,12 @@ def parser():
                     choices=profile.SIZES,
                     help="Use a configured size without shrinking the clone disk",
                 )
-                identity = cmd.add_mutually_exclusive_group()
+                identity = cmd.add_mutually_exclusive_group(required=True)
+                identity.add_argument(
+                    "--keep-identity",
+                    action="store_true",
+                    help="Explicitly retain source machine identity and credentials",
+                )
                 identity.add_argument("--sysprep", action="store_true")
                 identity.add_argument("--guest-identity", action="store_true")
             if op in ("restore", "delete-snapshot", "off", "reset", "undefine"):

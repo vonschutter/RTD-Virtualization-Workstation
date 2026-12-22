@@ -11,6 +11,11 @@ from uuid import uuid4
 import libvirt
 
 from . import providers, store, target, transport
+from .cloning import (
+    attributes as attributes,
+    clone_storage as clone_storage,
+    prepare_clone as prepare_clone,
+)
 
 STATES = [
     "Unknown",
@@ -34,85 +39,73 @@ POWER = {
 }
 
 
-def attributes(xml, name):
-    root = ET.fromstring(xml)
-    marker = root.find(f"./metadata/{{{target.TEMPLATE_NS}}}template")
-    legacy = name.startswith("Template") and root.findtext("title", "").startswith(
-        "RTD:"
-    )
-    if marker is not None:
-        return dict(
-            legacy_title=legacy,
-            template_role=marker.get("role"),
-            os=marker.get("distribution"),
-            template_stage=marker.get("stage"),
-        )
-    # Older builds used the display title. During virt-install only, the
-    # description carries the stage until we can set namespaced metadata.
-    value = root.findtext("title", "")
-    if name.startswith("Template") and value == name:
-        value = root.findtext("description", "")
-    match = re.fullmatch(r"RTD:(server|vdi):([a-z0-9]+):(building|manual|ready)", value)
-    if match:
-        return dict(
-            template_role=match[1],
-            os=match[2],
-            template_stage=match[3],
-            legacy_title=legacy,
-        )
-    identity = root.find("./metadata/{*}libosinfo/{*}os")
-    hint = (
-        (identity.get("id", "") if identity is not None else "") + " " + name
-    ).lower()
-    for family in (
-        "opensuse",
-        "sles",
-        "zorin",
-        "kali",
-        "ubuntu",
-        "debian",
-        "fedora",
-        "windows",
-        "centos",
-        "rocky",
-        "almalinux",
-        "rhel",
-        "archlinux",
-        "freebsd",
-    ):
-        if family in hint:
-            return dict(os=family)
-    return dict(os="windows" if re.search(r"\bwin\d", hint) else "unknown")
-
-
 def inventory(uri):
+    """One-shot snapshot for CLI and explicit connection tests."""
     with closing(transport.connect(uri)) as conn:
-        info = conn.getInfo()
-        data = dict(
-            arch=info[0],
-            memory=info[1],
-            cpus=info[2],
-            free=conn.getFreeMemory() // 1048576,
-            kvm="type='kvm'" in conn.getCapabilities(),
-            vms=[],
-            networks=[],
-            pools=[],
-        )
-        for d in conn.listAllDomains():
-            state, maximum, ram, cpu, ns = d.info()
-            data["vms"].append(
+        return sample(conn, topology(conn), {})
+
+
+def sample(conn, resources, definitions):
+    """Fetch counters in one RPC when possible. Cache only immutable XML-derived fields."""
+    stats = (
+        libvirt.VIR_DOMAIN_STATS_STATE
+        | libvirt.VIR_DOMAIN_STATS_VCPU
+        | libvirt.VIR_DOMAIN_STATS_BALLOON
+        | libvirt.VIR_DOMAIN_STATS_CPU_TOTAL
+    )
+    try:
+        domains = conn.getAllDomainStats(stats)
+    except libvirt.libvirtError:
+        domains = [(d, {}) for d in conn.listAllDomains()]
+    rows = []
+    current = {}
+    stamp = time.monotonic_ns()
+    for d, values in domains:
+        try:
+            uid, name = d.UUIDString(), d.name()
+            counters = ("state.state", "balloon.current", "vcpu.current", "cpu.time")
+            if all(key in values for key in counters):
+                state, ram, cpu, ns = (values[key] for key in counters)
+            else:
+                state, _, ram, cpu, ns = d.info()
+            key = (uid, name, state)
+            attrs = definitions.get(key)
+            if attrs is None:
+                attrs = attributes(d.XMLDesc(0), name)
+            current[key] = attrs
+            rows.append(
                 dict(
-                    name=d.name(),
-                    **attributes(d.XMLDesc(0), d.name()),
-                    uuid=d.UUIDString(),
+                    name=name,
+                    uuid=uid,
                     state=STATES[state],
                     cpu=cpu,
                     memory=ram // 1024,
                     time_ns=ns,
-                    sample_ns=time.monotonic_ns(),
+                    sample_ns=stamp,
+                    **attrs,
                 )
             )
-        for net in conn.listAllNetworks():
+        except libvirt.libvirtError as exc:
+            if exc.get_error_code() != libvirt.VIR_ERR_NO_DOMAIN:
+                raise
+    definitions.clear()
+    definitions.update(current)
+    return dict(resources, vms=rows)
+
+
+def topology(conn):
+    info = conn.getInfo()
+    data = dict(
+        arch=info[0],
+        memory=info[1],
+        cpus=info[2],
+        free=conn.getFreeMemory() // 1048576,
+        kvm="type='kvm'" in conn.getCapabilities(),
+        networks=[],
+        pools=[],
+    )
+    for net in conn.listAllNetworks():
+        try:
             xml = ET.fromstring(net.XMLDesc(0))
             mode = xml.find("forward")
             ip = xml.find("ip")
@@ -129,7 +122,11 @@ def inventory(uri):
                     autostart=bool(net.autostart()),
                 )
             )
-        for pool in conn.listAllStoragePools():
+        except libvirt.libvirtError as exc:
+            if exc.get_error_code() != libvirt.VIR_ERR_NO_NETWORK:
+                raise
+    for pool in conn.listAllStoragePools():
+        try:
             state, size, used, free = pool.info()
             active = bool(pool.isActive())
             definition = (
@@ -147,7 +144,10 @@ def inventory(uri):
                     free=free,
                 )
             )
-        return data
+        except libvirt.libvirtError as exc:
+            if exc.get_error_code() != libvirt.VIR_ERR_NO_STORAGE_POOL:
+                raise
+    return data
 
 
 def track(host, label, fn):
@@ -241,22 +241,31 @@ def submit(
         data["uuid"] = str(uuid4())
     if reviewed is not None and reviewed != data["post_install"]:
         raise ValueError("Script changed after review; please review again")
+    if not transport.address(uri) and not rerun:
+        paths = store.local_paths()
+        data["iso_directory"] = paths["iso"]
+        if not download:
+            data["definition_directory"] = paths["definitions"]
+    label = (
+        "Download " + p.version
+        if download
+        else ("Automate " if rerun else "Deploy ") + p.name
+    )
+    return launch_task(
+        p.host, uri, label, data, data.get("uuid") if not rerun else None
+    )
+
+
+def launch_task(host, uri, label, data, vm_uuid=None):
     i = store.start(
-        p.host,
-        (
-            "Download " + p.version
-            if download
-            else ("Automate " if rerun else "Deploy ") + p.name
-        ),
+        host,
+        label,
         data["id"],
-        vm_uuid=data.get("uuid") if not rerun else None,
+        vm_uuid=vm_uuid,
+        uri=uri,
+        clone_source=data.get("source_uuid"),
     )
     try:
-        if not transport.address(uri) and not rerun:
-            paths = store.local_paths()
-            data["iso_directory"] = paths["iso"]
-            if not download:
-                data["definition_directory"] = paths["definitions"]
         transport.launch(uri, data)
     except PermissionError as exc:
         store.finish(i, "failed", str(exc))
@@ -297,6 +306,10 @@ def permitted(vm, op):
     return bool(
         vm
         and not (
+            vm.get("clone_pending")
+            and op not in ("console", "serial", "shutdown", "off", "undefine")
+        )
+        and not (
             op in ("clone", "template-copy") and vm.get("template_stage") == "building"
         )
         and vm["state"] in ALLOWED_STATES.get(op, ())
@@ -305,12 +318,12 @@ def permitted(vm, op):
 
 
 def domain(c, name, uuid=None, op=None):
-    if uuid is None:
-        return c.lookupByName(name)
-    d = c.lookupByUUIDString(uuid)
-    if d.name() != name or d.UUIDString() != uuid:
+    d = c.lookupByName(name) if uuid is None else c.lookupByUUIDString(uuid)
+    if uuid is not None and (d.name() != name or d.UUIDString() != uuid):
         raise ValueError("Machine identity has changed. Refresh and select it again.")
-    if op and not permitted({"state": STATES[d.info()[0]]}, op):
+    if op and not permitted(
+        attributes(d.XMLDesc(0), name) | {"state": STATES[d.info()[0]]}, op
+    ):
         raise ValueError("Machine state or permissions changed. Refresh and try again.")
     return d
 
@@ -349,111 +362,6 @@ def clone_name(name):
     return valid(name)
 
 
-def clone_storage(conn, source, name, pool_name):
-    if not pool_name and not source.name().lower().startswith("template"):
-        return ["--auto-clone"]
-    # virt-clone's auto naming preserves the template prefix on extra disks.
-    # Resolve each source pool separately when "Same as source" is selected.
-    destinations = {}
-
-    def destination(disk):
-        key = pool_name
-        if not key:
-            src = disk.find("source")
-            if src is None:
-                raise ValueError("Choose a destination directory for this template")
-            key = src.get("pool")
-            if not key and src.get("file"):
-                try:
-                    volume = conn.storageVolLookupByPath(src.get("file"))
-                    key = volume.storagePoolLookupByVolume().name()
-                except libvirt.libvirtError as exc:
-                    raise ValueError(
-                        "Choose a destination directory for unmanaged template disks"
-                    ) from exc
-        if not key:
-            raise ValueError("Choose a destination directory for this template")
-        if key not in destinations:
-            pool = conn.storagePoolLookupByName(key)
-            definition = ET.fromstring(pool.XMLDesc(0))
-            path = definition.findtext("target/path")
-            if (
-                not pool.isActive()
-                or definition.get("type") != "dir"
-                or not path
-                or not path.startswith("/")
-            ):
-                raise ValueError("Choose an active directory pool for the clone")
-            pool.refresh(0)
-            destinations[key] = path, set(pool.listVolumes())
-        return destinations[key]
-
-    disks = ET.fromstring(source.XMLDesc(0)).findall("./devices/disk[@device='disk']")
-    args = []
-    for disk in disks:
-        if disk.find("readonly") is not None or disk.find("shareable") is not None:
-            if name.startswith("Template_"):
-                raise ValueError(
-                    "A template copy requires private disks. Detach shared or read-only disks first."
-                )
-            continue
-        driver = disk.find("driver")
-        fmt = driver.get("type") if driver is not None else "raw"
-        if fmt not in ("raw", "qcow2") or disk.get("type") not in ("file", "volume"):
-            raise ValueError("Choose source storage for non-file or special disks")
-        path, existing = destination(disk)
-        filename = target.disk_name(name, len(args) // 2 + 1, fmt)
-        if filename in existing:
-            raise ValueError(f"{filename} already exists in {path}")
-        args.extend(["--file", path.rstrip("/") + "/" + filename])
-    if not args:
-        raise ValueError("No private disks to copy")
-    return args
-
-
-def prepare_clone(conn, source, clone, size, *, template=False):
-    xml = clone.XMLDesc(0)
-    root = ET.fromstring(xml)
-    marked = attributes(xml, clone.name()).get("template_stage")
-    if source.UUIDString() == clone.UUIDString() or clone.isActive():
-        raise ValueError("Expected an independent stopped clone")
-    marker = root.find(f"./metadata/{{{target.TEMPLATE_NS}}}template")
-    if marker is not None:
-        root.find("metadata").remove(marker)
-    title = root.find("title")
-    remove_title = title is not None and (
-        template or marked or (title.text or "").lower().startswith("template")
-    )
-    if remove_title:
-        root.remove(title)
-    if template:
-        ET.SubElement(root, "title").text = clone.name()
-    if size:
-        from .hardware import resize
-
-        cpu, ram, disk = size
-        resize(root, cpu, ram)
-        boot = root.find("./devices/disk[@device='disk']")
-        if (
-            boot is None
-            or boot.find("readonly") is not None
-            or boot.find("shareable") is not None
-        ):
-            raise ValueError("Clone needs a writable, private boot disk")
-        paths = "./devices/disk[@device='disk']/source"
-        path = boot.find("source").get("file")
-        if not path or any(
-            n.get("file") == path
-            for n in ET.fromstring(source.XMLDesc(0)).findall(paths)
-        ):
-            raise ValueError("Cannot grow an unmanaged or shared disk")
-        volume = conn.storageVolLookupByPath(path)
-        if volume.info()[1] < disk * 2**30:
-            volume.resize(disk * 2**30, 0)
-    if size or marked or template or remove_title:
-        conn.defineXML(ET.tostring(root, encoding="unicode"))
-
-
 def copy_local_definition(uri, dom):
     if not transport.address(uri):
         try:
@@ -470,6 +378,19 @@ def action(host, name, op, value=None, *, uuid=None):
     def perform():
         with closing(transport.connect(uri)) as c:
             d = domain(c, name, uuid, op)
+            if op in (
+                "start",
+                "settings",
+                "restore",
+                "undefine",
+                "snapshot",
+                "delete-snapshot",
+            ) and store.copying(uri, d.UUIDString()):
+                store.sync(endpoints={uri})
+                if store.copying(uri, d.UUIDString()):
+                    raise ValueError(
+                        "Copy still running. Leave the source stopped and check Activity."
+                    )
             if op in POWER:
                 if op == "undefine" and d.isActive():
                     raise ValueError("Shut down first")
@@ -535,75 +456,31 @@ def action(host, name, op, value=None, *, uuid=None):
                     pool_name = sizes[1] if len(sizes) > 1 else None
                 if attributes(d.XMLDesc(0), name).get("template_stage") == "building":
                     raise ValueError("Template has not finished installation")
-                args = [
-                    "virt-clone",
-                    "--connect",
-                    transport.connect_uri(uri),
-                    "--original",
-                    name,
-                    "--name",
-                    new,
-                    *clone_storage(c, d, new, pool_name),
-                ]
-                if name.startswith("-"):
-                    raise ValueError("Invalid source")
-                if subprocess.run(args, capture_output=True).returncode:
-                    raise RuntimeError(
-                        "Clone failed; check source disks and available space"
-                    )
-                try:
-                    prepare_clone(c, d, c.lookupByName(new), size, template=template)
-                except Exception as exc:
-                    raise RuntimeError(
-                        f"Clone {new} exists but setup failed: {exc}"
-                    ) from exc
-                if custom == "agent":
-                    job = secrets.token_hex(16)
-                    task = store.start(host, "Personalize " + new, job)
-                    try:
-                        transport.launch(
-                            uri,
-                            dict(
-                                id=job,
-                                name=new,
-                                uuid=c.lookupByName(new).UUIDString(),
-                                personalize=True,
-                            ),
-                        )
-                    except Exception:
-                        store.finish(
-                            task,
-                            "failed",
-                            "Clone exists; identity worker launch failed",
-                        )
-                        raise
-                elif custom in (True, "sysprep"):
-                    args = [
-                        "virt-sysprep",
-                        "-c",
-                        transport.target_uri(uri),
-                        "-d",
-                        new,
-                        "--operations",
-                        "machine-id,ssh-hostkeys,net-hwaddr,dhcp-client-state,hostname",
-                        "--hostname",
-                        new,
-                    ]
-                    if transport.address(uri):
-                        import shlex
-
-                        args = transport.ssh(uri) + [shlex.join(args)]
-                    if subprocess.run(args, capture_output=True).returncode:
-                        raise RuntimeError(
-                            "Clone exists but sysprep failed; keep it stopped"
-                        )
+                identity = "sysprep" if custom is True else custom
+                if identity not in (False, "sysprep", "agent"):
+                    raise ValueError("Choose a guest identity policy")
+                if any(vm.name() == new for vm in c.listAllDomains()):
+                    raise ValueError("Destination already exists")
+                plan = dict(
+                    id=secrets.token_hex(16),
+                    clone=True,
+                    source_uuid=d.UUIDString(),
+                    source=name,
+                    uuid=str(uuid4()),
+                    name=new,
+                    pool=pool_name,
+                    size=size,
+                    identity=identity,
+                    template=template,
+                )
                 if not transport.address(uri):
-                    copy_local_definition(uri, c.lookupByName(new))
-                if custom == "agent":
-                    return {"task": task}
+                    plan["definition_directory"] = str(store.profiles())
+                return launch_task(host, uri, op + " " + new, plan)
             else:
                 raise ValueError("Unknown operation")
 
+    if op in ("clone", "template-copy"):
+        return perform()
     return track(host, op + " " + name, perform)
 
 

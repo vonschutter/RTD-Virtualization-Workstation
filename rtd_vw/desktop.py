@@ -3,7 +3,6 @@
 import json
 import os
 import subprocess
-import threading
 import time
 import traceback
 import xml.etree.ElementTree as ET
@@ -12,9 +11,11 @@ from pathlib import Path
 import libvirt
 
 from . import (
+    background,
     console,
     defaults,
     icons,
+    inventory,
     media,
     presets,
     profile,
@@ -357,10 +358,13 @@ class Window(Navigation, Gtk.Window):
         self.info = {}
         self.rtd_cache = {}
         self.pending = {}
+        self.sessions = {}
         self.install_progress = None
         self.tabs = {}
         self.restore_tabs = store.get("uuid-tabs", [])
         self.syncing = False
+        self.journal_poller = store.JournalPoller()
+        self.tasks = []
         self.full = False
         self.buttons = {}
         self.selected = None
@@ -375,6 +379,7 @@ class Window(Navigation, Gtk.Window):
         self.home.connect("map", lambda *_: self.sample_hosts())
         self.home.connect("unmap", self.stop_monitors)
         self.connect("destroy", self.stop_monitors)
+        self.connect("destroy", self.stop_sessions)
         self.pages.append_page(scroll(self.home), None)
         self.pages.set_show_tabs(False)
         self.pages.set_show_border(False)
@@ -407,6 +412,7 @@ class Window(Navigation, Gtk.Window):
         self.activity = box(True, 3)
         self.activity.set_size_request(-1, 140)
         self.log = table(["ID", "Task", "Target", "State", "Duration", "Latest event"])
+        self.activity.connect("map", lambda *_: self.render_activity())
         self.log.connect(
             "row-activated", lambda t, p, c: self.logs(int(t.get_model()[p][0]))
         )
@@ -453,25 +459,32 @@ class Window(Navigation, Gtk.Window):
         self.rebuild()
         self.refresh()
         GLib.timeout_add_seconds(2, self.sample_hosts)
-        GLib.timeout_add_seconds(8, self.refresh)
+        GLib.timeout_add_seconds(1, self.inventory_tick)
         GLib.timeout_add_seconds(3, self.poll)
 
     def save(self, *_):
-        for key, value in [
-            ("size", list(self.get_size())),
-            ("left", self.h.get_position()),
-            ("bottom", self.v.get_position()),
-            (
-                "uuid-tabs",
-                [p.pair for p in self.pages.get_children() if hasattr(p, "pair")],
-            ),
-            ("collapsed", sorted(self.collapsed)),
-            ("last", self.host),
-            ("offline", list(self.offline)),
-            ("nav", self.nav_preference),
-            ("activity", self.activity_preference),
-        ]:
-            store.put(key, value)
+        store.put_many(
+            dict(
+                [
+                    ("size", list(self.get_size())),
+                    ("left", self.h.get_position()),
+                    ("bottom", self.v.get_position()),
+                    (
+                        "uuid-tabs",
+                        [
+                            p.pair
+                            for p in self.pages.get_children()
+                            if hasattr(p, "pair")
+                        ],
+                    ),
+                    ("collapsed", sorted(self.collapsed)),
+                    ("last", self.host),
+                    ("offline", list(self.offline)),
+                    ("nav", self.nav_preference),
+                    ("activity", self.activity_preference),
+                ]
+            )
+        )
         return False
 
     def async_call(self, fn, done=None, fail=None):
@@ -484,7 +497,8 @@ class Window(Navigation, Gtk.Window):
                 if done:
                     GLib.idle_add(self.deliver, done, result)
 
-        threading.Thread(target=work, daemon=True).start()
+        if not background.operations.submit(work):
+            GLib.idle_add(fail or self.error, "Work queue full. Please retry shortly.")
 
     def deliver(self, done, result):
         if not self.get_visible():
@@ -550,14 +564,29 @@ class Window(Navigation, Gtk.Window):
         if not self.syncing:
             self.syncing = True
 
-            def synced(rows):
+            current = (
+                self.install_progress.task["id"] if self.install_progress else None
+            )
+            endpoints = {uri for h, uri in self.hosts.items() if h not in self.offline}
+
+            def read_activity():
+                store.sync(self.journal_poller, endpoints=endpoints)
+                return (
+                    store.tasks(summary=True),
+                    store.tasks(current) if current else [],
+                    store.get("acknowledged", []),
+                )
+
+            def synced(result):
+                rows, detail_rows, ack = result
                 self.syncing = False
                 self.tasks = rows
-                if self.install_progress:
-                    current = self.install_progress.task["id"]
-                    self.install_progress.update(
-                        next((r for r in rows if r["id"] == current), None)
-                    )
+                if (
+                    self.install_progress
+                    and detail_rows
+                    and self.install_progress.task["id"] == current
+                ):
+                    self.install_progress.update(detail_rows[0])
                 active = [t for t in rows if t["state"] == "running"]
                 if self.notice.get_visible():
                     deployment = next(
@@ -574,7 +603,6 @@ class Window(Navigation, Gtk.Window):
                             + "  ·  "
                             + deployment["detail"].splitlines()[-1]
                         )
-                ack = store.get("acknowledged", [])
                 failed = [
                     t
                     for t in rows
@@ -621,40 +649,47 @@ class Window(Navigation, Gtk.Window):
                         stage = "Template ready · Shut down after verification. Choose Deploy Template to create a VM."
                     page.stage.set_text(stage)
                     page.stage.set_visible(bool(stage))
-                model = self.log.get_model()
-                selection = self.log.get_selection()
-                _, cursor = selection.get_selected()
-                wanted = getattr(self, "pending_task", None)
-                if wanted is None and cursor:
-                    wanted = model[cursor][0]
-                model.clear()
-                for r in rows:
-                    duration = (
-                        time.time() if r["state"] == "running" else r["updated"]
-                    ) - r["started"]
-                    row = model.append(
-                        [
-                            str(r["id"]),
-                            r["label"],
-                            r["host"],
-                            r["state"],
-                            f"{int(duration)}s",
-                            r["detail"].splitlines()[-1] if r["detail"] else "",
-                        ]
-                    )
-
-                    if str(r["id"]) == wanted:
-                        selection.select_iter(row)
-                        if getattr(self, "pending_task", None):
-                            self.log.scroll_to_cell(model.get_path(row))
-                            self.pending_task = None
+                if self.activity.get_mapped():
+                    self.render_activity()
 
             def failed(e):
                 self.syncing = False
                 self.error(e)
 
-            self.async_call(lambda: (store.sync(), store.tasks())[1], synced, failed)
+            self.async_call(read_activity, synced, failed)
         return True
+
+    def render_activity(self):
+        """Keep selection and scroll position; only touch rows that changed."""
+        model = self.log.get_model()
+        now = time.time()
+        previous = getattr(self, "_activity_rows", [])
+        for index, row in enumerate(self.tasks):
+            duration = (now if row["state"] == "running" else row["updated"]) - row[
+                "started"
+            ]
+            values = [
+                str(row["id"]),
+                row["label"],
+                row["host"],
+                row["state"],
+                f"{max(0, int(duration))}s",
+                row["detail"].splitlines()[-1] if row["detail"] else "",
+            ]
+            if index >= len(previous) or previous[index][0] != values[0]:
+                model.insert(index, values)
+                previous.insert(index, values)
+            elif previous[index] != values:
+                model[index] = values
+                previous[index] = values
+            if getattr(self, "pending_task", None) == values[0]:
+                self.log.get_selection().select_path(index)
+                self.log.scroll_to_cell(model[index].path)
+                self.pending_task = None
+        while len(previous) > len(self.tasks):
+            model.remove(model[-1].iter)
+            previous.pop()
+        self._activity_rows = previous
 
     def sample_hosts(self):
         if not self.get_visible():
@@ -668,8 +703,20 @@ class Window(Navigation, Gtk.Window):
         for monitor in self.monitors.values():
             monitor.stop()
 
-    def host_inventory(self, uri):
-        data = services.inventory(uri)
+    def stop_sessions(self, *_):
+        for host in list(self.sessions):
+            self.release_session(host)
+
+    def release_session(self, host):
+        self.pending.pop(host, None)
+        session = self.sessions.pop(host, None)
+        if session and not background.operations.submit(session.close):
+            GLib.timeout_add_seconds(
+                1, lambda: not background.operations.submit(session.close)
+            )
+
+    def host_inventory(self, uri, session=None, force=False, foreground=False):
+        data = session.read(force, foreground) if session else services.inventory(uri)
         # Multiple libvirt pools can share one filesystem. Measure only the
         # default VM destination, not a sum of possibly duplicated capacities.
         preferred = resources.preferred_pool(uri, False)
@@ -702,12 +749,26 @@ class Window(Navigation, Gtk.Window):
         return data
 
     def refresh(self):
+        self.journal_poller.retry()
+        self.poll()
+        return self.inventory_tick(force=True)
+
+    def inventory_tick(self, force=False):
         if not self.get_visible():
             return False
-        self.poll()
         for host, uri in self.hosts.items():
-            if host in self.offline or host in self.pending:
+            if host in self.offline:
                 continue
+            if host in self.pending:
+                if force and host in self.sessions:
+                    self.sessions[host].changed()
+                continue
+            session = self.sessions.get(host)
+            if session is None:
+                session = self.sessions[host] = inventory.HostSession(uri)
+            if not force and not session.ready():
+                continue
+            foreground = bool(self.selected and self.selected[0] == host)
             token = self.pending[host] = object()
 
             def got(data, h=host, request=token):
@@ -725,7 +786,13 @@ class Window(Navigation, Gtk.Window):
                         if any(v["uuid"] == pair[1] for v in data["vms"]):
                             self.open_vm(*pair)
 
-            self.async_call(lambda uri=uri: self.host_inventory(uri), got, got)
+            self.async_call(
+                lambda uri=uri, session=session, fg=foreground: self.host_inventory(
+                    uri, session, force, fg
+                ),
+                got,
+                got,
+            )
         return True
 
     def inventory_icon(self, column, cell, model, it, *_):
@@ -1030,6 +1097,8 @@ class Window(Navigation, Gtk.Window):
         self.pages.set_current_page(self.pages.page_num(page))
 
     def describe(self, v, h):
+        if v.get("clone_pending"):
+            return "Clone setup incomplete · Check Activity before using this machine."
         return f"{v['state']}   ·   {v['cpu']} vCPU   ·   {v['memory'] / 1024:g} GiB memory"
 
     def stats(self, v):
@@ -1114,14 +1183,30 @@ class Window(Navigation, Gtk.Window):
             page.view.set_visible_child_name("Console")
 
         page.detached = None
-        page.viewer = None
+        page.viewer = page.console_body = page.console_controls = None
+        page.serial = serial
 
         def close_console(*_):
+            page.connecting = False
             if page.viewer:
                 page.viewer.stop()
             if page.detached:
                 page.detached.destroy()
+                page.detached = None
+            else:
+                # The toolbar and the display live in separate containers.
+                if page.console_controls:
+                    page.console_controls.destroy()
+                if page.console_body:
+                    page.console_body.destroy()
+            page.viewer = page.console_body = page.console_controls = None
+            page.connected = False
+            if "console" in page.controls:
+                page.controls["console"].set_label("Connect Display")
+            clear(serial)
+            displays.set_visible_child_name("Display")
 
+        page.close_console = close_console
         page.connect("destroy", close_console)
 
         def display(reconnect=False):
@@ -1129,7 +1214,7 @@ class Window(Navigation, Gtk.Window):
                 return
             if getattr(page, "connecting", False):
                 return
-            page.connecting = True
+            request = page.connecting = object()
             displays.set_visible_child_name("Display")
             page.view.set_visible_child_name("Console")
             if page.connected:
@@ -1141,10 +1226,14 @@ class Window(Navigation, Gtk.Window):
                 return
 
             def failed(e):
+                if page.connecting is not request:
+                    return
                 page.connecting = False
                 self.error(e)
 
             def loaded(data):
+                if page.connecting is not request:
+                    return
                 page.connecting = False
                 if self.tabs.get(pair) is not page or not self.vm(*pair):
                     return
@@ -1223,6 +1312,7 @@ class Window(Navigation, Gtk.Window):
                 bar.show_all()
                 graphical.pack_start(body, True, True, 0)
                 page.controls["console"].set_label("Reconnect")
+                page.console_controls = controls
                 page.console_body = body
                 graphical.show_all()
                 page.connected = True
@@ -1357,8 +1447,10 @@ class Window(Navigation, Gtk.Window):
             self.busy.add(pair)
             self.enable()
 
-            def finished(_):
+            def finished(result):
                 self.busy.discard(pair)
+                if isinstance(result, dict) and "task" in result:
+                    self.started(result)
                 self.enable()
                 self.refresh()
                 if pair in self.tabs and op in (
@@ -1485,18 +1577,33 @@ class Window(Navigation, Gtk.Window):
                     (
                         "Guest identity",
                         [
-                            "Unchanged",
+                            "Choose an identity policy…",
                             "Isolated Linux guest-agent boot",
                             "Offline virt-sysprep",
+                            "Unchanged",
                         ],
                     ),
                     ("T-Shirt size", ["Keep source size", *sizes]),
                     ("Store disks in", locations),
                 ],
                 "Deploy" if template else "Clone",
+                required_choice=1,
             )
             if result:
                 services.clone_name(result[0])
+                if not confirm(
+                    self,
+                    "Keep the source accounts and passwords?",
+                    (
+                        "Unchanged copies the machine ID, hostname and SSH host keys. Keep the clone off shared networks until these are unique. "
+                        if result[1] == "Unchanged"
+                        else "Personalization changes machine identity, not user credentials. "
+                    )
+                    + "Change shared passwords and review authorized keys before use.",
+                    "Keep and Clone",
+                    result[1] == "Unchanged",
+                ):
+                    return
                 if any(v["name"] == result[0] for v in self.info[h]["vms"]):
                     return message(self, "That VM name already exists on this host.")
                 run(
@@ -1661,7 +1768,7 @@ class Window(Navigation, Gtk.Window):
         disconnected = self.offline | {host} if offline else self.offline - {host}
         store.edit_host(host, original, uri, disconnected, name)
         self.set_host_label(host, name)
-        self.pending.pop(host, None)
+        self.release_session(host)
         self.offline = disconnected
         self.hosts[host] = uri
         if reset:
@@ -1688,19 +1795,29 @@ class Window(Navigation, Gtk.Window):
         if enabled:
             self.offline.discard(self.host)
         else:
-            self.offline.add(self.host)
-            for (host, _), page in self.tabs.items():
-                if host == self.host and page.viewer:
-                    page.viewer.stop()
-                    if page.detached:
-                        page.detached.destroy()
-                        page.detached = None
-                    else:
-                        page.console_body.destroy()
-                    page.controls["console"].set_label("Connect Display")
-                    page.connected = False
-                    page.viewer = None
-            self.info.pop(self.host, None)
+            host = self.host
+            terminals = [
+                p
+                for p in self.pages.get_children()
+                if getattr(p, "ssh_host", None) == host
+            ]
+            pages = [page for (h, _), page in self.tabs.items() if h == host]
+            if (
+                terminals or any(p.serial.get_children() for p in pages)
+            ) and not confirm(
+                self,
+                "Disconnect " + self.host_label(host) + "?",
+                "This closes the host’s SSH and serial terminals. Interactive work may be lost. Detached deployments continue.",
+                "Disconnect",
+            ):
+                return
+            self.offline.add(host)
+            self.release_session(host)
+            for page in terminals:
+                page.close_tab()
+            for page in pages:
+                page.close_console()
+            self.info.pop(host, None)
         self.rebuild()
         self.refresh()
 
@@ -1854,6 +1971,7 @@ def main():
     if os.geteuid() == 0:
         raise SystemExit("Run the workstation as a regular user")
     libvirt.registerErrorHandler(lambda *_: None, None)
+    inventory.start_events()
     app = Window()
     app.present()
     media.refresh_releases(app)

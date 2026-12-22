@@ -105,7 +105,7 @@ def choose(parent, title, save=False):
     return path
 
 
-def form(parent, title, fields, accept="Apply"):
+def form(parent, title, fields, accept="Apply", *, required_choice=None):
     d = Gtk.Dialog(title=title, transient_for=parent, modal=True)
     d.add_button("Cancel", 0)
     d.add_button(accept, 1).get_style_context().add_class("suggested-action")
@@ -124,6 +124,12 @@ def form(parent, title, fields, accept="Apply"):
         w.get_accessible().set_name(name)
         g.attach(w, 1, i, 1, 1)
         widgets.append(w)
+    if required_choice is not None:
+        choice = widgets[required_choice]
+        d.set_response_sensitive(1, False)
+        choice.connect(
+            "changed", lambda w: d.set_response_sensitive(1, w.get_active() > 0)
+        )
     d.get_content_area().pack_start(scroll(g), True, True, 0)
     d.set_default_size(565, min(410, 100 + len(fields) * 52))
     d.show_all()

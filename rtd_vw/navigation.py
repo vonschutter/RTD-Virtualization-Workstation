@@ -342,7 +342,10 @@ class Navigation:
                         not in (v["name"] + " " + name + " " + v["state"]).casefold()
                     ):
                         continue
-                    row = (h, v["name"] + "   ·   " + v["state"], h, "vm", v["uuid"])
+                    status = (
+                        "Setup incomplete" if v.get("clone_pending") else v["state"]
+                    )
+                    row = (h, v["name"] + "   ·   " + status, h, "vm", v["uuid"])
                     if v["is_template"]:
                         templates.append(
                             (

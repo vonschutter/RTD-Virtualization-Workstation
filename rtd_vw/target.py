@@ -1,6 +1,7 @@
 """Self-contained target worker. Only Python stdlib and libvirt are needed here."""
 
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -1105,19 +1106,32 @@ def installer_environment(tmp):
     return dict(os.environ, XDG_CACHE_HOME=str(cache.resolve()))
 
 
-def discard_unattached(conn, name, volumes):
+def discard_unattached(conn, name, volumes, *, uuid=None, root=None, pool=None):
     """Remove only this job’s new volumes when libvirt confirms there is no guest."""
     if not volumes:
         return
-    try:
-        conn.lookupByName(name)
-    except libvirt.libvirtError as exc:
-        if exc.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN:
-            for vol in volumes:
-                try:
-                    vol.delete(0)
-                except libvirt.libvirtError:
-                    pass  # Preserve the original installation error.
+    lookups = [(conn.lookupByName, name)]
+    if uuid:
+        lookups.append((conn.lookupByUUIDString, uuid))
+    for lookup, key in lookups:
+        try:
+            lookup(key)
+            return
+        except libvirt.libvirtError as exc:
+            if exc.get_error_code() != libvirt.VIR_ERR_NO_DOMAIN:
+                return
+    for vol in volumes:
+        try:
+            if root is not None:
+                path = Path(vol.path())
+                check_references(conn, dict(path=str(path), pool=pool))
+            vol.delete(0)
+            if root is not None and re.fullmatch(
+                r"rtd-[0-9a-f]{32}-(installer|answer)\.iso", path.name
+            ):
+                (root / ("stage-" + path.stem[4:] + ".json")).unlink(missing_ok=True)
+        except (libvirt.libvirtError, OSError, ValueError, ET.ParseError):
+            pass  # Preserve the original installation error. Never guess ownership.
 
 
 def save_definition(dom, directory):
@@ -1135,6 +1149,157 @@ def save_definition(dom, directory):
         source.touch(mode=0o600)
         source.write_text(xml)
         source.replace(dest)
+
+
+def stage_media(conn, pool, p, source, kind, root):
+    """Only newly uploaded copies receive a private, per-job cleanup receipt."""
+    token = f"{p['id']}-{kind}"
+    name = f"rtd-{token}.iso"
+    volume = upload(conn, pool, source, name)
+    try:
+        path = Path(volume.path())
+        stat = path.stat()
+        receipt = dict(
+            path=str(path),
+            device=stat.st_dev,
+            inode=stat.st_ino,
+            pool=p["pool"],
+            guest=p["name"],
+            uuid=p["uuid"],
+            size=stat.st_size,
+        )
+        with tempfile.TemporaryDirectory(dir=root) as folder:
+            temp = Path(folder) / "receipt"
+            temp.write_text(json.dumps(receipt))
+            temp.replace(root / f"stage-{token}.json")
+        return volume
+    except Exception:
+        volume.delete(0)  # Not yet handed to virt-install.
+        raise
+
+
+def staged_volume(conn, root, token):
+    if not re.fullmatch(r"[a-f0-9]{32}-(installer|answer)", token):
+        raise ValueError("Invalid media receipt")
+    file = root / f"stage-{token}.json"
+    if file.is_symlink():
+        raise ValueError("Invalid media receipt")
+    receipt = json.loads(file.read_text())
+    path = Path(receipt["path"])
+    name = f"rtd-{token}.iso"
+    if path.name != name or path.is_symlink() or not path.is_file():
+        raise ValueError("Staged media is unavailable")
+    stat = path.stat()
+    if (stat.st_dev, stat.st_ino, stat.st_size) != (
+        receipt["device"],
+        receipt["inode"],
+        receipt["size"],
+    ):
+        raise ValueError("Staged media changed; refusing cleanup")
+    volume = conn.storagePoolLookupByName(receipt["pool"]).storageVolLookupByName(name)
+    if volume.path() != str(path):
+        raise ValueError("Storage location changed; refusing cleanup")
+    return receipt, volume
+
+
+def check_references(conn, receipt, *, eject=False):
+    """Fail closed on unknown usage. Only eject the owner's stopped CD tray."""
+    path = Path(receipt["path"])
+    trays = []
+    for guest in conn.listAllDomains():
+        active = guest.isActive()
+        definitions = []
+        if active:
+            definitions.append((guest.XMLDesc(0), False))
+        if guest.isPersistent():
+            definitions.append(
+                (guest.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE), not active)
+            )
+        if not active and guest.hasManagedSaveImage(0):
+            definitions.append((guest.managedSaveGetXMLDesc(0), False))
+        definitions.extend(
+            (snap.getXMLDesc(), False) for snap in guest.listAllSnapshots()
+        )
+        for xml, stopped in definitions:
+            for disk in ET.fromstring(xml).iter("disk"):
+                for src in disk.iter("source"):
+                    file = src.get("file") or src.get("dev")
+                    if file:
+                        if file != str(path) and not (
+                            os.path.exists(file) and path.samefile(file)
+                        ):
+                            continue
+                    elif (src.get("pool"), src.get("volume")) != (
+                        receipt["pool"],
+                        path.name,
+                    ):
+                        continue
+                    if not (
+                        eject
+                        and stopped
+                        and guest.UUIDString() == receipt["uuid"]
+                        and guest.name() == receipt["guest"]
+                        and disk.get("device") == "cdrom"
+                        and disk.find("source") is src
+                        and not guest.hasManagedSaveImage(0)
+                    ):
+                        raise ValueError(
+                            "Media still referenced by a guest or snapshot. Shut down the installer and check attachments."
+                        )
+                    disk.remove(src)
+                    trays.append((guest, ET.tostring(disk, encoding="unicode")))
+    for guest, xml in trays:
+        if guest.isActive():
+            raise ValueError("Guest started during cleanup")
+        guest.updateDeviceFlags(xml, libvirt.VIR_DOMAIN_AFFECT_CONFIG)
+
+
+def staged_media(uri, token=None):
+    """List owned copies or remove one explicitly selected, inactive job's copy."""
+    if uri != "qemu:///system":
+        return []
+    root = state_root()
+    if token is None:
+        items = []
+        with closing(libvirt.open(uri)) as conn:
+            for file in sorted(root.glob("stage-*.json")):
+                key = file.stem.removeprefix("stage-")
+                try:
+                    record, _ = staged_volume(conn, root, key)
+                except (OSError, ValueError, KeyError, libvirt.libvirtError):
+                    continue
+                items.append(
+                    dict(
+                        token=key,
+                        guest=record["guest"],
+                        size=record["size"],
+                        path=record["path"],
+                    )
+                )
+        return items
+    with closing(libvirt.open(uri)) as conn:
+        record, _ = staged_volume(conn, root, token)
+        with (root / (token.split("-")[0] + ".jsonl")).open("rb") as log:
+            try:
+                fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError(
+                    "Installation still running; keep its media attached."
+                ) from None
+            check_references(conn, record, eject=True)
+            check_references(conn, record)
+            _, volume = staged_volume(conn, root, token)
+            volume.delete(0)
+            (root / f"stage-{token}.json").unlink()
+    return []
+
+
+def deployment_domain(conn, p):
+    """Never adopt a replacement guest after a potentially hours-long install."""
+    dom = conn.lookupByUUIDString(p["uuid"])
+    if dom.UUIDString() != p["uuid"] or dom.name() != p["name"]:
+        raise ValueError("Guest identity changed. No further setup will be attempted.")
+    return dom
 
 
 def deploy(p, root, report):
@@ -1195,8 +1360,16 @@ def deploy(p, root, report):
         created = []
         try:
             if p["uri"] == "qemu:///system":
-                for src in [iso] + ([seed] if seed else []):
-                    vol = upload(conn, pool, src, "rtd-" + p["id"] + "-" + src.name)
+                media = [iso] + ([seed] if seed else [])
+                if pool.info()[3] < required * 1024**3 + sum(
+                    Path(src).stat().st_size for src in media
+                ):
+                    raise ValueError(
+                        "Insufficient pool space for disks and staged installation media"
+                    )
+                for src in media:
+                    kind = "installer" if src == iso else "answer"
+                    vol = stage_media(conn, pool, p, src, kind, root)
                     volumes.append(vol)
                     if src == iso:
                         iso = vol.path()
@@ -1213,9 +1386,16 @@ def deploy(p, root, report):
                     args[pos] = "detect=on,require=off"
             run(args, timeout=21600, env=env)
         except Exception:
-            discard_unattached(conn, p["name"], volumes + created)
+            discard_unattached(
+                conn,
+                p["name"],
+                volumes + created,
+                uuid=p.get("uuid"),
+                root=root,
+                pool=p["pool"],
+            )
             raise
-        dom = conn.lookupByName(p["name"])
+        dom = deployment_domain(conn, p)
         manual = p.get("install_mode") == "manual"
         if disks:
             template_metadata(
@@ -1244,11 +1424,14 @@ def deploy(p, root, report):
             if staged:
                 wait_for_install(dom, p, report)
         finally:
+            dom = deployment_domain(conn, p)
             report("Removing installer media")
             for flags in (
                 libvirt.VIR_DOMAIN_AFFECT_CONFIG,
                 libvirt.VIR_DOMAIN_AFFECT_LIVE,
             ):
+                if flags == libvirt.VIR_DOMAIN_AFFECT_LIVE and not dom.isActive():
+                    continue
                 xml = dom.XMLDesc(
                     libvirt.VIR_DOMAIN_XML_INACTIVE
                     if flags == libvirt.VIR_DOMAIN_AFFECT_CONFIG
@@ -1264,9 +1447,14 @@ def deploy(p, root, report):
                             ET.tostring(disk, encoding="unicode"), flags
                         )
             for vol in volumes:
-                vol.delete(0)
-    verify(dom, p, report, ready=staged)
+                token = Path(vol.path()).stem.removeprefix("rtd-")
+                record, owned = staged_volume(conn, root, token)
+                check_references(conn, record)
+                owned.delete(0)
+                (root / f"stage-{token}.json").unlink()
+    verify(deployment_domain(conn, p), p, report, ready=staged)
     if p.get("template_role", "none") != "none":
+        dom = deployment_domain(conn, p)
         report("Shutting down verified template")
         if dom.isActive():
             dom.shutdown()
@@ -1290,11 +1478,14 @@ def state_root():
     return root
 
 
-def worker(p):
+def worker(p, clone_job=None):
     os.umask(0o077)
     root = state_root()
     log = root / (p["id"] + ".jsonl")
 
+    # A lock survives long silent installer phases and is released on process death.
+    guard = log.open("a")
+    fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
     control = root / (p["id"] + ".control")
 
     def write_event(message, state):
@@ -1325,6 +1516,8 @@ def worker(p):
                 raise ValueError("Expected running guest")
             verify(dom, p, report)
             report("Automation verified", "completed")
+        elif p.get("clone"):
+            clone_job(p, report)
         elif p.get("personalize"):
             personalize(p, report)
         elif p.get("download"):
@@ -1351,13 +1544,16 @@ def worker(p):
     except DownloadCancelled:
         write_event("Download cancelled", "cancelled")
     except Exception as exc:
-        write_event(
+        reason = (
             "Operation timed out"
             if isinstance(exc, subprocess.TimeoutExpired)
-            else str(exc)[:500],
-            "failed",
+            else str(exc)[:500]
         )
+        if p.get("clone"):
+            reason += " · Inspect the clone and retained disks before retrying. Keep incomplete copies stopped."
+        write_event(reason, "failed")
     finally:
+        guard.close()
         control.unlink(missing_ok=True)
 
 
@@ -1369,7 +1565,7 @@ def personalize(p, report):
     d = conn.lookupByUUIDString(p["uuid"])
     if d.name() != p["name"] or d.isActive():
         raise ValueError("Expected stopped clone")
-    xml = d.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE)
+    xml = d.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE | libvirt.VIR_DOMAIN_XML_SECURE)
     root = ET.fromstring(xml)
     if root.findall("./devices/hostdev"):
         raise ValueError("Cannot isolate passthrough devices")
