@@ -533,7 +533,10 @@ class Wizard(Gtk.Dialog):
         spec = self.schema[key]
         title = LABELS.get(key, key.capitalize())
         if key == "host":
-            w = combo(list(self.parent_window.hosts))
+            w = Gtk.ComboBoxText()
+            for host in self.parent_window.hosts:
+                w.append(host, self.parent_window.host_label(host))
+            w.set_active(0)
         elif key in ("pool", "network", "password_ref", "version"):
             w = Gtk.ComboBoxText.new_with_entry()
             w.get_child().get_accessible().set_name(title)
@@ -645,7 +648,7 @@ class Wizard(Gtk.Dialog):
         ]:
             w.get_parent().get_parent().set_visible(show)
         self.overview.set_text(
-            f"{val('host')}   /   {val('name')}     ·     {val('cores') * val('sockets') * val('threads')} vCPU     ·     {val('memory_mib') / 1024:g} GiB memory     ·     {val('disk_gib')} GiB disk"
+            f"{self.parent_window.host_label(val('host'))}   /   {val('name')}     ·     {val('cores') * val('sockets') * val('threads')} vCPU     ·     {val('memory_mib') / 1024:g} GiB memory     ·     {val('disk_gib')} GiB disk"
         )
         tested = (val("distribution"), val("version")) in TESTED and val(
             "media"

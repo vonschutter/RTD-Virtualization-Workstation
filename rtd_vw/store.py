@@ -56,6 +56,16 @@ def hosts():
         return dict(c.execute("select * from hosts"))
 
 
+def host_labels():
+    with db() as c:
+        return {
+            key.removeprefix("host-label:"): json.loads(value)
+            for key, value in c.execute(
+                "select k,v from prefs where k glob 'host-label:*'"
+            )
+        }
+
+
 def add(name, uri):
     if not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", name):
         raise ValueError("Invalid host alias")
@@ -64,7 +74,7 @@ def add(name, uri):
         c.execute("insert into hosts values(?,?)", (name, uri))
 
 
-def edit_host(host, original, uri, offline):
+def edit_host(host, original, uri, offline, display_name=None):
     """Keep the alias and historical task endpoints stable across edits."""
     transport.address(uri)
     with db() as c:
@@ -73,6 +83,13 @@ def edit_host(host, original, uri, offline):
         )
         if not changed.rowcount:
             raise ValueError("This connection has changed. Reopen it before editing.")
+        if display_name is not None:
+            c.execute(
+                "insert or replace into prefs values(?,?)",
+                ("host-label:" + host, json.dumps(display_name)),
+            )
+        if offline is None:
+            return
         c.execute(
             "insert or replace into prefs values('offline',?)",
             (json.dumps(sorted(offline)),),

@@ -112,7 +112,7 @@ The same options apply to **New Virtual Machine** and **Create Template**.
 
 ## First deployment
 
-1. Select **Local Computer** for the system daemon, or **Add Host** for an SSH host or URI override (such as `qemu:///session`). Check **Storage pools** and **Networks** on the host page. Use [Edit Connection](docs/edit-connection.png) to change a saved host’s address, SSH login, port or libvirt scope, even while offline.
+1. Select **Local Computer** for the system daemon, or **Add Host** for an SSH host or URI override (such as `qemu:///session`). Check **Storage pools** and **Networks** on the host page. Use [Edit Connection](docs/edit-connection.png) to change a saved host’s display name, address, SSH login, port or libvirt scope, even while offline.
 2. Select **New Virtual Machine** (Ctrl+N). Choose Ubuntu Server 24.04 or Debian 13, check the suggested name, and leave the verified download enabled.
 3. In **Resources**, check memory, processors, disk, pool and network. Session connections default to user networking. In **Account & Setup**, select a saved password or choose **Set Password**. Only its name is saved in the profile.
 4. Review the settings and choose **Create Virtual Machine**. Review any guest administrator scripts before trusting them. **Machine Actions → Run Scripts Again** repeats a profile’s steps on an existing guest without reinstalling.

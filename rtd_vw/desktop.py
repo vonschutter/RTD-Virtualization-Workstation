@@ -80,7 +80,7 @@ class ConnectionEditor(Gtk.Dialog):
 
     def __init__(self, owner, host):
         super().__init__(
-            title="Edit Connection · " + host,
+            title="Edit Connection · " + owner.host_label(host),
             transient_for=owner,
             modal=True,
             destroy_with_parent=True,
@@ -91,7 +91,7 @@ class ConnectionEditor(Gtk.Dialog):
         self.get_style_context().add_class("rtd")
         self.set_default_size(535, -1)
         self.add_button("Cancel", Gtk.ResponseType.CANCEL)
-        self.add_button("Save Offline", self.OFFLINE)
+        self.save_button = self.add_button("Save Offline", self.OFFLINE)
         self.add_button("Test and Connect", self.CONNECT).get_style_context().add_class(
             "suggested-action"
         )
@@ -101,6 +101,12 @@ class ConnectionEditor(Gtk.Dialog):
         pack(
             self.body,
             label("SSH connection" if remote else "Local connection", "heading"),
+        )
+        self.server_name = self.field("Server name", owner.host_label(host))
+        self.server_name.set_max_length(63)
+        pack(
+            self.body,
+            detail(f"Display name only. Saved profiles use the alias “{host}”."),
         )
         self.address = None
         if remote:
@@ -128,12 +134,39 @@ class ConnectionEditor(Gtk.Dialog):
                 "System shows host-wide VMs. Session shows the login account’s VMs."
             ),
         )
+        self.endpoint_fields = [self.address, self.user, self.port] if remote else []
+        self.initial_endpoint = self.endpoint()
+        for field in [self.server_name, self.scope, *self.endpoint_fields]:
+            field.connect("changed", self.update_save)
         self.status = detail("")
         self.status.set_selectable(True)
         pack(self.body, self.status)
         self.connect("response", self.respond)
         self.show_all()
         self.status.hide()
+
+    def endpoint(self):
+        return self.scope.get_active_id(), [
+            field.get_text() for field in self.endpoint_fields
+        ]
+
+    def name_only(self):
+        return (
+            self.endpoint() == self.initial_endpoint
+            and self.server_name.get_text().strip() != self.owner.host_label(self.host)
+        )
+
+    def update_save(self, *_):
+        rename = self.name_only()
+        self.save_button.set_label("Save Name" if rename else "Save Offline")
+        default = self.OFFLINE if rename else self.CONNECT
+        for action in (self.OFFLINE, self.CONNECT):
+            style = self.get_widget_for_response(action).get_style_context()
+            if action == default:
+                style.add_class("suggested-action")
+            else:
+                style.remove_class("suggested-action")
+        self.set_default_response(default)
 
     def field(self, title, text):
         field = Gtk.Entry(text=text, width_chars=27, activates_default=True)
@@ -153,6 +186,21 @@ class ConnectionEditor(Gtk.Dialog):
             self.destroy()
             return
         try:
+            name = self.server_name.get_text().strip()
+            if not name or not name.isprintable():
+                raise ValueError("Enter a server name.")
+            if any(
+                name.casefold() == self.owner.host_label(h).casefold()
+                for h in self.owner.hosts
+                if h != self.host
+            ):
+                raise ValueError("Another connection already uses that server name.")
+            if response == self.OFFLINE and self.name_only():
+                store.edit_host(self.host, self.original, self.original, None, name)
+                self.owner.set_host_label(self.host, name)
+                self.owner.rebuild()
+                self.destroy()
+                return
             scope = self.scope.get_active_id()
             uri = (
                 transport.ssh_uri(
@@ -164,7 +212,7 @@ class ConnectionEditor(Gtk.Dialog):
                 if self.address
                 else "qemu:///" + scope
             )
-        except ValueError as exc:
+        except Exception as exc:
             self.feedback(str(exc))
             return
 
@@ -173,7 +221,7 @@ class ConnectionEditor(Gtk.Dialog):
                 return
             try:
                 if self.owner.apply_connection(
-                    self.host, self.original, uri, data, self
+                    self.host, self.original, uri, data, self, name
                 ):
                     self.destroy()
                 else:
@@ -303,6 +351,7 @@ class Window(Navigation, Gtk.Window):
         self.set_default_size(*store.get("size", [1270, 825]))
         self.set_icon_name("computer")
         self.hosts = store.hosts()
+        self.host_labels = store.host_labels()
         self.host = store.get("last", "local")
         self.offline = set(store.get("offline", []))
         self.info = {}
@@ -729,6 +778,7 @@ class Window(Navigation, Gtk.Window):
             tuple(
                 (
                     h,
+                    self.host_label(h),
                     uri,
                     h in self.offline,
                     (data["memory"], data["cpus"], data.get("disk_path"))
@@ -746,7 +796,7 @@ class Window(Navigation, Gtk.Window):
         pack(
             self.home,
             spread(
-                label(host or "Virtual Machines", "page-title"),
+                label(self.host_label(host) or "Virtual Machines", "page-title"),
                 pack(
                     box(),
                     icon_button(
@@ -800,7 +850,7 @@ class Window(Navigation, Gtk.Window):
                     self.monitors[h] = monitor
                 count = sum(not vm.get("is_template") for vm in data["vms"])
                 summary = detail(f"{count} machine" + ("" if count == 1 else "s"))
-                title = label("Local Computer" if h == "local" else h, "heading")
+                title = label(self.host_label(h), "heading")
                 item = card(
                     spread(
                         title,
@@ -835,7 +885,7 @@ class Window(Navigation, Gtk.Window):
             elif data or h in self.offline:
                 item = card(
                     label(
-                        h
+                        self.host_label(h)
                         + " · "
                         + (
                             "Disconnected" if h in self.offline else "Connection Failed"
@@ -858,14 +908,16 @@ class Window(Navigation, Gtk.Window):
                             "Connection Details",
                             lambda h=h, data=data: document(
                                 self,
-                                h,
+                                self.host_label(h),
                                 self.hosts[h] + "\n" + str(data or "Disconnected"),
                             ),
                         ),
                     ),
                 )
             else:
-                item = card(spread(label("Connecting to " + h + "…"), edit))
+                item = card(
+                    spread(label("Connecting to " + self.host_label(h) + "…"), edit)
+                )
             pack(self.home, item)
         for monitor in previous.values():
             monitor.stop()
@@ -877,7 +929,9 @@ class Window(Navigation, Gtk.Window):
                 row = button(
                     "", lambda h=h, u=v["uuid"]: self.open_vm(h, u), style="flat"
                 )
-                describe(row, f"Open {v['name']} on {h} · {v['state']}")
+                describe(
+                    row, f"Open {v['name']} on {self.host_label(h)} · {v['state']}"
+                )
                 title = label(v["name"], "heading")
                 title.set_ellipsize(3)
                 inner = spread(
@@ -891,7 +945,7 @@ class Window(Navigation, Gtk.Window):
                             title,
                         ),
                         label(
-                            f"{h}   ·   {v['cpu']} vCPU   ·   {v['memory'] / 1024:g} GiB",
+                            f"{self.host_label(h)}   ·   {v['cpu']} vCPU   ·   {v['memory'] / 1024:g} GiB",
                             "muted",
                         ),
                     ),
@@ -1031,7 +1085,7 @@ class Window(Navigation, Gtk.Window):
             card(
                 spread(page.heading, page.settings),
                 page.summary,
-                detail(h + "   ·   " + uid),
+                detail(self.host_label(h) + "   ·   " + uid),
             ),
             card(label("Processor Usage", "heading"), page.chart, page.perf),
         )
@@ -1102,7 +1156,7 @@ class Window(Navigation, Gtk.Window):
                     uuid,
                     protocol,
                     heads,
-                    page.name_ + " · " + h,
+                    page.name_ + " · " + self.host_label(h),
                     allowed=lambda: (
                         self.tabs.get(pair) is page
                         and services.permitted(self.vm(*pair), "console")
@@ -1116,7 +1170,7 @@ class Window(Navigation, Gtk.Window):
                         page.detached.close()
                         return
                     window = page.detached = Gtk.Window(
-                        title=page.name_ + " · " + h,
+                        title=page.name_ + " · " + self.host_label(h),
                         default_width=1024,
                         default_height=700,
                     )
@@ -1573,7 +1627,15 @@ class Window(Navigation, Gtk.Window):
     def edit_connection(self, host):
         ConnectionEditor(self, host)
 
-    def apply_connection(self, host, original, uri, data, dialog):
+    def set_host_label(self, host, name):
+        self.host_labels[host] = name
+        for page in self.pages.get_children():
+            if getattr(page, "ssh_host", None) == host:
+                page.ssh_title = "SSH · " + name
+                if self.pages.get_nth_page(self.pages.get_current_page()) is page:
+                    self.ssh_title = page.ssh_title
+
+    def apply_connection(self, host, original, uri, data, dialog, name):
         if any(h == host for h, _ in self.busy):
             raise ValueError("Wait for the current machine operation to finish.")
         offline = data is None
@@ -1589,7 +1651,7 @@ class Window(Navigation, Gtk.Window):
             and views
             and not confirm(
                 dialog,
-                "Close views on " + host + "?",
+                "Close views on " + self.host_label(host) + "?",
                 "This closes the host’s open consoles and SSH terminals. VMs keep running.",
                 "Close Views",
                 False,
@@ -1597,7 +1659,8 @@ class Window(Navigation, Gtk.Window):
         ):
             return False
         disconnected = self.offline | {host} if offline else self.offline - {host}
-        store.edit_host(host, original, uri, disconnected)
+        store.edit_host(host, original, uri, disconnected, name)
+        self.set_host_label(host, name)
         self.pending.pop(host, None)
         self.offline = disconnected
         self.hosts[host] = uri
@@ -1618,7 +1681,7 @@ class Window(Navigation, Gtk.Window):
             self.info[host] = data
         self.show_host(host)
         self.rebuild()
-        self.notify(f"{host} · " + ("Saved offline" if offline else "Connected"))
+        self.notify(f"{name} · " + ("Saved offline" if offline else "Connected"))
         return True
 
     def connection(self, enabled):
@@ -1647,7 +1710,7 @@ class Window(Navigation, Gtk.Window):
             return message(self, "Select an SSH host first.")
         terminal = console.terminal(uri)
         terminal.ssh_host = self.host
-        terminal.ssh_title = "SSH · " + self.host
+        terminal.ssh_title = "SSH · " + self.host_label(self.host)
         self.add_workspace(terminal)
 
     def profiles(self, target=None):

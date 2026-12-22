@@ -74,6 +74,9 @@ def machine_menu(target, activate, toggle):
 
 
 class Navigation:
+    def host_label(self, host):
+        return self.host_labels.get(host, "Local Computer" if host == "local" else host)
+
     def setup_navigation(self):
         self.history = store.get("recent", [])
         self.collapsed = set(store.get("collapsed", []))
@@ -238,7 +241,7 @@ class Navigation:
             page = self.tabs.get(pair)
             self.header.set_title(vm["name"] if vm else "Machine Unavailable")
             self.header.set_subtitle(
-                pair[0]
+                self.host_label(pair[0])
                 + "  ·  "
                 + (vm["state"] if vm else "Reconnect or refresh the host")
             )
@@ -259,11 +262,14 @@ class Navigation:
                 )
                 self.primary.set_label(title)
                 self.primary.set_sensitive(pair not in self.busy)
-                describe(self.primary, f"{title} · {vm['name']} on {pair[0]}")
+                describe(
+                    self.primary,
+                    f"{title} · {vm['name']} on {self.host_label(pair[0])}",
+                )
                 self.primary.show()
         else:
             self.header.set_title(
-                self.ssh_title or self.host_view or "Virtual Machines"
+                self.ssh_title or self.host_label(self.host_view) or "Virtual Machines"
             )
             self.header.set_subtitle(None)
 
@@ -323,7 +329,7 @@ class Navigation:
         for h in self.hosts:
             data = self.info.get(h)
             online = isinstance(data, dict)
-            name = "Local Computer" if h == "local" else h
+            name = self.host_label(h)
             children = []
             if online:
                 for v in sorted(data["vms"], key=lambda x: x["name"].casefold()):
@@ -343,7 +349,7 @@ class Navigation:
                                 "@templates",
                                 v["name"]
                                 + " · "
-                                + h
+                                + name
                                 + " · "
                                 + v.get("template_stage", v["state"]),
                                 h,
@@ -355,7 +361,7 @@ class Navigation:
                     children.append(row)
                     if [h, v["uuid"]] in favorites or [h, v["name"]] in favorites:
                         starred.append(
-                            ("@star", v["name"] + "   ·   " + h, h, "vm", v["uuid"])
+                            ("@star", v["name"] + "   ·   " + name, h, "vm", v["uuid"])
                         )
             if not query or children or query in name.casefold():
                 groups.append(
@@ -509,7 +515,7 @@ class Navigation:
         entry("All Hosts", lambda: self.show_host(None))
         for page in self.pages.get_children()[1:]:
             title = (
-                f"{page.name_} · {page.pair[0]}"
+                f"{page.name_} · {self.host_label(page.pair[0])}"
                 if hasattr(page, "pair")
                 else page.ssh_title
             )

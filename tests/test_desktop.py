@@ -147,7 +147,7 @@ def test_action_target_tracks_tab_not_focus(workstation, monkeypatch):
     w.search.set_text("lab")
     w.rebuild()
     assert w.selected == ("local", "local-id")
-    assert "local" in w.header.get_subtitle()
+    assert "Local Computer" in w.header.get_subtitle()
     w.info["local"]["vms"][0]["uuid"] = "replacement"
     w.rebuild()
     assert not w.primary.get_visible()
@@ -626,7 +626,7 @@ def test_machine_switcher_without_workspace_tabs(workstation):
     assert page.view.get_visible_child_name() == "Console"
     select("Overview")
     assert page.view.get_visible_child_name() == "Overview"
-    select("ubuntu-dev · local")
+    select("ubuntu-dev · Local Computer")
     assert w.selected == ("local", "local-id")
     select("Close View")
     assert w.selected == ("lab", "lab-id")
@@ -992,3 +992,44 @@ def test_scope_edit_ignores_old_inventory(tmp_path, monkeypatch):
         assert w.info["local"] is session
     finally:
         w.destroy()
+
+
+@pytest.mark.parametrize("offline", [True, False])
+def test_server_name_is_independent_of_connection(workstation, monkeypatch, offline):
+    from rtd_vw import desktop, store
+
+    w = workstation
+    uri = w.hosts["lab"]
+    store.add("lab", uri)
+    if offline:
+        w.offline.add("lab")
+        w.info.pop("lab")
+        store.put("offline", ["lab"])
+    else:
+        w.open_vm("lab", "lab-id")
+    w.show_host("lab")
+    monkeypatch.setattr(
+        w, "async_call", lambda *_: pytest.fail("Unexpected connection")
+    )
+    d = desktop.ConnectionEditor(w, "lab")
+    assert d.server_name.get_text() == "lab"
+    for invalid in ("   ", "Local Computer"):
+        d.server_name.set_text(invalid)
+        d.response(d.OFFLINE)
+        assert d.get_visible() and d.status.get_visible()
+    d.server_name.set_text("isis")
+    assert d.save_button.get_label() == "Save Name"
+    d.save_button.clicked()
+    assert not d.get_visible()
+    assert w.header.get_title() == "isis"
+    assert any(
+        row[0].startswith("isis") and row[1] == "lab" for row in w.tree.get_model()
+    )
+    assert store.host_labels()["lab"] == "isis"
+    assert store.hosts()["lab"] == uri
+    assert ("lab" in w.offline) == offline
+    assert ("lab" in store.get("offline", [])) == offline
+    assert (("lab", "lab-id") in w.tabs) != offline
+    d = desktop.ConnectionEditor(w, "lab")
+    assert d.server_name.get_text() == "isis" and d.address.get_text() == "lab"
+    d.destroy()

@@ -84,11 +84,12 @@ A dash means no reading, not zero usage. Workstation retries failed connections.
 ### Edit a saved connection
 
 1. Select the host and choose **Edit Connection…**, or right-click its sidebar entry. This works even when the host is offline.
-2. Enter a hostname, SSH alias, IPv4 or IPv6 address. Leave the SSH username or port blank to use your SSH defaults. For a local connection, only the libvirt scope is editable.
-3. Choose **Test and Connect** to check access before saving. A failed test leaves the saved connection unchanged. If SSH reports a changed host key, verify the new fingerprint with the host administrator before updating your trusted keys.
-4. Alternatively, choose **Save Offline** to save without contacting the host. Choose **Connect** when it is reachable.
+2. To rename the sidebar entry, change **Server name** (for example, from `kvmserver1` to `isis`) and choose **Save Name**. This works offline and leaves open consoles and the SSH destination unchanged.
+3. To change the destination, enter a hostname, SSH alias, IPv4 or IPv6 address. Leave the SSH username or port blank to use your SSH defaults. For a local connection, only the libvirt scope is editable.
+4. Choose **Test and Connect** to check access before saving. A failed test leaves the saved connection unchanged. If SSH reports a changed host key, verify the new fingerprint with the host administrator before updating your trusted keys.
+5. Alternatively, choose **Save Offline** to save without contacting the host. Choose **Connect** when it is reachable.
 
-The sidebar alias stays the same, so saved profiles will use the new destination. Earlier tasks retain their original connection. If asked to close open consoles and SSH terminals, finish any shell work first. Closing the views does not shut down VMs.
+The original alias remains the internal identifier for saved profiles. If you also change the destination, profiles will use the new destination. Earlier tasks retain their original connection. If asked to close open consoles and SSH terminals, finish any shell work first. Closing the views does not shut down VMs.
 
 ![Edit Connection with a sample SSH endpoint](docs/edit-connection.png)
 
