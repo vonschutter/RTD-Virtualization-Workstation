@@ -36,11 +36,30 @@ POWER = {
 
 def attributes(xml, name):
     root = ET.fromstring(xml)
-    match = re.fullmatch(
-        r"RTD:(server|vdi):([a-z]+):(building|manual|ready)", root.findtext("title", "")
+    marker = root.find(f"./metadata/{{{target.TEMPLATE_NS}}}template")
+    legacy = name.startswith("Template") and root.findtext("title", "").startswith(
+        "RTD:"
     )
+    if marker is not None:
+        return dict(
+            legacy_title=legacy,
+            template_role=marker.get("role"),
+            os=marker.get("distribution"),
+            template_stage=marker.get("stage"),
+        )
+    # Older builds used the display title. During virt-install only, the
+    # description carries the stage until we can set namespaced metadata.
+    value = root.findtext("title", "")
+    if name.startswith("Template") and value == name:
+        value = root.findtext("description", "")
+    match = re.fullmatch(r"RTD:(server|vdi):([a-z0-9]+):(building|manual|ready)", value)
     if match:
-        return dict(template_role=match[1], os=match[2], template_stage=match[3])
+        return dict(
+            template_role=match[1],
+            os=match[2],
+            template_stage=match[3],
+            legacy_title=legacy,
+        )
     identity = root.find("./metadata/{*}libosinfo/{*}os")
     hint = (
         (identity.get("id", "") if identity is not None else "") + " " + name
@@ -220,6 +239,8 @@ ALLOWED_STATES = {
     "serial": {"Running", "Paused"},
     "settings": {"Stopped"},
     "clone": {"Stopped"},
+    "template-copy": {"Stopped"},
+    "repair-title": {"Stopped"},
     "undefine": {"Stopped"},
     "snapshot": {"Running", "Paused", "Stopped"},
     "restore": {"Running", "Paused", "Stopped"},
@@ -231,7 +252,9 @@ ALLOWED_STATES = {
 def permitted(vm, op):
     return bool(
         vm
-        and not (op == "clone" and vm.get("template_stage") == "building")
+        and not (
+            op in ("clone", "template-copy") and vm.get("template_stage") == "building"
+        )
         and vm["state"] in ALLOWED_STATES.get(op, ())
         and vm.get("writable", True)
     )
@@ -283,47 +306,84 @@ def clone_name(name):
 
 
 def clone_storage(conn, source, name, pool_name):
-    if not pool_name:
+    if not pool_name and not source.name().lower().startswith("template"):
         return ["--auto-clone"]
-    pool = conn.storagePoolLookupByName(pool_name)
-    definition = ET.fromstring(pool.XMLDesc(0))
-    path = definition.findtext("target/path")
-    if (
-        not pool.isActive()
-        or definition.get("type") != "dir"
-        or not path
-        or not path.startswith("/")
-    ):
-        raise ValueError("Choose an active directory pool for the clone")
+    # virt-clone's auto naming preserves the template prefix on extra disks.
+    # Resolve each source pool separately when "Same as source" is selected.
+    destinations = {}
+
+    def destination(disk):
+        key = pool_name
+        if not key:
+            src = disk.find("source")
+            if src is None:
+                raise ValueError("Choose a destination directory for this template")
+            key = src.get("pool")
+            if not key and src.get("file"):
+                try:
+                    volume = conn.storageVolLookupByPath(src.get("file"))
+                    key = volume.storagePoolLookupByVolume().name()
+                except libvirt.libvirtError as exc:
+                    raise ValueError(
+                        "Choose a destination directory for unmanaged template disks"
+                    ) from exc
+        if not key:
+            raise ValueError("Choose a destination directory for this template")
+        if key not in destinations:
+            pool = conn.storagePoolLookupByName(key)
+            definition = ET.fromstring(pool.XMLDesc(0))
+            path = definition.findtext("target/path")
+            if (
+                not pool.isActive()
+                or definition.get("type") != "dir"
+                or not path
+                or not path.startswith("/")
+            ):
+                raise ValueError("Choose an active directory pool for the clone")
+            pool.refresh(0)
+            destinations[key] = path, set(pool.listVolumes())
+        return destinations[key]
+
     disks = ET.fromstring(source.XMLDesc(0)).findall("./devices/disk[@device='disk']")
     args = []
-    pool.refresh(0)
-    existing = set(pool.listVolumes())
     for disk in disks:
         if disk.find("readonly") is not None or disk.find("shareable") is not None:
+            if name.startswith("Template_"):
+                raise ValueError(
+                    "A template copy requires private disks. Detach shared or read-only disks first."
+                )
             continue
         driver = disk.find("driver")
         fmt = driver.get("type") if driver is not None else "raw"
         if fmt not in ("raw", "qcow2") or disk.get("type") not in ("file", "volume"):
             raise ValueError("Choose source storage for non-file or special disks")
-        suffix = "" if not args else f"-{len(args) // 2 + 1}"
-        filename = f"{name}{suffix}.{fmt}"
+        path, existing = destination(disk)
+        filename = target.disk_name(name, len(args) // 2 + 1, fmt)
         if filename in existing:
-            raise ValueError(f"{filename} already exists in {pool_name}")
+            raise ValueError(f"{filename} already exists in {path}")
         args.extend(["--file", path.rstrip("/") + "/" + filename])
     if not args:
         raise ValueError("No private disks to copy")
     return args
 
 
-def prepare_clone(conn, source, clone, size):
+def prepare_clone(conn, source, clone, size, *, template=False):
     xml = clone.XMLDesc(0)
     root = ET.fromstring(xml)
     marked = attributes(xml, clone.name()).get("template_stage")
     if source.UUIDString() == clone.UUIDString() or clone.isActive():
         raise ValueError("Expected an independent stopped clone")
-    if marked:
-        root.remove(root.find("title"))
+    marker = root.find(f"./metadata/{{{target.TEMPLATE_NS}}}template")
+    if marker is not None:
+        root.find("metadata").remove(marker)
+    title = root.find("title")
+    remove_title = title is not None and (
+        template or marked or (title.text or "").lower().startswith("template")
+    )
+    if remove_title:
+        root.remove(title)
+    if template:
+        ET.SubElement(root, "title").text = clone.name()
     if size:
         from .hardware import resize
 
@@ -346,7 +406,7 @@ def prepare_clone(conn, source, clone, size):
         volume = conn.storageVolLookupByPath(path)
         if volume.info()[1] < disk * 2**30:
             volume.resize(disk * 2**30, 0)
-    if size or marked:
+    if size or marked or template or remove_title:
         conn.defineXML(ET.tostring(root, encoding="unicode"))
 
 
@@ -384,6 +444,23 @@ def action(host, name, op, value=None, *, uuid=None):
                 d.revertToSnapshot(d.snapshotLookupByName(value))
             elif op == "delete-snapshot":
                 d.snapshotLookupByName(value).delete()
+            elif op == "repair-title":
+                attrs = attributes(d.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE), name)
+                if d.isActive() or not attrs.get("legacy_title"):
+                    raise ValueError(
+                        "Select a stopped template with a legacy RTD title."
+                    )
+                target.template_metadata(
+                    d, attrs["template_role"], attrs["os"], attrs["template_stage"]
+                )
+                d.setMetadata(
+                    libvirt.VIR_DOMAIN_METADATA_TITLE,
+                    name,
+                    None,
+                    None,
+                    libvirt.VIR_DOMAIN_AFFECT_CONFIG,
+                )
+                copy_local_definition(uri, d)
             elif op == "settings":
                 if d.isActive():
                     raise ValueError("Shut down before editing hardware")
@@ -396,13 +473,24 @@ def action(host, name, op, value=None, *, uuid=None):
                 store.put("backup:" + host + d.UUIDString(), d.XMLDesc(2))
                 updated = c.defineXMLFlags(value, 1)
                 copy_local_definition(uri, updated)
-            elif op == "clone":
+            elif op in ("clone", "template-copy"):
                 if d.isActive():
                     raise ValueError("Shut down the source first")
-                new, custom, *sizes = value
+                template = op == "template-copy"
+                if template:
+                    new, pool_name = value
+                    if not valid(new).startswith("Template_") or not pool_name:
+                        raise ValueError(
+                            "Choose a Template_ name and a destination folder"
+                        )
+                    custom, size = False, None
+                else:
+                    new, custom, *sizes = value
+                    clone_name(new)
+                    size = sizes[0] if sizes else None
+                    pool_name = sizes[1] if len(sizes) > 1 else None
                 if attributes(d.XMLDesc(0), name).get("template_stage") == "building":
                     raise ValueError("Template has not finished installation")
-                clone_name(new)
                 args = [
                     "virt-clone",
                     "--connect",
@@ -411,7 +499,7 @@ def action(host, name, op, value=None, *, uuid=None):
                     name,
                     "--name",
                     new,
-                    *clone_storage(c, d, new, sizes[1] if len(sizes) > 1 else None),
+                    *clone_storage(c, d, new, pool_name),
                 ]
                 if name.startswith("-"):
                     raise ValueError("Invalid source")
@@ -420,9 +508,7 @@ def action(host, name, op, value=None, *, uuid=None):
                         "Clone failed; check source disks and available space"
                     )
                 try:
-                    prepare_clone(
-                        c, d, c.lookupByName(new), sizes[0] if sizes else None
-                    )
+                    prepare_clone(c, d, c.lookupByName(new), size, template=template)
                 except Exception as exc:
                     raise RuntimeError(
                         f"Clone {new} exists but setup failed: {exc}"

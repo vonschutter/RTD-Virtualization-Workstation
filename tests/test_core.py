@@ -351,7 +351,7 @@ def test_native_answers(dist, version, filename, tmp_path, monkeypatch):
     args = target.command(
         plan | dict(uri="qemu:///session"), p.media, iso, tmp_path / filename
     )
-    assert f"title=RTD:vdi:{dist}:building" in args
+    assert f"title={p.name},description=RTD:vdi:{dist}:building" in args
     assert doc not in str(args) and "--unattended" not in args
     if aux:
         assert iso.is_file() and str(iso) in str(args)
@@ -774,3 +774,109 @@ def test_local_disk_folder_registration(isolated, monkeypatch):
     assert target.local_disk_pool(uri, folder) == "existing-pool"
     conn.storagePoolDefineXML.assert_called_once()
     assert image.read_bytes() == b"existing"
+
+
+def test_template_volume_names_and_public_title(tmp_path):
+    import xml.etree.ElementTree as ET
+    from unittest.mock import Mock
+
+    p = guest(
+        name="Lab",
+        template_role="server",
+        install_mode="manual",
+        media="/dvd.iso",
+        sha256="b" * 64,
+        devices=[dict(kind="disk", value="12")],
+    )
+    data = p.model_dump() | dict(uri="qemu:///session")
+    name = "Template_Ubuntu_Server_Lab"
+    disks = target.template_disks(data)
+    assert disks == [(name + ".qcow2", p.disk_gib), (name + "-2.qcow2", 12)]
+    pool = Mock()
+    created = []
+    target.create_template_disks(pool, disks, "qcow2", created)
+    assert [
+        ET.fromstring(call.args[0]).findtext("name")
+        for call in pool.createXML.call_args_list
+    ] == [d[0] for d in disks]
+    args = target.command(data, p.media)
+    assert args[args.index("--name") + 1] == name
+    assert f"title={name},description=RTD:server:ubuntu:manual" in args
+    for filename, _ in disks:
+        assert any(arg.startswith(f"vol={p.pool}/{filename},") for arg in args)
+    dom = Mock()
+    dom.name.return_value = name
+    dom.UUIDString.return_value = "test-uuid"
+    dom.XMLDesc.return_value = f"<domain><name>{name}</name></domain>"
+    target.save_definition(dom, tmp_path)
+    assert (tmp_path / f"{name}-test-uuid.xml").read_text() == dom.XMLDesc.return_value
+    with pytest.raises(ValueError, match="Template"):
+        target.template_disks(data | {"name": "lab"})
+
+
+def test_native_template_metadata_removed_from_deployed_clone():
+    from unittest.mock import Mock
+    import xml.etree.ElementTree as ET
+
+    xml = f"""<domain><name>lab</name><title>Template_Debian_VDI</title>
+    <metadata><rtd:template xmlns:rtd="{target.TEMPLATE_NS}" role="vdi" distribution="debian" stage="ready"/></metadata></domain>"""
+    assert services.attributes(xml, "lab")["template_stage"] == "ready"
+    conn, source, clone = Mock(), Mock(), Mock()
+    clone.XMLDesc.return_value = xml
+    clone.name.return_value = "lab"
+    clone.isActive.return_value = False
+    services.prepare_clone(conn, source, clone, None)
+    clean = ET.fromstring(conn.defineXML.call_args.args[0])
+    assert clean.find("title") is None
+    assert clean.find("./metadata/{*}template") is None
+
+
+def test_deploy_same_pool_does_not_inherit_extra_disk_names():
+    from unittest.mock import Mock
+
+    conn, source = Mock(), Mock()
+    source.name.return_value = "Template_Lab"
+    source.XMLDesc.return_value = """<domain><devices>
+    <disk type="file" device="disk"><source file="/images/Template_Lab.qcow2"/><driver type="qcow2"/></disk>
+    <disk type="file" device="disk"><source file="/images/Template_Lab-2.qcow2"/><driver type="qcow2"/></disk>
+    </devices></domain>"""
+    conn.storageVolLookupByPath.return_value.storagePoolLookupByVolume.return_value.name.return_value = "images"
+    pool = conn.storagePoolLookupByName.return_value
+    pool.XMLDesc.return_value = (
+        '<pool type="dir"><target><path>/images</path></target></pool>'
+    )
+    pool.listVolumes.return_value = []
+    assert services.clone_storage(conn, source, "lab", None) == [
+        "--file",
+        "/images/lab.qcow2",
+        "--file",
+        "/images/lab-2.qcow2",
+    ]
+    pool.listVolumes.return_value = ["Template_Copy-2.qcow2"]
+    with pytest.raises(ValueError, match="already exists"):
+        services.clone_storage(conn, source, "Template_Copy", "images")
+
+
+def test_connection_edits_preserve_task_uri_and_alias(isolated):
+    original = "qemu+ssh://alex@old:2222/system"
+    store.add("lab", original)
+    task = store.start("lab", "Existing install", "a" * 32)
+    new = transport.ssh_uri("192.0.2.19", "test", "2202", "session")
+    store.edit_host("lab", original, new, {"lab"})
+    assert store.hosts()["lab"] == "qemu+ssh://test@192.0.2.19:2202/session"
+    assert store.get("offline") == ["lab"]
+    assert store.tasks(task)[0]["uri"] == original
+    with pytest.raises(ValueError, match="changed"):
+        store.edit_host("lab", original, "qemu:///session", set())
+    assert store.hosts()["lab"] == new and store.get("offline") == ["lab"]
+    uri = transport.ssh_uri("2001:db8::1", "alex", "2200", "system")
+    assert uri == "qemu+ssh://alex@[2001:db8::1]:2200/system"
+    assert transport.ssh(uri)[1:] == ["-p", "2200", "alex@2001:db8::1"]
+    for host, user, port in [
+        ("a:23", "", ""),
+        ("-oBad", "", ""),
+        ("a", "u:x", ""),
+        ("x", "", "65536"),
+    ]:
+        with pytest.raises(ValueError):
+            transport.ssh_uri(host, user, port, "system")

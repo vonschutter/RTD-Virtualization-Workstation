@@ -33,7 +33,7 @@ def description(key, recipe):
 
 
 class Manager(Gtk.Dialog):
-    CREATE, CUSTOM, DEPLOY, REMOVE = range(1, 5)
+    CREATE, CUSTOM, DEPLOY, REMOVE, REPAIR = range(1, 6)
 
     def __init__(self, parent, host=None, installed=False):
         super().__init__(title="Template Manager", transient_for=parent, modal=True)
@@ -96,6 +96,7 @@ class Manager(Gtk.Dialog):
             )
         self.add_button("Close", Gtk.ResponseType.CLOSE)
         self.custom = self.add_button("Custom Template…", self.CUSTOM)
+        self.repair = self.add_button("Fix Display Name…", self.REPAIR)
         self.remove = self.add_button("Remove…", self.REMOVE)
         self.remove.get_style_context().add_class("destructive-action")
         self.deploy = self.add_button("Deploy…", self.DEPLOY)
@@ -160,6 +161,8 @@ class Manager(Gtk.Dialog):
         self.create.set_sensitive(bool(key))
         self.deploy.set_visible(installed)
         self.remove.set_visible(installed)
+        self.repair.set_visible(bool(installed and vm and vm.get("legacy_title")))
+        self.repair.set_sensitive(services.permitted(vm, "repair-title"))
         self.deploy.set_sensitive(services.permitted(vm, "clone"))
         self.remove.set_sensitive(services.permitted(vm, "undefine"))
 
@@ -178,11 +181,15 @@ class Manager(Gtk.Dialog):
             else:
                 dialog.set_value("preset", key)
             dialog.present_wizard()
-        elif response in (self.REMOVE, self.DEPLOY) and key in self.targets:
+        elif (
+            response in (self.REMOVE, self.DEPLOY, self.REPAIR) and key in self.targets
+        ):
             pair = self.targets[key]
             vm = self.parent_window.vm(*pair)
             if vm and vm.get("is_template"):
-                if response == self.REMOVE:
+                if response == self.REPAIR:
+                    self.parent_window.dispatch("repair-title", pair)
+                elif response == self.REMOVE:
                     self.parent_window.dispatch("undefine", pair)
                 else:
                     self.parent_window.deploy_source(pair[0], vm)

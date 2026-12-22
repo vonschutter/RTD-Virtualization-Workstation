@@ -174,6 +174,13 @@ def template_name(system, role, preset="", custom=""):
     return base
 
 
+def template_copy_name(name):
+    """Use one canonical prefix even for copies of older template names."""
+    suffix = re.sub(r"^(?:template[_.-]*)+", "", name, flags=re.I)
+    suffix = re.sub(r"[^a-zA-Z0-9._-]+", "-", suffix).strip("_.-")
+    return "Template_" + (suffix or "Guest")
+
+
 def suggest(base, used, *, clone=False):
     """Strip legacy timestamps and internal suffixes before numbering new guests."""
     if clone:

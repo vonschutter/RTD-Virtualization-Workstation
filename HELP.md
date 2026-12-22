@@ -81,12 +81,23 @@ A dash means no reading, not zero usage. Workstation retries failed connections.
 4. Choose **Test and add**. Select the new host, check the URI and inspect its storage pools. If the inventory is unexpectedly empty, verify the scope and account.
 5. Use **Host Options → SSH Terminal** for a shell on the remote host. This is not a guest terminal. **Disconnect** closes workstation access without shutting down guests. Choose **Connect** to return.
 
+### Edit a saved connection
+
+1. Select the host and choose **Edit Connection…**, or right-click its sidebar entry. This works even when the host is offline.
+2. Enter a hostname, SSH alias, IPv4 or IPv6 address. Leave the SSH username or port blank to use your SSH defaults. For a local connection, only the libvirt scope is editable.
+3. Choose **Test and Connect** to check access before saving. A failed test leaves the saved connection unchanged. If SSH reports a changed host key, verify the new fingerprint with the host administrator before updating your trusted keys.
+4. Alternatively, choose **Save Offline** to save without contacting the host. Choose **Connect** when it is reachable.
+
+The sidebar alias stays the same, so saved profiles will use the new destination. Earlier tasks retain their original connection. If asked to close open consoles and SSH terminals, finish any shell work first. Closing the views does not shut down VMs.
+
+![Edit Connection with a sample SSH endpoint](docs/edit-connection.png)
+
 ## Prepare storage and networks
 
 ### Configure the local VM host
 
 1. Open **☰ → Preferences → Local VM Host**. Connect **Local Computer** to change its disk folder and network, even when a remote VM is selected.
-2. **VM definitions** is the local folder for **Save Profile**, **Open Profile** and **Export Profile**. It defaults to `~/.local/share/rtd-vw/profiles` unless XDG data storage is customized. The workstation also writes a private `rtd-<UUID>.xml` copy after local creation, cloning or hardware edits. Libvirt manages the active definitions. Editing or deleting a copy does not change the VM. These copies are not disk backups.
+2. **VM definitions** is the local folder for **Save Profile**, **Open Profile** and **Export Profile**. It defaults to `~/.local/share/rtd-vw/profiles` unless XDG data storage is customized. The workstation also writes a private `rtd-<UUID>.xml` copy (or `Template_…-<UUID>.xml` for a template) after local creation, cloning or hardware edits. Libvirt manages the active definitions. Editing or deleting a copy does not change the VM. These copies are not disk backups.
 3. Under **Local storage → VM disk files (.qcow2)**, replace `/var/lib/libvirt/images` with a folder such as `~/Virtual Machines/Disks`, or click **Browse** to choose a folder on another drive. Use a dedicated folder, not your whole home directory. Click **Save**, then **Use Folder** if prompted. Workstation creates a missing folder and registers it with libvirt. This is the default for new local disks and clones. Templates use it unless you choose a separate location under **☰ → Storage Locations**. Existing files are not moved; keep external drives mounted at the same path.
 4. **Bootable ISOs** is the destination for local downloads and **Media Manager → Add ISO**. Use **Browse** or type an absolute path or a path starting with `~/`. Save creates missing folders and checks new paths for write access.
 5. Under **Default network**, choose **Automatic**, **User networking** or an active virtual network. Click **Save** and open a new creation wizard. Existing machines, disks and files are not moved. To use a profile from the old folder, choose **Import Profile** and save it again.
@@ -283,8 +294,11 @@ Ubuntu GNOME and the default Ubuntu VDI from 24.04 onward use the official Deskt
 
 ### Reuse an existing machine
 
-1. Verify and shut down the source. Right-click it and choose **Toggle Template**. The local mark moves it out of the regular list. Toggle the mark again to undo it.
-2. The workstation also recognizes RTD metadata, template titles and legacy names beginning with `template`. Removing a local mark does not remove those other identifiers.
+1. Shut down the source, then right-click it and choose **Create Template Copy**. This creates a separate, stopped machine. The original guest and disks remain unchanged. Allow enough space for a full copy.
+2. Review **Template name** and **Store disks in**. Choose **Create Copy**. Names are prefixed with `Template_`. A retained disk with the same name is never reused; choose a different name or directory.
+3. Check **Template Manager → Installed**. For example, `Template_Lab` appears under that name in virt-manager and `virsh list --all`. Run `virsh domblklist Template_Lab` on the same connection to see `Template_Lab.qcow2` and any additional disks such as `Template_Lab-2.qcow2`.
+4. The old **Toggle Template** command was a local bookmark, not a libvirt change. Guests marked only by that bookmark now appear as ordinary machines. Create a template copy to share one with other libvirt clients. Existing RTD template metadata and legacy template names are still recognized.
+5. If virt-manager shows an old title like `RTD:vdi:fedora:ready`, shut down that template, open **Template Manager → Installed**, select it and choose **Fix Display Name**. This changes only the display title and stores the original status in libvirt metadata.
 
 ## Deploy a template or clone
 

@@ -64,6 +64,21 @@ def add(name, uri):
         c.execute("insert into hosts values(?,?)", (name, uri))
 
 
+def edit_host(host, original, uri, offline):
+    """Keep the alias and historical task endpoints stable across edits."""
+    transport.address(uri)
+    with db() as c:
+        changed = c.execute(
+            "update hosts set uri=? where name=? and uri=?", (uri, host, original)
+        )
+        if not changed.rowcount:
+            raise ValueError("This connection has changed. Reopen it before editing.")
+        c.execute(
+            "insert or replace into prefs values('offline',?)",
+            (json.dumps(sorted(offline)),),
+        )
+
+
 def start(host, label, job=None, *, vm_uuid=None):
     now = time.time()
     uri = hosts()[host]

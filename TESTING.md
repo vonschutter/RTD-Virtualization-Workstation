@@ -61,3 +61,7 @@ The suite selects every bundled preset in GTK and checks profile round trips, re
 ### SPICE guest resolution
 
 Booted the Ubuntu 26.04.1 Desktop live ISO in disposable QEMU/KVM with Virtio video, a private SPICE Unix socket and the SPICE agent channel, without a disk or network. The embedded viewer reported a 1280 × 800 framebuffer before the agent connected, then 1120 × 720 to match the console. With **Scale Display → Never** and **Auto resize VM with window** still checked, enlarging the console to 1280 × 800 changed the guest framebuffer to 1280 × 800. Checked the SPICE display pixbuf dimensions, not a scaled window screenshot.
+
+### Template identity across libvirt clients
+
+In a disposable libvirt session, created two sparse QCOW2 volumes, generated the manual install XML with virt-install and defined the guest. Verified both the domain name and title using `virsh dumpxml --inactive`. Checked the RTD stage metadata, deployed a regular two-disk guest using the source folder, then created a separate template copy. The template disk names started with `Template_`; the deployed disks were `lab.qcow2` and `lab-2.qcow2` and had no inherited template title or status.

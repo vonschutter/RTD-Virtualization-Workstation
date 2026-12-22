@@ -293,7 +293,8 @@ def test_templates_sizes_and_custom_setup(workstation, monkeypatch, tmp_path):
             sizes={"M": [3, 5120, 48]},
         ),
     )
-    w.toggle("templates", ("lab", "lab-id"))
+    w.info["lab"]["vms"][0]["name"] = "Template_Debian_Server_Lab"
+    w.rebuild()
     rows = [row for row in w.tree_signature if row[4] == "lab-id"]
     assert len(rows) == 1 and rows[0][0] == "@templates"
     assert w.vm("lab", "lab-id")["is_template"]
@@ -837,3 +838,157 @@ def test_host_stream_receives_and_stops(tmp_path):
         for source in (timer, deadline):
             if loop.get_context().find_source_by_id(source):
                 GLib.source_remove(source)
+
+
+def test_template_copy_requests_real_clone(workstation, monkeypatch):
+    from rtd_vw import desktop, store
+
+    w = workstation
+    w.info["lab"]["pools"][0].update(directory=True, path="/vm/images")
+    calls = []
+    monkeypatch.setattr(
+        desktop, "form", lambda *args: ["template-Test", "images · /vm/images"]
+    )
+    monkeypatch.setattr(w, "async_call", lambda work, done, fail: done(work()))
+    monkeypatch.setattr(
+        desktop.services, "action", lambda *args, **kw: calls.append((args, kw))
+    )
+    w.dispatch("template-copy", ("lab", "lab-id"))
+    assert calls == [
+        (
+            ("lab", "ubuntu-dev", "template-copy", ("Template_Test", "images")),
+            {"uuid": "lab-id"},
+        )
+    ]
+    assert not store.get("templates", [])
+    assert not w.vm("lab", "lab-id")["is_template"]
+
+
+def test_fix_legacy_template_name(workstation, monkeypatch):
+    from rtd_vw import templates, services
+
+    w = workstation
+    vm = w.info["lab"]["vms"][0]
+    vm["name"] = "Template_Fedora_VDI"
+    vm.update(
+        services.attributes(
+            "<domain><title>RTD:vdi:fedora:ready</title></domain>", vm["name"]
+        )
+    )
+    w.rebuild()
+    manager = templates.Manager(w, installed=True)
+    assert manager.repair.get_visible() and manager.repair.get_sensitive()
+    calls = []
+    monkeypatch.setattr(w, "dispatch", lambda *args: calls.append(args))
+    monkeypatch.setattr(manager, "run", lambda: manager.REPAIR)
+    manager.present_manager()
+    assert calls == [("repair-title", ("lab", "lab-id"))]
+
+
+def test_edit_offline_connection_and_reconnect(workstation, monkeypatch):
+    from rtd_vw import desktop, store
+    from rtd_vw.widgets import Gtk
+
+    w = workstation
+    original = w.hosts["lab"] = "qemu+ssh://alex@OldLab:2222/system"
+    store.add("lab", original)
+    info = w.info.pop("lab")
+    w.offline.add("lab")
+    w.show_host("lab")
+
+    def children(widget):
+        yield widget
+        if isinstance(widget, Gtk.Container):
+            for child in widget.get_children():
+                yield from children(child)
+
+    edit = next(
+        c
+        for c in children(w.home)
+        if isinstance(c, Gtk.Button) and c.get_label() == "Edit Connection…"
+    )
+    edit.clicked()
+    d = next(
+        c
+        for c in Gtk.Window.list_toplevels()
+        if isinstance(c, desktop.ConnectionEditor)
+    )
+    assert d.address.get_text() == "OldLab" and d.user.get_text() == "alex"
+    assert d.port.get_text() == "2222"
+    d.address.set_text("192.0.2.34")
+    d.scope.set_active_id("session")
+    d.port.set_text("99999")
+    d.response(d.OFFLINE)
+    assert d.get_visible() and "65535" in d.status.get_text()
+    d.port.set_text("")
+    monkeypatch.setattr(w, "async_call", lambda work, done, fail: fail("Offline"))
+    d.response(d.CONNECT)
+    assert "Offline" in d.status.get_text() and store.hosts()["lab"] == original
+    d.response(d.OFFLINE)
+    assert not d.get_visible() and "lab" in w.offline and "lab" not in w.info
+    assert store.hosts()["lab"] == "qemu+ssh://alex@192.0.2.34/session"
+    d = desktop.ConnectionEditor(w, "lab")
+    d.address.set_text("lab.example")
+    d.user.set_text("")
+    monkeypatch.setattr(w, "host_inventory", lambda uri: info)
+    monkeypatch.setattr(w, "async_call", lambda work, done, fail: done(work()))
+    d.response(d.CONNECT)
+    assert store.hosts()["lab"] == "qemu+ssh://lab.example/session"
+    assert "lab" not in w.offline and w.info["lab"] is info
+    assert w.host_view == "lab"
+
+
+def test_cancel_connection_test_and_close_stale_views(workstation, monkeypatch):
+    from rtd_vw import desktop, store
+    from rtd_vw.widgets import Gtk
+
+    w = workstation
+    original = w.hosts["lab"]
+    store.add("lab", original)
+    w.open_vm("lab", "lab-id")
+    pending = []
+    monkeypatch.setattr(w, "async_call", lambda work, done, fail: pending.append(done))
+    d = desktop.ConnectionEditor(w, "lab")
+    d.address.set_text("newhost")
+    d.response(d.CONNECT)
+    d.response(Gtk.ResponseType.CANCEL)
+    pending[0](w.info["lab"])
+    assert store.hosts()["lab"] == original
+    d = desktop.ConnectionEditor(w, "lab")
+    d.address.set_text("newhost")
+    monkeypatch.setattr(desktop, "confirm", lambda *_: False)
+    d.response(d.OFFLINE)
+    assert d.get_visible() and ("lab", "lab-id") in w.tabs
+    monkeypatch.setattr(desktop, "confirm", lambda *_: True)
+    d.response(d.OFFLINE)
+    assert ("lab", "lab-id") not in w.tabs and "lab" not in w.info
+    assert store.hosts()["lab"] == "qemu+ssh://newhost/system"
+
+
+def test_scope_edit_ignores_old_inventory(tmp_path, monkeypatch):
+    from rtd_vw import desktop, store
+
+    monkeypatch.setattr(store, "ROOT", tmp_path)
+    monkeypatch.setattr(store, "SCRIPTS", tmp_path / "scripts")
+    monkeypatch.setattr(store, "PROFILES", tmp_path / "profiles")
+    callbacks = []
+    monkeypatch.setattr(desktop.Window, "poll", lambda *_: False)
+    monkeypatch.setattr(
+        desktop.Window,
+        "async_call",
+        lambda self, work, done, fail: callbacks.append(done),
+    )
+    w = desktop.Window()
+    try:
+        old_inventory = callbacks.pop()
+        d = desktop.ConnectionEditor(w, "local")
+        assert d.address is None
+        d.scope.set_active_id("session")
+        d.response(d.CONNECT)
+        session = dict(vms=[], cpus=4, free=4096, memory=8192, pools=[], networks=[])
+        callbacks.pop()(session)
+        old_inventory("Old system connection failed")
+        assert store.hosts()["local"] == "qemu:///session"
+        assert w.info["local"] is session
+    finally:
+        w.destroy()

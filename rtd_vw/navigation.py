@@ -28,6 +28,7 @@ ACTIONS = {
     "restore": "Restore Snapshot",
     "delete-snapshot": "Delete Snapshot",
     "clone": "Clone",
+    "template-copy": "Create Template Copy",
     "automate": "Run Scripts Again",
     "undefine": "Remove Definition",
 }
@@ -37,7 +38,7 @@ def machine_menu(target, activate, toggle):
     menu = Gtk.Menu()
     buttons = {}
     for title, group in (
-        (None, ("console", "serial", "settings", "clone", "automate")),
+        (None, ("console", "serial", "settings", "clone", "template-copy", "automate")),
         ("Snapshots", ("snapshot", "restore", "delete-snapshot")),
         ("Power", ("start", "resume", "pause", "shutdown", "restart", "off", "reset")),
         (None, ("undefine",)),
@@ -65,13 +66,9 @@ def machine_menu(target, activate, toggle):
             buttons[op] = item
             section.append(item)
     menu.append(Gtk.SeparatorMenuItem())
-    for key, title in [
-        ("favorites", "Toggle Favorite"),
-        ("templates", "Toggle Template"),
-    ]:
-        item = Gtk.MenuItem(label=title)
-        item.connect("activate", lambda _, k=key: toggle(k, target))
-        menu.append(item)
+    item = Gtk.MenuItem(label="Toggle Favorite")
+    item.connect("activate", lambda _: toggle("favorites", target))
+    menu.append(item)
     menu.show_all()
     return menu, buttons
 
@@ -323,7 +320,6 @@ class Navigation:
         groups = []
         starred = []
         templates = []
-        marked = store.get("templates", [])
         for h in self.hosts:
             data = self.info.get(h)
             online = isinstance(data, dict)
@@ -334,8 +330,6 @@ class Navigation:
                     v["is_template"] = bool(
                         v.get("template_role") not in (None, "none")
                         or v["name"].lower().startswith("template")
-                        or [h, v["uuid"]] in marked
-                        or [h, v["name"]] in marked
                     )
                     if (
                         query
@@ -445,6 +439,14 @@ class Navigation:
         if not hit:
             return True
         _, h, kind, uid = tree.get_model()[hit[0]]
+        if kind == "host":
+            menu = Gtk.Menu()
+            edit = Gtk.MenuItem(label="Edit Connection…")
+            edit.connect("activate", lambda _: self.edit_connection(h))
+            menu.append(edit)
+            menu.show_all()
+            menu.popup_at_pointer(event)
+            return True
         if kind != "vm":
             return True
         pair = (h, uid)

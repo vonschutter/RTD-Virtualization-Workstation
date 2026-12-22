@@ -35,6 +35,7 @@ from .widgets import (
     button,
     card,
     choose,
+    combo,
     confirm,
     content,
     describe,
@@ -70,6 +71,125 @@ def table(columns):
         column.set_expand(i == len(columns) - 1)
         tree.append_column(column)
     return tree
+
+
+class ConnectionEditor(Gtk.Dialog):
+    """Edit a saved endpoint without redirecting open consoles or in-flight jobs."""
+
+    OFFLINE, CONNECT = 1, 2
+
+    def __init__(self, owner, host):
+        super().__init__(
+            title="Edit Connection · " + host,
+            transient_for=owner,
+            modal=True,
+            destroy_with_parent=True,
+        )
+        self.owner, self.host = owner, host
+        self.original = owner.hosts[host]
+        remote = transport.address(self.original)
+        self.get_style_context().add_class("rtd")
+        self.set_default_size(535, -1)
+        self.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        self.add_button("Save Offline", self.OFFLINE)
+        self.add_button("Test and Connect", self.CONNECT).get_style_context().add_class(
+            "suggested-action"
+        )
+        self.set_default_response(self.CONNECT)
+        self.body = box(True, 12, 18)
+        self.get_content_area().add(self.body)
+        pack(
+            self.body,
+            label("SSH connection" if remote else "Local connection", "heading"),
+        )
+        self.address = None
+        if remote:
+            # Preserve the spelling of case-sensitive SSH configuration aliases.
+            hostname = remote.netloc.split("@")[-1]
+            if remote.port:
+                hostname = hostname.rsplit(":", 1)[0]
+            self.address = self.field("Hostname or IP address", hostname.strip("[]"))
+            self.user = self.field("SSH username", remote.username or "")
+            self.port = self.field("SSH port", str(remote.port or ""))
+            self.user.set_placeholder_text("SSH default")
+            self.port.set_placeholder_text("SSH default")
+            pack(
+                self.body,
+                detail(
+                    "An SSH alias also works. Leave username and port blank to use your SSH configuration."
+                ),
+            )
+        self.scope = combo(["system", "session"], self.original.rsplit("/", 1)[1])
+        self.scope.get_accessible().set_name("Libvirt scope")
+        pack(
+            self.body,
+            spread(label("Libvirt scope"), self.scope),
+            detail(
+                "System shows host-wide VMs. Session shows the login account’s VMs."
+            ),
+        )
+        self.status = detail("")
+        self.status.set_selectable(True)
+        pack(self.body, self.status)
+        self.connect("response", self.respond)
+        self.show_all()
+        self.status.hide()
+
+    def field(self, title, text):
+        field = Gtk.Entry(text=text, width_chars=27, activates_default=True)
+        field.get_accessible().set_name(title)
+        pack(self.body, spread(label(title), field))
+        return field
+
+    def feedback(self, text, busy=False):
+        self.body.set_sensitive(not busy)
+        for action in (self.OFFLINE, self.CONNECT):
+            self.set_response_sensitive(action, not busy)
+        self.status.set_text(text)
+        self.status.show()
+
+    def respond(self, _, response):
+        if response not in (self.OFFLINE, self.CONNECT):
+            self.destroy()
+            return
+        try:
+            scope = self.scope.get_active_id()
+            uri = (
+                transport.ssh_uri(
+                    self.address.get_text(),
+                    self.user.get_text(),
+                    self.port.get_text(),
+                    scope,
+                )
+                if self.address
+                else "qemu:///" + scope
+            )
+        except ValueError as exc:
+            self.feedback(str(exc))
+            return
+
+        def save(data):
+            if not self.get_visible():
+                return
+            try:
+                if self.owner.apply_connection(
+                    self.host, self.original, uri, data, self
+                ):
+                    self.destroy()
+                else:
+                    self.feedback("Connection unchanged.")
+            except Exception as exc:
+                self.feedback(str(exc))
+
+        def failed(reason):
+            if self.get_visible():
+                self.feedback("Test failed. Saved connection unchanged.\n" + reason)
+
+        if response == self.OFFLINE:
+            save(None)
+        else:
+            self.feedback("Testing connection…", True)
+            self.owner.async_call(lambda: self.owner.host_inventory(uri), save, failed)
 
 
 class InstallProgress(Gtk.Dialog):
@@ -187,7 +307,7 @@ class Window(Navigation, Gtk.Window):
         self.offline = set(store.get("offline", []))
         self.info = {}
         self.rtd_cache = {}
-        self.pending = set()
+        self.pending = {}
         self.install_progress = None
         self.tabs = {}
         self.restore_tabs = store.get("uuid-tabs", [])
@@ -428,6 +548,7 @@ class Window(Navigation, Gtk.Window):
                             r
                             for r in active + failed
                             if r["host"] == pair[0]
+                            and r.get("uri") == self.hosts.get(pair[0])
                             and (
                                 r["vm_uuid"] == pair[1]
                                 if r.get("vm_uuid")
@@ -538,10 +659,12 @@ class Window(Navigation, Gtk.Window):
         for host, uri in self.hosts.items():
             if host in self.offline or host in self.pending:
                 continue
-            self.pending.add(host)
+            token = self.pending[host] = object()
 
-            def got(data, h=host):
-                self.pending.discard(h)
+            def got(data, h=host, request=token):
+                if self.pending.get(h) is not request:
+                    return
+                self.pending.pop(h)
                 if h not in self.offline:
                     self.info[h] = data
                 self.rebuild()
@@ -662,6 +785,9 @@ class Window(Navigation, Gtk.Window):
             )
         for h in [host] if host else self.hosts:
             data = self.info.get(h)
+            edit = button(
+                "Edit Connection…", lambda h=h: self.edit_connection(h), style="flat"
+            )
             if isinstance(data, dict):
                 uri = self.hosts[h]
                 path = data.get("disk_path", "")
@@ -682,7 +808,7 @@ class Window(Navigation, Gtk.Window):
                         button("Manage", lambda h=h: self.show_host(h), style="flat"),
                     )
                     if not host
-                    else spread(detail(uri), summary),
+                    else spread(detail(uri), summary, edit),
                     monitor.panel(data["cpus"]),
                 )
                 if host:
@@ -727,6 +853,7 @@ class Window(Navigation, Gtk.Window):
                             "Connect" if h in self.offline else "Retry",
                             lambda h=h: self.retry_host(h),
                         ),
+                        edit,
                         button(
                             "Connection Details",
                             lambda h=h, data=data: document(
@@ -738,7 +865,7 @@ class Window(Navigation, Gtk.Window):
                     ),
                 )
             else:
-                item = card(label("Connecting to " + h + "…"))
+                item = card(spread(label("Connecting to " + h + "…"), edit))
             pack(self.home, item)
         for monitor in previous.values():
             monitor.stop()
@@ -802,7 +929,13 @@ class Window(Navigation, Gtk.Window):
                 t
                 for t in self.tasks
                 if t["state"] in ("running", "unconfirmed")
-                and (not self.host_view or t["host"] == self.host_view)
+                and (
+                    not self.host_view
+                    or (
+                        t["host"] == self.host_view
+                        and t.get("uri") == self.hosts.get(self.host_view)
+                    )
+                )
             ),
             None,
         )
@@ -1215,7 +1348,16 @@ class Window(Navigation, Gtk.Window):
                 return
             if removing_template:
                 return run("template")
-        if op == "snapshot":
+        if op == "repair-title":
+            if vm.get("legacy_title") and confirm(
+                self,
+                f"Show {n} in virt-manager?",
+                f"On {h}, replace the old RTD status title with the domain name. The template status is retained in metadata. No disks will change.",
+                "Fix Display Name",
+                False,
+            ):
+                run()
+        elif op == "snapshot":
             result = form(
                 self,
                 "Snapshot " + n,
@@ -1223,7 +1365,7 @@ class Window(Navigation, Gtk.Window):
             )
             if result:
                 run(result[0])
-        elif op == "clone":
+        elif op in ("clone", "template-copy"):
             if vm.get("template_stage") == "manual" and not confirm(
                 self,
                 "Installation complete?",
@@ -1234,12 +1376,42 @@ class Window(Navigation, Gtk.Window):
                 return
             sizes = defaults.choices()
             template = vm.get("is_template")
-            preferred = resources.preferred_pool(self.hosts[h], False)
+            preferred = resources.preferred_pool(self.hosts[h], op == "template-copy")
             pools = {
                 f"{p['name']} · {p['path']}": p["name"]
                 for p in self.info[h]["pools"]
                 if resources.disk_pool(p) and p.get("directory")
             }
+            if op == "template-copy":
+                if not pools:
+                    return message(
+                        self,
+                        "Connect an active directory pool for template disks first.",
+                    )
+                names = {v["name"] for v in self.info[h]["vms"]}
+                base = presets.suggest(presets.template_copy_name(n), names)
+                result = form(
+                    self,
+                    f"Create a full template copy of {n} · {h}",
+                    [
+                        ("Template name", base),
+                        (
+                            "Store disks in",
+                            sorted(pools, key=lambda key: pools[key] != preferred),
+                        ),
+                    ],
+                    "Create Copy",
+                )
+                if result:
+                    new = services.valid(
+                        presets.template_copy_name(services.valid(result[0]))
+                    )
+                    if new in names:
+                        return message(
+                            self, "That template already exists on this host."
+                        )
+                    run((new, pools[result[1]]))
+                return
             locations = sorted(
                 ["Same as source", *pools],
                 key=lambda key: bool(preferred) and pools.get(key) != preferred,
@@ -1378,15 +1550,11 @@ class Window(Navigation, Gtk.Window):
             return
 
         name, hostname, user, port, scope, override = r
-        uri = (
-            override
-            or "qemu+ssh://"
-            + (user + "@" if user else "")
-            + hostname
-            + (":" + port if port else "")
-            + "/"
-            + scope
-        )
+        try:
+            uri = override or transport.ssh_uri(hostname, user, port, scope)
+            transport.address(uri)
+        except ValueError as exc:
+            return message(self, str(exc))
 
         def success(data):
             store.add(name, uri)
@@ -1401,6 +1569,57 @@ class Window(Navigation, Gtk.Window):
             )
 
         self.async_call(lambda: self.host_inventory(uri), success)
+
+    def edit_connection(self, host):
+        ConnectionEditor(self, host)
+
+    def apply_connection(self, host, original, uri, data, dialog):
+        if any(h == host for h, _ in self.busy):
+            raise ValueError("Wait for the current machine operation to finish.")
+        offline = data is None
+        reset = original != uri or offline
+        views = [
+            page
+            for page in self.pages.get_children()
+            if getattr(page, "pair", (None,))[0] == host
+            or getattr(page, "ssh_host", None) == host
+        ]
+        if (
+            reset
+            and views
+            and not confirm(
+                dialog,
+                "Close views on " + host + "?",
+                "This closes the host’s open consoles and SSH terminals. VMs keep running.",
+                "Close Views",
+                False,
+            )
+        ):
+            return False
+        disconnected = self.offline | {host} if offline else self.offline - {host}
+        store.edit_host(host, original, uri, disconnected)
+        self.pending.pop(host, None)
+        self.offline = disconnected
+        self.hosts[host] = uri
+        if reset:
+            for page in views:
+                page.close_tab()
+            for window in Gtk.Window.list_toplevels():
+                if (
+                    isinstance(window, resources.Resources)
+                    and window.parent_window is self
+                    and window.host == host
+                ):
+                    window.destroy()
+            self.restore_tabs = [pair for pair in self.restore_tabs if pair[0] != host]
+        if offline:
+            self.info.pop(host, None)
+        else:
+            self.info[host] = data
+        self.show_host(host)
+        self.rebuild()
+        self.notify(f"{host} · " + ("Saved offline" if offline else "Connected"))
+        return True
 
     def connection(self, enabled):
         if enabled:
@@ -1427,6 +1646,7 @@ class Window(Navigation, Gtk.Window):
         if not transport.address(uri):
             return message(self, "Select an SSH host first.")
         terminal = console.terminal(uri)
+        terminal.ssh_host = self.host
         terminal.ssh_title = "SSH · " + self.host
         self.add_workspace(terminal)
 

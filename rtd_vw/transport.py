@@ -1,6 +1,7 @@
 """Send target jobs through verified SSH or local stdin without exposing arguments."""
 
 import hashlib
+import ipaddress
 import json
 import re
 import shlex
@@ -16,11 +17,39 @@ from . import target
 SSH = str(Path(__file__).with_name("ssh-strict").resolve())
 
 
+def ssh_uri(host, user, port, scope):
+    """Build a strict SSH endpoint from separate, editable connection fields."""
+    host, user, port = host.strip(), user.strip(), port.strip()
+    if ":" in host:
+        try:
+            host = (
+                f"[{ipaddress.IPv6Address(host.removeprefix('[').removesuffix(']'))}]"
+            )
+        except ValueError as exc:
+            raise ValueError("Enter a hostname or IP address without a port.") from exc
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]*|\[[0-9a-f:]+\]", host):
+        raise ValueError("Enter a hostname, IP address or SSH alias.")
+    if user and not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", user):
+        raise ValueError("Enter an SSH username without a password or @host.")
+    if port and (not re.fullmatch("[0-9]{1,5}", port) or not 1 <= int(port) <= 65535):
+        raise ValueError("SSH port must be between 1 and 65535, or blank.")
+    uri = (
+        "qemu+ssh://"
+        + (user + "@" if user else "")
+        + host
+        + (":" + port if port else "")
+        + "/"
+        + scope
+    )
+    address(uri)
+    return uri
+
+
 def address(uri):
     if uri in ("qemu:///system", "qemu:///session"):
         return None
     if not re.fullmatch(
-        r"qemu\+ssh://(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9][a-zA-Z0-9.-]*(?::[0-9]{1,5})?/(?:session|system)",
+        r"qemu\+ssh://(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?(?:[a-zA-Z0-9][a-zA-Z0-9.-]*|\[[0-9a-fA-F:]+\])(?::[0-9]{1,5})?/(?:session|system)",
         uri,
     ):
         raise ValueError(
@@ -49,7 +78,12 @@ def connect(uri):
 
 def ssh(uri):
     u = address(uri)
-    return [SSH, *(["-p", str(u.port)] if u.port else []), u.netloc.split(":")[0]]
+    destination = u.netloc.rsplit(":", 1)[0] if u.port else u.netloc
+    return [
+        SSH,
+        *(["-p", str(u.port)] if u.port else []),
+        destination.replace("[", "").replace("]", ""),
+    ]
 
 
 def python(uri, code, *args):

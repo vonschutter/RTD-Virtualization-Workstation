@@ -668,7 +668,59 @@ def upload(conn, pool, path, name):
         raise
 
 
+TEMPLATE_NS = "urn:rtd:workstation:template:1"
+
+
+def template_metadata(dom, role, distribution, stage):
+    """Keep the lifecycle state out of the title displayed by virt-manager."""
+    marker = ET.Element("template", role=role, distribution=distribution, stage=stage)
+    dom.setMetadata(
+        libvirt.VIR_DOMAIN_METADATA_ELEMENT,
+        ET.tostring(marker, encoding="unicode"),
+        "rtd",
+        TEMPLATE_NS,
+        libvirt.VIR_DOMAIN_AFFECT_CONFIG,
+    )
+
+
+def disk_name(name, index, fmt):
+    suffix = f"-{index}" if index > 1 else ""
+    return f"{name}{suffix}.{fmt}"
+
+
+def template_disks(p):
+    if p.get("template_role", "none") == "none":
+        return []
+    if not re.fullmatch(r"Template_[A-Za-z0-9_.-]{1,54}", p["name"]):
+        raise ValueError("A template must have a Template-prefixed domain name")
+    sizes = [p["disk_gib"]] + [
+        int(d["value"]) for d in p.get("devices", []) if d["kind"] == "disk"
+    ]
+    return [
+        (disk_name(p["name"], i, p["format"]), size) for i, size in enumerate(sizes, 1)
+    ]
+
+
+def create_template_disks(pool, disks, fmt, created):
+    """Create exclusive sparse volumes; never adopt a retained template disk."""
+    for name, size in disks:
+        xml = ET.Element("volume")
+        ET.SubElement(xml, "name").text = name
+        ET.SubElement(xml, "capacity", unit="GiB").text = str(size)
+        ET.SubElement(xml, "allocation").text = "0"
+        ET.SubElement(ET.SubElement(xml, "target"), "format", type=fmt)
+        created.append(pool.createXML(ET.tostring(xml, encoding="unicode"), 0))
+
+
 def command(p, iso, seed=None, pw=None):
+    disks = iter(template_disks(p))
+
+    def disk(size):
+        if p.get("template_role", "none") != "none":
+            name, _ = next(disks)
+            return f"vol={p['pool']}/{name},bus={p['bus']}"
+        return f"pool={p['pool']},size={size},format={p['format']},bus={p['bus']}"
+
     net = p["network_type"]
     if net != "user":
         net += "=" + p["network"]
@@ -698,9 +750,7 @@ def command(p, iso, seed=None, pw=None):
         "--vcpus",
         "sockets={sockets},cores={cores},threads={threads}".format(**p),
         "--disk",
-        "pool={pool},size={disk_gib},format={format},bus={bus},discard=unmap".format(
-            **p
-        ),
+        disk(p["disk_gib"]) + ",discard=unmap",
         "--network",
         net + ",model=" + p["nic"],
         "--graphics",
@@ -717,13 +767,16 @@ def command(p, iso, seed=None, pw=None):
     role = p.get("template_role", "none")
     if role != "none":
         stage = "manual" if p.get("install_mode") == "manual" else "building"
-        args += ["--metadata", f"title=RTD:{role}:{p['distribution']}:{stage}"]
+        args += [
+            "--metadata",
+            f"title={p['name']},description=RTD:{role}:{p['distribution']}:{stage}",
+        ]
     for device in p.get("devices", []):
         kind, value = device["kind"], device["value"]
         if kind == "disk":
             args += [
                 "--disk",
-                f"pool={p['pool']},size={int(value)},format={p['format']},bus={p['bus']}",
+                disk(int(value)),
             ]
         elif kind in ("network", "bridge", "user"):
             args += [
@@ -954,7 +1007,7 @@ def installer_environment(tmp):
 
 
 def discard_unattached(conn, name, volumes):
-    """Only undo this job's staging when libvirt confirms there is no guest."""
+    """Remove only this job’s new volumes when libvirt confirms there is no guest."""
     if not volumes:
         return
     try:
@@ -972,7 +1025,11 @@ def save_definition(dom, directory):
     """Keep an atomic, private copy of persistent XML without libvirt secret flags."""
     folder = Path(directory)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    dest = folder / ("rtd-" + dom.UUIDString() + ".xml")
+    name = dom.name()
+    stem = "rtd-" + dom.UUIDString()
+    if name.startswith("Template") and re.fullmatch(r"[a-zA-Z0-9_.@-]{1,150}", name):
+        stem = name + "-" + dom.UUIDString()
+    dest = folder / (stem + ".xml")
     xml = dom.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE)
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         source = Path(tmp) / "definition.xml"
@@ -994,6 +1051,15 @@ def deploy(p, root, report):
     if p["name"] in [d.name() for d in conn.listAllDomains()]:
         raise ValueError("Domain already exists")
     pool = conn.storagePoolLookupByName(p["pool"])
+    disks = template_disks(p)
+    if disks:
+        pool.refresh(0)
+        existing = set(pool.listVolumes())
+        for filename, _ in disks:
+            if filename in existing:
+                raise ValueError(
+                    f"{filename} already exists. Choose a different template name or storage folder."
+                )
     required = p["disk_gib"] + sum(
         int(d["value"]) for d in p.get("devices", []) if d["kind"] == "disk"
     )
@@ -1027,6 +1093,7 @@ def deploy(p, root, report):
         else:
             pw.write_text(p["password"] + "\n")
         volumes = []
+        created = []
         try:
             if p["uri"] == "qemu:///system":
                 for src in [iso] + ([seed] if seed else []):
@@ -1036,6 +1103,8 @@ def deploy(p, root, report):
                         iso = vol.path()
                     else:
                         seed = vol.path()
+            if disks:
+                create_template_disks(pool, disks, p["format"], created)
             report("Installing · follow progress in the console")
             args = command(p, iso, seed, pw)
             # Newer Linux releases may not have an entry in the target OS database.
@@ -1045,18 +1114,26 @@ def deploy(p, root, report):
                     args[pos] = "detect=on,require=off"
             run(args, timeout=21600, env=env)
         except Exception:
-            discard_unattached(conn, p["name"], volumes)
+            discard_unattached(conn, p["name"], volumes + created)
             raise
         dom = conn.lookupByName(p["name"])
-        if p.get("install_mode") == "manual":
-            if p.get("description"):
-                dom.setMetadata(
-                    libvirt.VIR_DOMAIN_METADATA_DESCRIPTION,
-                    p["description"],
-                    None,
-                    None,
-                    libvirt.VIR_DOMAIN_AFFECT_CONFIG,
-                )
+        manual = p.get("install_mode") == "manual"
+        if disks:
+            template_metadata(
+                dom,
+                p["template_role"],
+                p["distribution"],
+                "manual" if manual else "building",
+            )
+        if disks or p.get("description"):
+            dom.setMetadata(
+                libvirt.VIR_DOMAIN_METADATA_DESCRIPTION,
+                p.get("description") or None,
+                None,
+                None,
+                libvirt.VIR_DOMAIN_AFFECT_CONFIG,
+            )
+        if manual:
             return dom
         if not dom.isActive():
             dom.create()
@@ -1074,14 +1151,6 @@ def deploy(p, root, report):
                     dom.updateDeviceFlags(ET.tostring(disk, encoding="unicode"), flags)
         for vol in volumes:
             vol.delete(0)
-        if p.get("description"):
-            dom.setMetadata(
-                libvirt.VIR_DOMAIN_METADATA_DESCRIPTION,
-                p["description"],
-                None,
-                None,
-                libvirt.VIR_DOMAIN_AFFECT_CONFIG,
-            )
     verify(dom, p, report)
     if p.get("template_role", "none") != "none":
         report("Shutting down verified template")
@@ -1095,14 +1164,7 @@ def deploy(p, root, report):
             raise RuntimeError(
                 "Template did not shut down. Check its console before cloning."
             )
-        dom.setMetadata(
-            libvirt.VIR_DOMAIN_METADATA_TITLE,
-            f"RTD:{p['template_role']}:{p['distribution']}:ready",
-            None,
-            None,
-            libvirt.VIR_DOMAIN_AFFECT_CONFIG,
-        )
-
+        template_metadata(dom, p["template_role"], p["distribution"], "ready")
     return dom
 
 
