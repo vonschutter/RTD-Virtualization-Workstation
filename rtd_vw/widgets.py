@@ -9,6 +9,32 @@ from gi.repository import GLib as GLib
 from gi.repository import Gtk
 
 
+def fit_window(window, width, height):
+    """Keep initial sizes within the monitor work area, including window borders."""
+    display = window.get_display()
+    parent = window.get_transient_for()
+    monitor = (
+        display.get_monitor_at_window(parent.get_window())
+        if parent and parent.get_window()
+        else display.get_primary_monitor() or display.get_monitor(0)
+    )
+    if monitor:
+        area = monitor.get_workarea()
+        if area.width > 32 and area.height > 64:
+            width = min(width, area.width - 32)
+            height = min(height, area.height - 64)
+    window.set_default_size(width, height)
+
+
+def table_density(tree, classic, normal):
+    """GTK 3 cell padding is a renderer property, not a CSS property."""
+    for column in tree.get_columns():
+        for cell in column.get_cells():
+            if isinstance(cell, Gtk.CellRendererText):
+                cell.props.ypad = 2 if classic else normal
+        column.queue_resize()
+
+
 def box(vertical=False, space=8, margin=0):
     return Gtk.Box(
         orientation=Gtk.Orientation.VERTICAL

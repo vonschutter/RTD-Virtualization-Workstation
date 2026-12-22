@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import time
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -55,7 +56,74 @@ def db():
         yield c
 
 
+class DesktopPreferences:
+    """Keep GTK reads in memory and serialize preference transactions off GTK."""
+
+    def __init__(self, executor, on_error):
+        self.executor = executor
+        self.on_error = on_error
+        self.lock = threading.Lock()
+        self.pending = {}
+        self.scheduled = False
+        with db() as c:
+            self.cache = dict(
+                c.execute(
+                    "select k,v from prefs where k not glob 'backup:*' and k not glob 'notes:*'"
+                )
+            )
+
+    def save(self, values):
+        with self.lock:
+            self.cache.update(values)
+            self.pending.update(values)
+            if not self.scheduled:
+                self.scheduled = True
+                self.executor.submit(self.flush)
+
+    def flush(self):
+        while True:
+            with self.lock:
+                if not self.pending:
+                    self.scheduled = False
+                    return
+                values, self.pending = self.pending, {}
+            try:
+                _write_preferences(values)
+                # Notes may be large. Keep only not-yet-persisted edits in memory.
+                with self.lock:
+                    for key in values:
+                        if key.startswith("notes:") and key not in self.pending:
+                            self.cache.pop(key, None)
+            except sqlite3.Error as exc:
+                self.on_error(f"Could not save workstation preferences: {exc}")
+
+
+_desktop = None
+
+
+@contextmanager
+def desktop_preferences(on_error):
+    """Only the GTK process uses this cache. Drain pending writes on normal exit."""
+    global _desktop
+    with ThreadPoolExecutor(
+        max_workers=1, thread_name_prefix="rtd-preferences"
+    ) as executor:
+        _desktop = DesktopPreferences(executor, on_error)
+        try:
+            yield
+        finally:
+            _desktop = None
+
+
 def get(key, default=None):
+    desktop = _desktop
+    if desktop and not key.startswith("backup:"):
+        with desktop.lock:
+            value = desktop.cache.get(key)
+        if value is not None:
+            return json.loads(value)
+        if not key.startswith("notes:"):
+            return default
     with db() as c:
         row = c.execute("select v from prefs where k=?", (key,)).fetchone()
         return json.loads(row[0]) if row else default
@@ -66,11 +134,17 @@ def put(key, value):
 
 
 def put_many(values):
+    encoded = {k: json.dumps(v) for k, v in values.items()}
+    desktop = _desktop
+    if desktop and threading.current_thread() is threading.main_thread():
+        desktop.save(encoded)
+    else:
+        _write_preferences(encoded)
+
+
+def _write_preferences(encoded):
     with db() as c:
-        c.executemany(
-            "insert or replace into prefs values(?,?)",
-            [(k, json.dumps(v)) for k, v in values.items()],
-        )
+        c.executemany("insert or replace into prefs values(?,?)", encoded.items())
 
 
 def local_paths():
@@ -115,17 +189,16 @@ def edit_host(host, original, uri, offline, display_name=None):
         )
         if not changed.rowcount:
             raise ValueError("This connection has changed. Reopen it before editing.")
+        values = {}
         if display_name is not None:
-            c.execute(
-                "insert or replace into prefs values(?,?)",
-                ("host-label:" + host, json.dumps(display_name)),
-            )
-        if offline is None:
-            return
-        c.execute(
-            "insert or replace into prefs values('offline',?)",
-            (json.dumps(sorted(offline)),),
-        )
+            values["host-label:" + host] = json.dumps(display_name)
+        if offline is not None:
+            values["offline"] = json.dumps(sorted(offline))
+        c.executemany("insert or replace into prefs values(?,?)", values.items())
+    desktop = _desktop
+    if desktop:
+        with desktop.lock:
+            desktop.cache.update(values)
 
 
 def start(host, label, job=None, *, vm_uuid=None, uri=None, clone_source=None):

@@ -37,7 +37,16 @@ def test_helpers_preserve_safe_import_path(tmp_path):
         "qemu:///system", "import sys;print(sys.flags.safe_path)"
     )
     assert subprocess.check_output(command, cwd=tmp_path, text=True).strip() == "True"
-    assert "python3 -P -c" in transport.python("qemu+ssh://lab/system", "pass")[-1]
+    import shlex
+
+    remote = transport.python(
+        "qemu+ssh://lab/system", "import sys;print(sys.flags.isolated, '' in sys.path)"
+    )
+    command = shlex.split(remote[-1])
+    assert command[:3] == ["python3", "-I", "-c"]
+    assert (
+        subprocess.check_output(command, cwd=tmp_path, text=True).strip() == "1 False"
+    )
 
 
 def test_nonprivate_password_ignored_not_locale(tmp_path, monkeypatch):
@@ -339,3 +348,106 @@ def test_remote_journal_reader_runs_standalone(history, monkeypatch):
     )
     result = transport.event_batch("qemu+ssh://lab/session", {job: 0})
     assert result[job][2] == [[1, "completed", "done"]]
+
+
+def test_desktop_preferences_remain_responsive_under_exclusive_lock(history):
+    store.put("favorites", ["before"])
+    errors = []
+    with store.desktop_preferences(errors.append):
+        with store.db() as writer:
+            writer.execute("begin exclusive")
+            # No SQLite reads or lock waits on the desktop thread.
+            assert store.get("favorites") == ["before"]
+            store.put_many({"favorites": ["after"], "theme": "Dark"})
+            store.put("theme", "Light")
+            copy = store.get("favorites")
+            copy.clear()
+            assert store.get("favorites") == ["after"]
+            assert store.get("theme") == "Light"
+    assert not errors
+    assert store.get("favorites") == ["after"]
+    assert store.get("theme") == "Light"
+
+
+@pytest.mark.parametrize("during", ["before", "copy", "sysprep", "agent", "committed"])
+def test_clone_cancellation_only_between_safe_phases(history, monkeypatch, during):
+    """Use a simulated disk copy and verify cancellation never releases a partial clone."""
+    job = "a" * 32
+    p = dict(
+        id=job,
+        uri="qemu:///session",
+        source_uuid="src-id",
+        source="src",
+        name="dest",
+        uuid="dest-id",
+        clone=True,
+        pool="images",
+        template=False,
+        size=None,
+        identity="agent" if during == "agent" else "sysprep",
+    )
+    task = store.start("local", "clone dest", job, clone_source="src-id", uri=p["uri"])
+    conn = Mock()
+    source = conn.lookupByUUIDString.return_value
+    source.name.return_value = "src"
+    source.isActive.return_value = False
+    source.XMLDesc.return_value = "<domain><devices><interface/></devices></domain>"
+    guest = Mock()
+    guest.isActive.return_value = False
+    monkeypatch.setattr(cloning.libvirt, "open", lambda _: conn)
+    monkeypatch.setattr(cloning, "clone_storage", lambda *_: [])
+    monkeypatch.setattr(cloning, "deployment_domain", lambda *_: guest)
+    monkeypatch.setattr(cloning, "prepare_clone", Mock())
+    calls = []
+
+    def step(phase):
+        calls.append(phase)
+        if phase == during:
+            assert cli.dispatch(cli.parser().parse_args(["task", "cancel", str(task)]))[
+                "cancellation_requested"
+            ]
+            assert store.copying(p["uri"], p["source_uuid"])
+
+    def run(args, timeout):
+        if args[0] == "virt-clone":
+            assert timeout == 21600
+            step("copy")
+        else:
+            assert args[0] == "virt-sysprep" and timeout == 3600
+            step("sysprep")
+
+    monkeypatch.setattr(cloning, "run", run)
+
+    def personalize(*_):
+        step("agent")
+        calls.append("stopped")
+
+    monkeypatch.setattr(cloning, "personalize", personalize)
+    monkeypatch.setattr(cloning, "finish_clone", lambda *_: step("committed"))
+    step("before")
+    old = os.umask(0o077)
+    try:
+        target.worker(p, cloning.clone_job)
+    finally:
+        os.umask(old)
+    store.sync()
+    row = store.tasks(task)[0]
+    assert not store.copying(p["uri"], p["source_uuid"])
+    assert not (history / (job + ".control")).exists()
+    assert row["state"] == ("completed" if during == "committed" else "cancelled")
+    if during == "agent":
+        assert calls[-1] == "stopped"
+    elif during != "committed":
+        assert calls[-1] == during
+    assert ("committed" in calls) == (during == "committed")
+    with pytest.raises(ValueError):
+        services.cancel_task(task)
+
+
+def test_cancel_rejects_non_clone_deployments(history, monkeypatch):
+    control = Mock()
+    monkeypatch.setattr(transport, "control", control)
+    task = store.start("local", "Deploy guest", "c" * 32)
+    with pytest.raises(ValueError):
+        services.cancel_task(task)
+    control.assert_not_called()

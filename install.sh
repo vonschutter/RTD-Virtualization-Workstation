@@ -131,12 +131,12 @@ refresh_menu() {
 # files merely because they share the application's installation directory.
 legacy_files() {
     printf '%s\n' .gitignore install.sh rtd-workstation pyproject.toml profile.schema.json rtd-vw.desktop \
-        {AGENTS,ARCHITECTURE,CONFIGURATION_SCHEMA,GNOME_UX_PLAN,HELP,IMPLEMENTATION_PLAN,README,REQUIREMENTS,RTD_INTEGRATION,SUPPORTED_OPERATING_SYSTEMS,TESTING}.md \
-        packaging/{build-deb.sh,prerequisites.sh,ubuntu-cd.asc} tools/index.py image/README/1797540654759.png \
-        docs/{account,console,debian-graphical,deployment,desktop,edit-connection,help,host-status,install-progress,local-host,machine,media,new-machine,overview,preferences,remote-console,resources,review,sizes,templates}.png \
-        examples/{debian-lab,interactive,server-template,ubuntu-dev}.yaml tests/test_{console,core,desktop,hardening,install,presets,unattended}.py \
-        rtd_vw/{__init__,__main__,answers,background,cli,cloning,console,defaults,desktop,hardware,help_viewer,icons,inventory,legacy,media,metrics,navigation,presets,profile,providers,resources,rtd,services,store,target,templates,transport,widgets,wizard}.py \
-        rtd_vw/ssh-strict rtd_vw/workstation.css
+        {AGENTS,ARCHITECTURE,CONFIGURATION_SCHEMA,GNOME_UX_PLAN,HELP,IMPLEMENTATION_PLAN,README,REQUIREMENTS,RTD_INTEGRATION,SEMANTIC_INDEX,SUPPORTED_OPERATING_SYSTEMS,TESTING}.md \
+        packaging/{build-deb.sh,prerequisites.sh,ubuntu-cd.asc} tools/{index,semantic_index}.py image/README/1797540654759.png \
+        docs/{account,compact-classic,console,debian-graphical,deployment,desktop,edit-connection,help,host-status,install-progress,local-host,machine,media,new-machine,overview,preferences,remote-console,resources,review,sizes,templates}.png \
+        examples/{debian-lab,interactive,server-template,ubuntu-dev}.yaml tests/test_{console,core,desktop,hardening,index,install,presets,unattended}.py \
+        rtd_vw/{__init__,__main__,answers,background,cli,cloning,console,defaults,desktop,hardware,help_viewer,icons,inventory,legacy,media,metrics,navigation,presets,profile,providers,resources,rtd,services,store,target,templates,transport,widgets,wizard,workspace}.py \
+        rtd_vw/ssh-strict rtd_vw/workstation.css rtd_vw/classic.css
 }
 
 remove_workstation() {
@@ -253,9 +253,27 @@ bootstrap() {
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    echo "Downloading RTD Virtualization Workstation…"
-    GIT_TERMINAL_PROMPT=0 git clone --depth 1 --single-branch --branch master \
-        -- "$repository" "$checkout_tmp/repo"
+    local repo=$checkout_tmp/repo fetched
+    echo "Downloading RTD Virtualization Workstation ($revision)…"
+    # Do not let an enclosing repository, replacement objects or hooks change
+    # what is verified. Fetch the exact object before checking out any files.
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_ALTERNATE_OBJECT_DIRECTORIES
+    export GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1
+    git init --quiet --template= "$repo"
+    local -a checkout=(git -C "$repo" -c core.hooksPath=/dev/null)
+    "${checkout[@]}" fetch --quiet --no-tags --no-recurse-submodules --depth 1 "$repository" "$revision"
+    fetched=$("${checkout[@]}" rev-parse --verify 'FETCH_HEAD^{commit}')
+    if [[ ! $fetched =~ ^[0-9a-f]{40}$ || ( $revision != refs/heads/master && $fetched != "$revision" ) ]]; then
+        echo "Downloaded commit does not match the selected revision. Refusing installation." >&2
+        return 1
+    fi
+    "${checkout[@]}" checkout --quiet --detach "$fetched"
+    if [[ $("${checkout[@]}" rev-parse --verify HEAD) != "$fetched" ]] ||
+        ! "${checkout[@]}" diff-index --quiet "$fetched" --; then
+        echo "Checkout verification failed. Refusing installation." >&2
+        return 1
+    fi
+    echo "Installing verified checkout: $fetched"
     if [[ ! -f $checkout_tmp/repo/install.sh || ! -f $checkout_tmp/repo/packaging/prerequisites.sh ||
           ! -f $checkout_tmp/repo/rtd_vw/__main__.py ]]; then
         echo "The downloaded checkout is missing installer files." >&2
@@ -268,9 +286,28 @@ bootstrap() {
 {
     prefix=/opt/rtd-virtualization-workstation
     root=${DESTDIR:-}
+    # Advance only after publishing and reviewing a new full commit ID.
+    revision=d632beae739f73bf9634cde195ce237e86141b86
+    case ${1:-} in
+        --revision)
+            if [[ ! ${2:-} =~ ^[0-9a-fA-F]{40}$ ]]; then
+                echo "Supply a trusted full 40-character commit ID after --revision." >&2
+                exit 2
+            fi
+            revision=${2,,}
+            source_dir=
+            shift 2 ;;
+        --development)
+            revision=refs/heads/master
+            source_dir=
+            shift ;;
+    esac
     case ${1:-} in
         --help|-h)
             echo "Usage: sudo ./install.sh              Install or upgrade"
+            echo "       bash install.sh --revision SHA  Fetch and verify a full commit ID"
+            echo "       bash install.sh --development   Explicitly track the current master branch"
+            echo "       Standalone default revision: $revision"
             echo "       ./install.sh --check           Check requirements (read only)"
             echo "       sudo ./install.sh --uninstall  Remove application files and the menu entry"
             echo "       sudo ./install.sh --purge      Also remove private runtime, signing key and tracked new packages"
@@ -338,7 +375,7 @@ bootstrap() {
         install -D -m 644 -- "$file" "$app/$file"
         printf '%s\n' "${file#./}" >> "$app/.rtd-files"
     done
-    for file in install.sh rtd-workstation rtd_vw/ssh-strict packaging/*.sh tools/index.py; do
+    for file in install.sh rtd-workstation rtd_vw/ssh-strict packaging/*.sh tools/{index,semantic_index}.py; do
         install -D -m 755 -- "$file" "$app/$file"
         printf '%s\n' "${file#./}" >> "$app/.rtd-files"
     done

@@ -239,12 +239,17 @@ class Navigation:
         self.primary.hide()
         if pair:
             page = self.tabs.get(pair)
-            self.header.set_title(vm["name"] if vm else "Machine Unavailable")
-            self.header.set_subtitle(
+            title = vm["name"] if vm else "Machine Unavailable"
+            subtitle = (
                 self.host_label(pair[0])
                 + "  ·  "
                 + (vm["state"] if vm else "Reconnect or refresh the host")
             )
+            if self.classic:
+                title = f"{title}  —  {subtitle}"
+                subtitle = None
+            self.header.set_title(title)
+            self.header.set_subtitle(subtitle)
             if not vm:
                 return
             op = {"Stopped": "start", "Paused": "resume", "Running": "console"}.get(
@@ -421,25 +426,7 @@ class Navigation:
         self.enable()
         self.dashboard()
         for pair, page in self.tabs.items():
-            vm = self.vm(*pair)
-            if vm and vm["name"] != page.name_:
-                page.name_ = vm["name"]
-                page.heading.set_text(page.name_)
-            page.summary.set_text(
-                self.describe(vm, pair[0])
-                if vm
-                else "Machine unavailable. Reconnect or refresh this host."
-            )
-            page.chart.sample(vm)
-            page.perf.set_text(self.stats(vm) if vm else "Unavailable")
-            page.settings.set_sensitive(services.permitted(vm, "settings"))
-            page.settings.set_tooltip_text(
-                "Machine Settings"
-                if services.permitted(vm, "settings")
-                else "Shut down this machine before changing hardware."
-            )
-            for op, w in page.controls.items():
-                w.set_sensitive(services.permitted(vm, op))
+            page.refresh_vm(self.vm(*pair))
 
     def clicked(self, tree, event):
         if event.button != 3:

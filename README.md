@@ -6,6 +6,10 @@ Experimental native Linux manager for local and SSH-connected KVM/QEMU. The GTK 
 
 [Overview](docs/desktop.png) · [Machine workspace](docs/machine.png) · [Setup assistant](docs/new-machine.png) — screenshots use a sample inventory.
 
+For development, see the [semantic index and code map](SEMANTIC_INDEX.md) to find implementation entry points by behavior.
+
+For a denser layout on small screens, try **☰ → Preferences → Appearance → Theme → Windows Classic (Compact)**. It works without installing a desktop theme. [Preview the compact layout](docs/compact-classic.png).
+
 ## Workstation Help
 
 Open **☰ → Help** or press **F1** outside a guest display or terminal. The [illustrated user guide](HELP.md) works offline and stays open alongside the workstation. Press **Ctrl+F** to search across topics, then select a result. Click a screenshot to inspect it at full size. **Escape** clears the search or closes the guide.
@@ -28,7 +32,15 @@ curl -fsSL https://raw.githubusercontent.com/vonschutter/RTD-Virtualization-Work
 wget -qO- https://raw.githubusercontent.com/vonschutter/RTD-Virtualization-Workstation/master/install.sh | bash
 ```
 
-Both commands work without an existing checkout. The script uses sudo when needed, installs Git and CA certificates if Git is missing, shallow-clones the master branch into a private temporary directory, runs the installer, then removes the checkout on success or failure. You can also download the script, inspect it and run `bash install.sh`.
+Both commands fetch a **moving bootstrap script**. If you need a reproducible installation, obtain and review the bootstrap independently before running it. The standalone script defaults to its embedded, published commit (see `bash install.sh --help`), not the tip of master. It installs Git and CA certificates if needed, fetches the selected commit in a private temporary directory, verifies the commit and checkout before invoking the downloaded installer with sudo, and cleans up on exit. This verifies the checkout, not the authenticity of the bootstrap itself or the versions of OS packages.
+
+From a reviewed copy of this installer, use a full commit ID obtained through a trusted channel to override the default. Only select `--development` to explicitly follow the moving master branch. These options fetch a separate checkout even when used inside a local repository.
+
+```bash
+bash install.sh --revision d632beae739f73bf9634cde195ce237e86141b86
+# Or, for development only:
+bash install.sh --development
+```
 
 **From an existing checkout** (uses your local files without cloning):
 
@@ -72,7 +84,9 @@ sudo apt install ./dist/rtd-vw_0.4.0_all.deb
 
 The build script creates the package locally in `dist/`; the generated package is not included in the repository. Launch **RTD Virtualization Workstation** from the application menu or run `rtd-workstation` in a terminal.
 
-A target needs KVM, a running libvirt QEMU driver, permissions to manage domains and storage, an active directory pool, a reachable network, Python 3.11+, python3-libvirt, virt-install, osinfo-db, xorriso, cpio, GnuPG and gpgv. Official Ubuntu downloads use the target’s Ubuntu archive keyring or the Ubuntu CD signing key installed by this script under `/opt/rtd-virtualization-workstation`. The latter is checked against fingerprint `843938DF228D22F7B3742BC0D94AA3F0EFE21092` and is not added to system trust. For Secure Boot/TPM install suitable OVMF firmware and swtpm. Remote access uses the desktop OpenSSH agent or an SSH config alias; verify and provision known_hosts first. No password prompts or unattended key acceptance. For SSH hosts the same user must be able to run the target tools noninteractively.
+For **remote SPICE/VNC consoles and ISO browsing**, the SSH host needs Python 3.6+ and libvirt bindings with `openGraphicsFD` available to `python3 -I`. Install the distribution bindings, not a user-only Python package. The desktop itself still needs Python 3.11+.
+
+For **provisioning**, a target needs KVM, a running libvirt QEMU driver, permissions to manage domains and storage, an active directory pool, a reachable network, Python 3.11+, python3-libvirt, virt-install, osinfo-db, xorriso, cpio, GnuPG and gpgv. Official Ubuntu downloads use the target’s Ubuntu archive keyring or the Ubuntu CD signing key installed by this script under `/opt/rtd-virtualization-workstation`. The latter is checked against fingerprint `843938DF228D22F7B3742BC0D94AA3F0EFE21092` and is not added to system trust. For Secure Boot/TPM install suitable OVMF firmware and swtpm. Remote access uses the desktop OpenSSH agent or an SSH config alias; verify and provision known_hosts first. No password prompts or unattended key acceptance. For SSH hosts the same user must be able to run the target tools noninteractively.
 
 ## RTD presets and existing accounts
 
@@ -98,7 +112,7 @@ New drafts use available RTD account settings and one local SSH public key by de
 2. Open **☰ → [Template Manager](docs/templates.png)**. Choose **Servers** or **Desktops (VDI)**, select a preset and click **Create Template**. For interactive ISO setup with full hardware controls, choose **Custom Template** instead. Names follow the RTD pattern, such as `Template_Ubuntu_Server_LAMP`. VDI presets use the [graphical installer](HELP.md#graphical-desktop-installation) where supported, including Debian GTK with Preseed. The [assistant](docs/new-machine.png) checks the selected host’s ISO store, rechecks the digest, and downloads missing official media. Use **Media Manager** to browse, add or download an ISO. For licensed Windows, RHEL or SLES media supply a target path or HTTPS URL and SHA-256. See [unattended installation prerequisites](HELP.md#prepare-for-an-unattended-installation) for license confirmation, Windows edition selection and guest drivers.
 3. In [Resources](docs/resources.png), choose a size or enter your own values. **Add Hardware** adds disks, network adapters, sound, random number generation, a watchdog or a SCSI controller. SPICE already includes a sound card. Configure the five presets under [Preferences → T-Shirt Sizes](docs/sizes.png).
 4. Check [Account & Setup](docs/account.png) and the [review](docs/review.png), then create the template. The [live progress window](docs/install-progress.png) opens the console when the guest starts. Choose **Run in Background** to prevent the switch, then use **Activity → select the deployment → Open Console** when ready. An automated template waits for guest-agent verification and shutdown before it becomes ready. Inspect **Activity** for errors. To reuse a stopped VM, choose **Machine Actions → Create Template Copy**. This preserves the source and creates a separate libvirt domain and disks named `Template_…`, visible in virt-manager and virsh. Templates appear under **Templates**, not in Recent Machines or Favorites. Folded badges distinguish templates from ordinary guests.
-5. On the overview, select [Deploy Template](docs/deployment.png). On **Installed**, select the source and click **Deploy**. Keep the suggested name (for example `ubuntu-server-lamp-01`) or enter a unique name that does not start with `template`. Explicitly choose an identity policy and size. Deployment makes a full clone on the source host. Leave the source stopped until Activity confirms completion. Identity customization does not change account passwords. Keep the source size or choose a preset: CPU and RAM change, but the first managed disk only grows. Expand partitions and filesystems in the clone as needed. **Unchanged** copies guest identity and credentials. Use the isolated Linux guest-agent or offline sysprep option where appropriate; review network settings and credentials before first use.
+5. On the overview, select [Deploy Template](docs/deployment.png). On **Installed**, select the source and click **Deploy**. Keep the suggested name (for example `ubuntu-server-lamp-01`) or enter a unique name that does not start with `template`. Explicitly choose an identity policy and size. Deployment makes a full clone on the source host. Leave the source stopped until Activity confirms completion or cancellation. To request cancellation, select the running clone in Activity and choose **Cancel clone…**. The worker finishes the current disk or identity operation before stopping. Identity customization does not change account passwords. Keep the source size or choose a preset: CPU and RAM change, but the first managed disk only grows. Expand partitions and filesystems in the clone as needed. **Unchanged** copies guest identity and credentials. Use the isolated Linux guest-agent or offline sysprep option where appropriate; review network settings and credentials before first use.
 
 6. To retire a stopped template, select **Installed → Remove** and confirm the host and name. This removes its definition and snapshot metadata, not disk files, existing clones or built-in recipes.
 

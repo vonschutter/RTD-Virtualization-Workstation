@@ -886,3 +886,45 @@ def test_connection_edits_preserve_task_uri_and_alias(isolated):
     ]:
         with pytest.raises(ValueError):
             transport.ssh_uri(host, user, port, "system")
+
+
+def test_media_worker_compatible_with_older_ssh_python(isolated, monkeypatch):
+    """The host compiles the entire payload even for a directory listing."""
+    import ast
+    import sys
+    from rtd_vw import cloning
+
+    for module in (target, cloning):
+        ast.parse(Path(module.__file__).read_text(), feature_version=(3, 6))
+    monkeypatch.setenv("HOME", str(isolated))
+    # Do not enumerate the workstation’s real system pool during this test.
+    payload = isolated / "worker.py"
+    payload.write_text(
+        Path(target.__file__).read_text() + "\nBOOT = Path.home() / 'boot'\n"
+    )
+    monkeypatch.setattr(target, "__file__", str(payload))
+    uri = "qemu+ssh://root@lab/system"
+
+    def older_host(host, code, *args):
+        assert host == uri
+        ast.parse(code, feature_version=(3, 6))
+        # Simulate the missing 3.11 digest API in both remote scripts.
+        prelude = "import hashlib; del hashlib.file_digest\n"
+        return [sys.executable, "-I", "-c", prelude + code, *args]
+
+    monkeypatch.setattr(transport, "python", older_host)
+    media = isolated / "sample.iso"
+    media.write_bytes(b"sample" * 200000)
+    added = transport.add_media(uri, media)
+    assert added == str(target.download_directory() / media.name)
+    rows = transport.media(uri)
+    assert any(r["path"] == added and r["size"] == media.stat().st_size for r in rows)
+    assert not (isolated / "rtd-vw").exists()
+    assert (
+        transport.target_call(uri, "media_digest", added)
+        == hashlib.sha256(media.read_bytes()).hexdigest()
+    )
+    assert (
+        target.checksum(Path(added), "sha512")
+        == hashlib.sha512(media.read_bytes()).hexdigest()
+    )

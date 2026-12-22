@@ -8,3 +8,4 @@ dist/
 
 # Local repository search index
 /.repo-index.json
+/.repo-semantic.sqlite3*

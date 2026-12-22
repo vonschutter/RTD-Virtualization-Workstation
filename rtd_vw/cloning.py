@@ -241,20 +241,23 @@ def finish_clone(conn, guest, job, links):
     marker = root.find(f"metadata/{PENDING}")
     if guest.isActive() or marker is None or marker.get("job") != job:
         raise ValueError("Expected this job’s stopped, incomplete clone")
-    if links:
-        for nic, previous in zip(root.findall("devices/interface"), links, strict=True):
-            link = nic.find("link")
-            if link is None or link.get("state") != "down":
-                raise ValueError("Clone network configuration changed during setup")
-            if previous is None:
-                nic.remove(link)
-            else:
-                link.set("state", previous)
+    interfaces = root.findall("devices/interface")
+    if links and len(interfaces) != len(links):
+        raise ValueError("Clone network configuration changed during setup")
+    for index, previous in enumerate(links):
+        nic = interfaces[index]
+        link = nic.find("link")
+        if link is None or link.get("state") != "down":
+            raise ValueError("Clone network configuration changed during setup")
+        if previous is None:
+            nic.remove(link)
+        else:
+            link.set("state", previous)
     root.find("metadata").remove(marker)
     return conn.defineXML(ET.tostring(root, encoding="unicode"))
 
 
-def clone_job(p, report):
+def clone_job(p, report, check_cancel):
     """Run on the host. A failed operation never removes existing guest storage."""
     uri = p["uri"]
     with closing(libvirt.open(uri)) as conn:
@@ -274,6 +277,7 @@ def clone_job(p, report):
             config.write_text(draft)
             if source.isActive() or source.name() != p["source"]:
                 raise ValueError("Source changed during clone preparation")
+            check_cancel()
             run(
                 [
                     "virt-clone",
@@ -289,10 +293,13 @@ def clone_job(p, report):
                 ],
                 timeout=21600,
             )
+        check_cancel()
         guest = deployment_domain(conn, p)
         report("Preparing the stopped clone")
         prepare_clone(conn, source, guest, p["size"], template=p["template"])
+        check_cancel()
         if p["identity"] == "agent":
+            # Never interrupt an isolated boot between start and verified shutdown.
             personalize(p, lambda message, *_: report(message))
         elif p["identity"] == "sysprep":
             report("Resetting Linux machine identity offline")
@@ -312,6 +319,9 @@ def clone_job(p, report):
                 ],
                 timeout=3600,
             )
+        # Commit point: after this, the guest can start and the task must
+        # report the real outcome rather than acknowledging late cancellation.
+        check_cancel()
         guest = finish_clone(conn, deployment_domain(conn, p), p["id"], links)
         if p.get("definition_directory"):
             try:

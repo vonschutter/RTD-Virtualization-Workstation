@@ -26,6 +26,10 @@ Use this guide alongside the workstation. Open **☰ → Help** or press **F1** 
 4. If you prefer to run from the checkout, use `./rtd-workstation` instead. It checks the desktop runtime before opening a window. It does not install missing packages.
 5. To update a checkout installation, close the application, update the checkout, then run the installer again from that checkout. Do not run the installation from inside its destination.
 
+### Install from a standalone script
+
+Review the downloaded bootstrap before running it. `bash install.sh --help` shows the default pinned commit. Use `bash install.sh --revision FULL_COMMIT_ID` for a different trusted 40-character commit ID. Only `--development` follows the current master branch. A mismatch stops the download workflow before running the downloaded installer. A local checkout without these options still installs the files on disk.
+
 ### Find the right command
 
 - The checkout installer puts the launcher at `/opt/rtd-virtualization-workstation/rtd-workstation`. To check that installation use `/opt/rtd-virtualization-workstation/install.sh --check`.
@@ -69,7 +73,7 @@ A dash means no reading, not zero usage. Workstation retries failed connections.
 
 ### Prepare the target
 
-1. Confirm the remote account can use libvirt, manage its storage and run the target tools. For provisioning, check Python 3.11 or later, the libvirt Python bindings, virt-install, osinfo-db, xorriso, cpio and the required signing keys on that host.
+1. Confirm the remote account can use libvirt. Remote ISO browsing and SPICE/VNC consoles need Python 3.6+ and system libvirt Python bindings with graphics support. For provisioning, check Python 3.11 or later, the libvirt Python bindings, virt-install, osinfo-db, xorriso, cpio and the required signing keys on that host.
 2. In a terminal, connect with your usual SSH command, for example `ssh alex@kvmserver1`. Verify the host fingerprint through a trusted channel before accepting it. Set up your SSH agent or SSH configuration so another connection does not require a password.
 3. Check unattended access with `ssh -o BatchMode=yes alex@kvmserver1 virsh -c qemu:///system list --all`. Substitute your actual login and host. Resolve authentication or permission errors before continuing.
 
@@ -139,13 +143,22 @@ The original alias remains the internal identifier for saved profiles. If you al
 
 ![Auto Install preferences and keyring credential fields](docs/preferences.png)
 
-**For a one-off change:** Edit Account & Setup in the assistant. Choose **Set Password** with a different credential name to avoid replacing a shared password. Use **Appearance** in Preferences to choose the system, light or dark theme.
+**For a one-off change:** Edit Account & Setup in the assistant. Choose **Set Password** with a different credential name to avoid replacing a shared password.
+
+## Change the theme or fit a small screen
+
+1. Open **☰ → Preferences → Appearance** and choose **Theme**. The change previews immediately. **System**, **Light** and **Dark** use the desktop’s GTK styling.
+2. Select **Windows Classic (Compact)** for a blue title bar, square controls and tighter inventory and activity rows. The VM name, host and state share one line. The theme uses GTK’s built-in Adwaita as its base and needs no additional theme package or GNOME session.
+3. Choose **Save** to use the theme on future launches. **Cancel** or closing Preferences restores your previous theme. The setting affects Workstation only, not the guest desktop, host desktop or font size.
+4. To give a guest more room, use **F9** to hide the inventory, **F8** to hide Activity if open and **F11** for full screen. Release guest input with **Ctrl+Alt** first.
+
+![Windows Classic compact layout with sample hosts and virtual machines](docs/compact-classic.png)
 
 ## Choose or download an ISO
 
 ### Use the host's ISO store
 
-1. Open **☰ → Media Manager** and choose a connected host. The list shows readable ISO images on that host. Select a row to see its full path or choose **Calculate SHA-256**. Use **Refresh** after adding files outside Workstation.
+1. Open **☰ → Media Manager** and choose a connected host by its sidebar display name. This may differ from the internal alias used by the CLI and saved profiles. The list shows readable ISO images on that host. Select a row to see its full path or choose **Calculate SHA-256**. Use **Refresh** after adding files outside Workstation.
 2. Choose **Add ISO** to copy a local ISO to the selected host. The target checks the transfer digest before publishing the file. Existing files are never overwritten. For a remote host, the copy uses the same verified SSH connection as deployment.
 3. Choose **Download** to fetch an official installer. Follow the job in **Activity**. Pause, resume and cancel apply to standalone downloads, not an installation in progress.
 4. In the creation assistant, leave **Find or download the verified official installer** enabled. Workstation checks the release checksum and looks first in `/var/lib/libvirt/boot`, then in the configured local ISO folder and `~/Virtual-DVDs/Downloaded` on the target. It also checks the spelling `Donloaded` and the older private cache. A filename alone is not proof of a match. Missing verified images download to the chosen local folder or, by default and on SSH hosts, `~/Virtual-DVDs/Downloaded`.
@@ -460,6 +473,12 @@ Shut down the guest, verify the host and back up the definition and important da
 5. If a clone or install fails, inspect the domain, storage volumes and attached CDs before retrying. Failed jobs can leave partial disks or sensitive staged answer media. Do not delete files based only on their names.
 6. Use **Activity → Export** to save the task history as JSON. Review it for private host names, paths and other details before sharing it. **Acknowledge Alerts** is not a retry or repair action.
 
+### Cancel a clone or template copy
+
+1. Open **Activity** (F8), select the running copy, choose **Cancel clone…** and confirm the host and guest. From the CLI use `rtd-vw task cancel 42` with the actual task ID.
+2. Keep the source stopped until **Activity** shows the final state. A cancellation request does not interrupt disk writes, offline sysprep or an isolated identity boot. The worker stops at the next safe checkpoint. A request received after finalization may be too late.
+3. **Cancelled** does not mean that disks have been deleted. Inspect any **Setup incomplete** guest and its storage before retrying. Do not start it from another manager. Jobs started by versions without clone cancellation need to finish normally.
+
 ### Where work is stored
 
 - Desktop state: `$XDG_DATA_HOME/rtd-vw`, normally `~/.local/share/rtd-vw`. This includes preferences, notes, profiles, guest script files and task history. New passwords are kept in the desktop keyring. RTD build references use the existing RTD preferences file.
@@ -486,6 +505,8 @@ Shut down the guest, verify the host and back up the definition and important da
 3. For an ISO error, check the path on the target and the expected digest. If the official build is unavailable, obtain a compatible installer and checksum from its publisher.
 
 ### The display is black or a command is disabled
+
+If the host lists VMs but a graphical console cannot connect, check the bridge separately. On the remote host, as the same SSH user, run `python3 -I -c 'import libvirt; print(hasattr(libvirt.virDomain, "openGraphicsFD"))'`. Expect `True`. The bridge uses isolated mode, which excludes user packages and PYTHONPATH. On openSUSE Leap 15.6, the distribution package is `python3-libvirt-python`. There is no need to change the guest, expose SPICE ports or upgrade the host’s Python just to view the console.
 
 1. Check that the host is online and the VM is running, not stopped or paused. Select **Reconnect**. If the guest uses a serial console, try **Serial Terminal**.
 2. For missing clipboard, audio or monitor controls, confirm SPICE rather than VNC. Check guest drivers and agents. With a text installer, clipboard integration is not expected.

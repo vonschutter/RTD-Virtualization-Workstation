@@ -1,0 +1,362 @@
+"""Own the views, pending requests and display lifetime of one host/guest pair."""
+
+import time
+
+from . import console, services, store
+from .metrics import Usage
+from .navigation import ACTIONS
+from .widgets import (
+    Gtk,
+    box,
+    button,
+    card,
+    choose,
+    content,
+    describe,
+    detail,
+    editor,
+    icon_button,
+    label,
+    pack,
+    scroll,
+    spread,
+    table_density,
+)
+
+
+class VMWorkspace(Gtk.Box):
+    def __init__(self, owner, pair, vm):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.owner, self.pair = owner, pair
+        self.host, self.uuid = pair
+        self.uri = owner.hosts[self.host]
+        self.name_ = vm["name"]
+        self.disposed = False
+        self.connected = False
+        self.connecting = self.snapshot_request = None
+        self.detached = self.viewer = self.console_body = self.console_controls = None
+        self.controls = {}
+        self.view = Gtk.Stack()
+        self.stage = label()
+        self.stage.set_ellipsize(3)
+        self.switch = Gtk.StackSwitcher(
+            stack=self.view, halign=Gtk.Align.CENTER, margin=3
+        )
+        pack(self, self.switch, self.stage)
+        self.pack_start(self.view, True, True, 0)
+        self.view.add_titled(self._overview(), "Overview", "Overview")
+        self.view.add_titled(self._screen(), "Console", "Console")
+        self.view.add_titled(self._snapshots(), "Snapshots", "Snapshots")
+        self.set_density(owner.classic)
+        self.refresh_vm(vm)
+        self.view.connect("notify::visible-child-name", self._changed)
+        self.connect("destroy", self._dispose)
+
+    def _overview(self):
+        self.heading = label(self.name_, "page-title")
+        self.summary = label()
+        self.perf = label()
+        self.chart = Usage()
+        self.settings = button(
+            "Settings",
+            lambda: self.owner.dispatch("settings", self.pair),
+            "preferences-system-symbolic",
+        )
+        self.notes_key = "notes:" + self.host + self.uuid
+        self.notes = editor()
+        self.notes.set_sensitive(False)
+        self.notes.set_size_request(-1, 115)
+        self.notes.get_accessible().set_name("Machine Notes")
+        note = box(True)
+        note.pack_start(scroll(self.notes), True, True, 0)
+        save = button("Save notes", self._save_notes)
+        save.set_sensitive(False)
+        pack(note, save)
+
+        def loaded(text):
+            if not self.disposed:
+                self.notes.get_buffer().set_text(text)
+                self.notes.set_sensitive(True)
+                save.set_sensitive(True)
+
+        self.owner.async_call(
+            lambda: store.get(self.notes_key, ""), loaded, self.owner.error
+        )
+        return scroll(
+            pack(
+                box(True, 16, 20),
+                card(
+                    spread(self.heading, self.settings),
+                    self.summary,
+                    detail(self.owner.host_label(self.host) + "   ·   " + self.uuid),
+                ),
+                card(label("Processor Usage", "heading"), self.chart, self.perf),
+                card(label("Notes", "heading"), note),
+            )
+        )
+
+    def _save_notes(self):
+        store.put(self.notes_key, content(self.notes))
+
+    def set_density(self, classic):
+        self.set_spacing(2 if classic else 4)
+        self.switch.set_property("margin", 0 if classic else 3)
+        table_density(self.snapshots, classic, 6)
+
+    def refresh_vm(self, vm):
+        if vm and vm["name"] != self.name_:
+            self.name_ = vm["name"]
+            self.heading.set_text(self.name_)
+        self.summary.set_text(
+            self.owner.describe(vm, self.host)
+            if vm
+            else "Machine unavailable. Reconnect or refresh this host."
+        )
+        self.chart.sample(vm)
+        self.perf.set_text(self.owner.stats(vm) if vm else "Unavailable")
+        editable = services.permitted(vm, "settings")
+        self.settings.set_sensitive(editable)
+        self.settings.set_tooltip_text(
+            "Machine Settings"
+            if editable
+            else "Shut down this machine before changing hardware."
+        )
+        for operation, control in self.controls.items():
+            control.set_sensitive(services.permitted(vm, operation))
+
+    def _screen(self):
+        screen = box(True, 4)
+        self.displays = Gtk.Stack()
+        self.serial = box(True)
+        self.graphical = box(True)
+        self.displays.add_named(self.graphical, "Display")
+        self.displays.add_named(self.serial, "Serial")
+        self.controls["console"] = button(
+            "Connect Display", lambda: self.open_display(True), style="flat"
+        )
+        self.controls["serial"] = button(
+            "Serial Terminal", self.open_serial, style="flat"
+        )
+        self.bar = pack(
+            box(False, 3), self.controls["console"], self.controls["serial"]
+        )
+        self.bar.pack_end(detail("Release: Ctrl+Alt"), False, False, 4)
+        screen.pack_start(self.displays, True, True, 0)
+        return pack(screen, self.bar)
+
+    def _changed(self, *_):
+        current = self.view.get_visible_child_name()
+        if current == "Snapshots":
+            self.update_details()
+        elif (
+            current == "Console"
+            and not self.connected
+            and self.displays.get_visible_child_name() != "Serial"
+        ):
+            self.open_display()
+        self.owner.enable()
+
+    def _allowed(self, op="console"):
+        return (
+            not self.disposed
+            and self.owner.tabs.get(self.pair) is self
+            and self.owner.hosts.get(self.host) == self.uri
+            and services.permitted(self.owner.vm(*self.pair), op)
+        )
+
+    def open_serial(self):
+        if not self._allowed("serial"):
+            return
+        if not self.serial.get_children():
+            term = console.terminal(self.uri, self.uuid)
+            term.connect("child-exited", lambda w, *_: w.destroy())
+            self.serial.pack_start(term, True, True, 0)
+            self.serial.show_all()
+        self.displays.set_visible_child_name("Serial")
+        self.view.set_visible_child_name("Console")
+
+    def open_display(self, reconnect=False):
+        if self.connecting or not self._allowed():
+            return
+        # Switching the stack can synchronously re-enter this method.
+        request = self.connecting = object()
+        self.displays.set_visible_child_name("Display")
+        self.view.set_visible_child_name("Console")
+        if self.connected:
+            self.connecting = None
+            if self.detached:
+                self.detached.present()
+            if reconnect:
+                self.viewer.restart()
+            return
+
+        def failed(reason):
+            if self.connecting is request:
+                self.connecting = None
+                self.owner.error(reason)
+
+        def loaded(data):
+            if self.connecting is request:
+                self.connecting = None
+                if self._allowed():
+                    self._attach(*data)
+
+        name = self.name_
+        self.owner.async_call(
+            lambda: console.graphics(self.uri, name, self.uuid), loaded, failed
+        )
+
+    def _title(self):
+        return self.name_ + " · " + self.owner.host_label(self.host)
+
+    def _attach(self, protocol, uuid, heads):
+        if uuid != self.uuid:
+            raise ValueError("Guest identity changed while connecting the display")
+        view = self.viewer = console.Display(
+            self.uri, uuid, protocol, heads, self._title(), allowed=self._allowed
+        )
+        self.move = icon_button(
+            "window-new-symbolic", "Move Display to New Window", self.toggle_detach
+        )
+        self.console_controls = pack(
+            box(False, 3),
+            icon_button("input-keyboard-symbolic", "Send Ctrl+Alt+Delete", view.cad),
+            icon_button("camera-photo-symbolic", "Save Screenshot", self._screenshot),
+            view.options,
+            self.move,
+        )
+        frame = Gtk.ScrolledWindow()
+        frame.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.EXTERNAL)
+        frame.add(view)
+        self.console_controls.pack_start(view.status, True, True, 0)
+        self.console_body = box(True, 4)
+        self.console_body.pack_start(frame, True, True, 0)
+        self._embed()
+        self.controls["console"].set_label("Reconnect")
+        self.connected = True
+        self.owner.enable()
+
+    def _screenshot(self):
+        view = self.viewer
+        self.owner.safe(lambda: view.screenshot(choose(self.owner, "Save PNG", True)))
+
+    def _embed(self):
+        self.bar.pack_start(self.console_controls, True, True, 0)
+        self.graphical.pack_start(self.console_body, True, True, 0)
+        describe(self.move, "Move Display to New Window")
+        self.bar.show_all()
+        self.graphical.show_all()
+
+    def toggle_detach(self):
+        if self.detached:
+            self.detached.close()
+            return
+        window = self.detached = Gtk.Window(
+            title=self._title(), default_width=1024, default_height=700
+        )
+        window.connect("delete-event", self._reattach)
+        self.bar.remove(self.console_controls)
+        pack(self.console_body, self.console_controls)
+        self.graphical.remove(self.console_body)
+        window.add(self.console_body)
+        describe(self.move, "Return Display to Main Window")
+        window.show_all()
+        self.owner.enable()
+
+    def _reattach(self, window, *_):
+        if window is self.detached:
+            self.detached = None
+            window.remove(self.console_body)
+            self.console_body.remove(self.console_controls)
+            self._embed()
+            self.owner.enable()
+        return False
+
+    def close_console(self):
+        """Cancel stale callbacks and release the owned widgets in either layout."""
+        self.connecting = self.snapshot_request = None
+        self.connected = False
+        if self.viewer:
+            self.viewer.stop()
+        window, self.detached = self.detached, None
+        if window:
+            window.destroy()  # Owns both the body and its controls.
+        else:
+            for widget in (self.console_controls, self.console_body):
+                if widget:
+                    widget.destroy()
+        self.viewer = self.console_body = self.console_controls = self.move = None
+        for term in self.serial.get_children():
+            term.destroy()
+        if not self.disposed:
+            self.controls["console"].set_label("Connect Display")
+            self.displays.set_visible_child_name("Display")
+
+    def _dispose(self, *_):
+        self.disposed = True
+        self.close_console()
+        if self.owner.tabs.get(self.pair) is self:
+            self.owner.tabs.pop(self.pair)
+
+    def _snapshots(self):
+        self.snapshots = Gtk.TreeView(model=Gtk.TreeStore(str, str, str, str))
+        for idx, col in enumerate(("Snapshot", "Created", "Memory", "Description")):
+            self.snapshots.append_column(
+                Gtk.TreeViewColumn(col, Gtk.CellRendererText(ypad=6), text=idx)
+            )
+        actions = box()
+        for op in ("snapshot", "restore", "delete-snapshot"):
+            self.controls[op] = button(
+                ACTIONS[op], lambda op=op: self.owner.dispatch(op, self.pair)
+            )
+            pack(actions, self.controls[op])
+        pack(
+            actions,
+            icon_button(
+                "view-refresh-symbolic", "Refresh Snapshots", self.update_details
+            ),
+        )
+        page = pack(box(True), actions)
+        page.pack_start(scroll(self.snapshots), True, True, 0)
+        return page
+
+    def update_details(self):
+        request = self.snapshot_request = object()
+        name = self.name_
+
+        def loaded(data):
+            if self.snapshot_request is request:
+                self._populate_snapshots(data[1])
+
+        self.owner.async_call(
+            lambda: services.details(self.uri, name, self.uuid), loaded
+        )
+
+    def _populate_snapshots(self, snaps):
+        model = self.snapshots.get_model()
+        model.clear()
+        by_name = {s["name"]: s for s in snaps}
+        nodes = {}
+
+        def add_snapshot(name):
+            if name not in by_name:
+                return None
+            if name in nodes:
+                return nodes[name]
+            nodes[name] = None
+            entry = by_name[name]
+            parent = add_snapshot(entry["parent"])
+            nodes[name] = model.append(
+                parent,
+                [
+                    ("● " if entry["current"] else "") + name,
+                    time.ctime(int(entry["created"])),
+                    entry["memory"],
+                    entry["description"] or "",
+                ],
+            )
+            return nodes[name]
+
+        for name in by_name:
+            add_snapshot(name)
+        self.snapshots.expand_all()

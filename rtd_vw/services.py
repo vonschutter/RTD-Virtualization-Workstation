@@ -280,6 +280,22 @@ def launch_task(host, uri, label, data, vm_uuid=None):
     return {"task": i}
 
 
+def cancel_task(task):
+    """Send only a request to the original endpoint. The worker decides the outcome."""
+    rows = store.tasks(task)
+    if not rows:
+        raise ValueError("Unknown task")
+    row = rows[0]
+    if not (
+        row["state"] == "running"
+        and row["job"]
+        and (row["clone_source"] or row["label"].startswith("Download "))
+    ):
+        raise ValueError("Only running clone and download jobs can be cancelled.")
+    transport.control(row["uri"], row["job"], "cancel")
+    return {"task": task, "cancellation_requested": True}
+
+
 ALLOWED_STATES = {
     "start": {"Stopped"},
     "pause": {"Running"},

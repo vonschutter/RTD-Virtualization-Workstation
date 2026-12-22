@@ -88,7 +88,9 @@ def ssh(uri):
 
 def python(uri, code, *args):
     if address(uri):
-        return ssh(uri) + [shlex.join(["python3", "-P", "-c", code, *args])]
+        # Isolated mode works on pre-3.11 hosts (e.g. Leap 15.6). It excludes
+        # the working directory, PYTHONPATH and user site from SSH helpers.
+        return ssh(uri) + [shlex.join(["python3", "-I", "-c", code, *args])]
     return [sys.executable, "-P", "-c", code, *args]
 
 
@@ -238,7 +240,12 @@ def target_call(uri, operation, *args):
 import json,sys
 source,uri,operation,args=json.load(sys.stdin)
 scope={'__name__':'rtd_target'}
-exec(compile(source,'<rtd-target>','exec'),scope)
+try:
+    exec(compile(source,'<rtd-target>','exec'),scope)
+except SyntaxError:
+    sys.exit("Host Python %d.%d cannot load the RTD helper. Check the target Python version." % sys.version_info[:2])
+except ImportError as exc:
+    sys.exit("Missing host Python dependency: " + str(exc))
 try:
     print(json.dumps(scope[operation](uri,*args)))
 except Exception as exc:
@@ -299,7 +306,10 @@ with tempfile.TemporaryDirectory(dir=directory) as tmp:
     with path.open("wb") as out:
         shutil.copyfileobj(sys.stdin.buffer,out,1024**2)
     with path.open("rb") as f:
-        if hashlib.file_digest(f,"sha256").hexdigest()!=sys.argv[2]:
+        digest=hashlib.sha256()
+        for chunk in iter(lambda: f.read(1024**2), b""):
+            digest.update(chunk)
+        if digest.hexdigest()!=sys.argv[2]:
             sys.exit("ISO transfer checksum mismatch")
     path.chmod(0o600)
     os.link(path,dest)
@@ -328,13 +338,16 @@ def control(uri, job, operation):
         "resume",
         "cancel",
     ):
-        raise ValueError("Invalid download control")
+        raise ValueError("Invalid task control")
     code = """
 from pathlib import Path
-import sys,os
+import sys,os,tempfile
 root=Path(os.environ.get("XDG_STATE_HOME",Path.home()/".local/state"))/"rtd-vw"
 path=root/(sys.argv[1]+'.control')
-path.write_text(sys.argv[2])
+with tempfile.TemporaryDirectory(dir=root) as tmp:
+    request=Path(tmp)/"operation"
+    request.write_text(sys.argv[2])
+    request.replace(path)
 """
     subprocess.run(
         python(uri, code, job, operation), check=True, timeout=20, capture_output=True

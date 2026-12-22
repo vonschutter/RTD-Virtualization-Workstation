@@ -9,13 +9,12 @@ from .widgets import (
     box,
     button,
     choose,
-    combo,
     confirm,
     detail,
+    fit_window,
     form,
     label,
     pack,
-    read,
     scroll,
 )
 
@@ -67,7 +66,7 @@ class Manager(Gtk.Dialog):
         self.owner = owner
         self.picker = picker
         self.generation = 0
-        self.set_default_size(850, 530)
+        fit_window(self, 850, 530)
         area = self.get_content_area()
         area.set_border_width(14)
         area.set_spacing(10)
@@ -78,14 +77,13 @@ class Manager(Gtk.Dialog):
         ]
         if picker:
             hosts = [h for h in hosts if h == picker.value("host")]
-        self.host = combo(
-            hosts,
-            picker.value("host")
-            if picker
-            else owner.host
-            if owner.host in hosts
-            else None,
-        )
+        # Keep the stable alias for routing; only the label is user-facing.
+        self.host = Gtk.ComboBoxText()
+        for host in hosts:
+            self.host.append(host, owner.host_label(host))
+        if hosts:
+            selected = picker.value("host") if picker else owner.host
+            self.host.set_active_id(selected if selected in hosts else hosts[0])
         self.host.set_sensitive(picker is None)
         self.refresh = button("Refresh", self.load, "view-refresh-symbolic")
         self.add_iso = button("Add ISO…", self.add_image, "list-add-symbolic")
@@ -109,7 +107,7 @@ class Manager(Gtk.Dialog):
         self.model = Gtk.ListStore(str, str, str, str)
         self.tree = Gtk.TreeView(model=self.model, search_column=0)
         for i, title in enumerate(["Image", "Location", "Size"]):
-            cell = Gtk.CellRendererText(ypad=7, ellipsize=3)
+            cell = Gtk.CellRendererText(ypad=2 if owner.classic else 7, ellipsize=3)
             col = Gtk.TreeViewColumn(title, cell, text=i)
             col.set_min_width([280, 310, 100][i])
             col.set_expand(i == 0)
@@ -186,7 +184,7 @@ class Manager(Gtk.Dialog):
     def load(self):
         self.model.clear()
         self.selection(self.tree.get_selection())
-        host = read(self.host)
+        host = self.host.get_active_id()
         self.cleanup.set_visible(
             not self.picker
             and bool(host)
@@ -211,8 +209,10 @@ class Manager(Gtk.Dialog):
                 self.model.append(
                     (name, str(path.parent), f"{r['size'] / 2**30:.2f} GiB", str(path))
                 )
+            count = "1 image" if len(rows) == 1 else f"{len(rows)} images"
+            folder = transport.media_directory(uri) or "~/Virtual-DVDs/Downloaded"
             self.status.set_text(
-                f"{len(rows)} images on {host}. Add ISO copies to {transport.media_directory(uri) or '~/Virtual-DVDs/Downloaded'}."
+                f"{count} on {self.owner.host_label(host)}. Add ISO copies to {folder}."
             )
 
         self.work(
@@ -220,7 +220,7 @@ class Manager(Gtk.Dialog):
         )
 
     def clean_media(self):
-        uri = self.owner.hosts[read(self.host)]
+        uri = self.owner.hosts[self.host.get_active_id()]
 
         def choose_copy(rows):
             if not rows:
@@ -255,9 +255,9 @@ class Manager(Gtk.Dialog):
         )
 
     def add_image(self):
-        path = choose(self, "Copy an ISO to " + read(self.host))
+        path = choose(self, "Copy an ISO to " + self.host.get_active_text())
         if path:
-            uri = self.owner.hosts[read(self.host)]
+            uri = self.owner.hosts[self.host.get_active_id()]
             self.work(
                 "Copying and verifying the ISO…",
                 lambda: transport.add_media(uri, path),
@@ -293,7 +293,7 @@ class Manager(Gtk.Dialog):
                 distribution=system,
                 version=release,
                 preset=preset,
-                host=read(self.host),
+                host=self.host.get_active_id(),
             )
 
             def started(result):
@@ -308,7 +308,7 @@ class Manager(Gtk.Dialog):
 
     def select(self):
         path = self.path.get_text()
-        uri = self.owner.hosts[read(self.host)]
+        uri = self.owner.hosts[self.host.get_active_id()]
 
         def loaded(digest):
             if self.picker:

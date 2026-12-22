@@ -6,6 +6,7 @@ import ast
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -56,7 +57,14 @@ def index():
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    if "--semantic" in sys.argv[1:]:
+        script = Path(__file__).with_name("semantic_index.py")
+        sys.argv.remove("--semantic")
+        os.execv(sys.executable, [sys.executable, "-I", str(script), *sys.argv[1:]])
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Use --semantic --help for local natural-language search.",
+    )
     parser.add_argument(
         "query", nargs="?", help="file path or qualified name substring"
     )

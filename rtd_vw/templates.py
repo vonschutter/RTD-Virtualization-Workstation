@@ -3,7 +3,7 @@
 from gi.repository import GdkPixbuf
 
 from . import answers, icons, presets, services, wizard
-from .widgets import Gtk, box, label, pack, scroll
+from .widgets import Gtk, box, fit_window, label, pack, scroll
 
 
 WORKLOADS = {
@@ -39,7 +39,7 @@ class Manager(Gtk.Dialog):
         super().__init__(title="Template Manager", transient_for=parent, modal=True)
         self.parent_window = parent
         self.host = host or parent.host
-        self.set_default_size(850, 580)
+        fit_window(self, 850, 580)
         area = self.get_content_area()
         area.set_border_width(12)
         self.tabs = Gtk.Notebook()
@@ -121,7 +121,9 @@ class Manager(Gtk.Dialog):
                 icon = Gtk.CellRendererPixbuf(xpad=6)
                 col.pack_start(icon, False)
                 col.add_attribute(icon, "pixbuf", 0)
-            cell = Gtk.CellRendererText(ypad=7, ellipsize=3)
+            cell = Gtk.CellRendererText(
+                ypad=2 if self.parent_window.classic else 7, ellipsize=3
+            )
             col.pack_start(cell, True)
             col.add_attribute(cell, "text", i)
             col.set_min_width([245, 155, 160][i - 1])

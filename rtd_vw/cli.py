@@ -31,7 +31,7 @@ def parser():
         ],
         "iso": ["download", "list"],
         "profile": ["validate", "show", "presets"],
-        "task": ["list", "logs"],
+        "task": ["list", "logs", "cancel"],
     }.items():
         sub = commands.add_parser(group).add_subparsers(dest="op", required=True)
         for op in ops:
@@ -43,7 +43,7 @@ def parser():
                 and op != "list"
                 or (group == "profile" and op != "presets")
                 or op == "download"
-                or op in ("logs", "add")
+                or op in ("logs", "add", "cancel")
             ):
                 cmd.add_argument("target")
             if op == "add":
@@ -134,6 +134,8 @@ def dispatch(a):
         )
         return services.submit(p, download=True)
     if a.group == "task":
+        if a.op == "cancel":
+            return services.cancel_task(int(a.target))
         store.sync()
         data = store.tasks(int(a.target) if a.op == "logs" else None)
         if a.op == "logs" and not data:

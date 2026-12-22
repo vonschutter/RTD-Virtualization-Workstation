@@ -570,6 +570,7 @@ def test_media_manager_picker(workstation, monkeypatch):
     from rtd_vw import media, wizard, transport
 
     w = workstation
+    w.host_labels["lab"] = "Isis (test)"
     monkeypatch.setattr(w, "async_call", lambda fn, done, fail: done(fn()))
     monkeypatch.setattr(
         transport,
@@ -589,6 +590,8 @@ def test_media_manager_picker(workstation, monkeypatch):
         d.automatic.set_active(False)
         m = media.Manager(w, d)
         assert not m.host.get_sensitive() and m.host.get_active_id() == "lab"
+        assert m.host.get_active_text() == "Isis (test)"
+        assert "on Isis (test)" in m.status.get_text()
         m.tree.get_selection().select_path(0)
         m.use.clicked()
         assert d.value("media") == "/var/lib/libvirt/boot/test.iso"
@@ -1122,3 +1125,145 @@ def test_activity_preserves_unchanged_rows_and_selection(workstation):
     assert [row[0] for row in model] == ["4", "3", "2"]
     _, it = w.log.get_selection().get_selected()
     assert model[it][0] == "2"
+
+
+def test_workspace_discards_late_results_after_disconnect(workstation, monkeypatch):
+    from rtd_vw import console
+    from rtd_vw.workspace import VMWorkspace
+
+    w = workstation
+    pair = ("local", "local-id")
+    w.open_vm(*pair)
+    page = w.tabs[pair]
+    assert isinstance(page, VMWorkspace)
+    callbacks = []
+    monkeypatch.setattr(w, "async_call", lambda work, done, *_: callbacks.append(done))
+    monkeypatch.setattr(
+        console,
+        "Display",
+        lambda *_args, **_kwargs: pytest.fail("Stale display attached"),
+    )
+    page.open_display()
+    page.update_details()
+    page.close_console()
+    callbacks[0](("spice", pair[1], (1,)))
+    callbacks[1](("", [{"name": "stale snapshot"}]))
+    assert page.viewer is None and not len(page.snapshots.get_model())
+    page.close_tab()
+    assert page.disposed and pair not in w.tabs
+
+
+def test_workspace_disposes_detached_display(workstation, monkeypatch):
+    from rtd_vw import console
+
+    w = workstation
+    monkeypatch.setattr(w, "async_call", lambda work, done, fail: done(work()))
+    monkeypatch.setattr(
+        console, "graphics", lambda uri, name, uid: ("spice", uid, (1,))
+    )
+    monkeypatch.setattr(console.Display, "start", lambda self: None)
+    w.open_vm("local", "local-id", True)
+    page = w.tabs["local", "local-id"]
+    viewer = page.viewer
+    page.toggle_detach()
+    window = page.detached
+    assert window.get_child() is page.console_body
+    assert page.console_controls.get_parent() is page.console_body
+    page.close_console()
+    assert not window.get_visible() and viewer.closed and not page.connected
+    assert page.console_controls is None and page.detached is None
+    page.open_display()
+    assert page.viewer is not viewer and len(page.bar.get_children()) == 4
+    page.close_tab()
+    assert page.disposed and not page.viewer
+
+
+def test_classic_preview_cancel_save_and_restore(workstation, monkeypatch):
+    from rtd_vw import defaults, store
+    from rtd_vw.widgets import Gtk
+
+    w = workstation
+    settings = Gtk.Settings.get_default()
+    original_theme = settings.props.gtk_theme_name
+    font = settings.props.gtk_font_name
+    w.open_vm("local", "local-id")
+    page = w.tabs[("local", "local-id")]
+    caption = w.tree.get_column(0).get_cells()[1]
+    normal = (caption.props.ypad, w.home.props.margin, page.switch.props.margin)
+    answer = 0
+
+    def choose_classic(dialog):
+        tabs = dialog.get_content_area().get_children()[0]
+        area = tabs.get_nth_page(-1).get_child().get_child()
+        selector = area.get_children()[0].get_children()[-1]
+        assert selector.get_accessible().get_name() == "Theme"
+        assert selector.get_active_id() == "System"
+        assert selector.set_active_id(defaults.CLASSIC_THEME)
+        assert w.classic and w.classic_css is not None
+        assert settings.props.gtk_theme_name == "Adwaita"
+        assert not settings.props.gtk_application_prefer_dark_theme
+        assert settings.props.gtk_font_name == font
+        assert caption.props.ypad < normal[0]
+        assert w.home.props.margin < normal[1]
+        assert page.switch.props.margin < normal[2]
+        assert w.header.get_subtitle() is None
+        assert "Local Computer" in w.header.get_title()
+        assert store.get("theme", "System") == "System"
+        return answer
+
+    monkeypatch.setattr(Gtk.Dialog, "run", choose_classic)
+    monkeypatch.setattr(
+        defaults, "message", lambda parent, reason: pytest.fail(str(reason))
+    )
+    w.preferences()
+    assert not w.classic and w.classic_css is None
+    assert settings.props.gtk_theme_name == original_theme
+    assert "Local Computer" in w.header.get_subtitle()
+    assert (caption.props.ypad, w.home.props.margin, page.switch.props.margin) == normal
+    assert store.get("theme", "System") == "System"
+    answer = 1
+    w.preferences()
+    assert store.get("theme") == defaults.CLASSIC_THEME
+    assert w.classic
+    w.theme("Dark")
+    assert settings.props.gtk_theme_name == original_theme
+    assert settings.props.gtk_application_prefer_dark_theme
+    assert not w.classic and w.classic_css is None
+    w.theme("Light")
+    assert not settings.props.gtk_application_prefer_dark_theme
+    w.theme("System")
+
+
+def test_saved_classic_applies_to_new_workspaces(workstation):
+    from rtd_vw import defaults, desktop, store
+    from rtd_vw.widgets import Gtk
+
+    workstation.destroy()
+    original = Gtk.Settings.get_default().props.gtk_theme_name
+    store.put("theme", defaults.CLASSIC_THEME)
+    w = desktop.Window()
+    try:
+        assert w.classic and w.classic_css is not None
+        assert w.tree.get_column(0).get_cells()[1].props.ypad == 2
+        w.info["local"] = workstation.info["local"]
+        w.open_vm("local", "local-id")
+        page = w.tabs[("local", "local-id")]
+        assert page.snapshots.get_column(0).get_cells()[0].props.ypad == 2
+        assert page.switch.props.margin == 0
+    finally:
+        w.destroy()
+    assert Gtk.Settings.get_default().props.gtk_theme_name == original
+
+
+def test_small_screen_window_size_uses_parent_monitor():
+    from unittest.mock import Mock
+    from rtd_vw.widgets import fit_window
+
+    dialog = Mock()
+    display = dialog.get_display.return_value
+    area = display.get_monitor_at_window.return_value.get_workarea.return_value
+    area.width, area.height = 800, 600
+    fit_window(dialog, 1270, 825)
+    dialog.set_default_size.assert_called_once_with(768, 536)
+    fit_window(dialog, 530, 400)
+    dialog.set_default_size.assert_called_with(530, 400)

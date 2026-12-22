@@ -221,6 +221,20 @@ def test_local_graphics_does_not_wait_for_libvirt(monkeypatch):
     conn.close.assert_called_once()
 
 
+def test_remote_graphics_bridge_supports_leap_python():
+    import ast
+    import shlex
+    from rtd_vw import console, transport
+
+    uri = "qemu+ssh://root@lab/system"
+    command = shlex.split(
+        transport.python(uri, console.BRIDGE, "id", "qemu:///system", "channel")[-1]
+    )
+    assert command[:3] == ["python3", "-I", "-c"]
+    ast.parse(command[3], feature_version=(3, 6))
+    assert command[4:] == ["id", "qemu:///system", "channel"]
+
+
 def test_remote_spice_lease_blocks_only_a_second_main_channel():
     """Exercise the SSH payload against an isolated driver, never a user's VM."""
     import socket
@@ -376,7 +390,8 @@ def test_takeover_is_confirmed_once_not_replayed_on_retry(monkeypatch):
     def connect(viewer):
         viewer.fd()
 
-    def stream(uri, uuid, children, token, callback, *, takeover):
+    def stream(uri, uuid, children, token, callback, *, takeover, protocol):
+        assert protocol == "spice"
         pending.append((takeover, callback))
         return -1
 
@@ -421,7 +436,8 @@ def test_remote_repeated_disconnect_offers_takeover_but_refuses_legacy_loop(
 
     pending = []
 
-    def stream(uri, uuid, children, token, callback, *, takeover):
+    def stream(uri, uuid, children, token, callback, *, takeover, protocol):
+        assert protocol == "spice"
         pending.append((takeover, callback))
         return -1
 
@@ -451,6 +467,48 @@ def test_remote_repeated_disconnect_offers_takeover_but_refuses_legacy_loop(
         assert not viewer.timer and not viewer.takeover_item.get_sensitive()
         viewer.restart()
         assert not pending[-1][0]
+    finally:
+        viewer.destroy()
+        viewer.options.destroy()
+        viewer.status.destroy()
+
+
+@pytest.mark.skipif(
+    not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")),
+    reason="GTK display needed",
+)
+@pytest.mark.parametrize(
+    "protocol,status,expected",
+    [
+        ("spice", 2, "Remote Python unavailable"),
+        ("vnc", 127, "Remote Python unavailable"),
+        ("spice", 79, "Remote libvirt bindings unavailable"),
+    ],
+)
+def test_remote_missing_runtime_pauses_retries(monkeypatch, protocol, status, expected):
+    import sys
+    from rtd_vw import console
+
+    roles = []
+
+    def missing_runtime(uri, script, uid, scope, role):
+        roles.append(role)
+        return [sys.executable, "-I", "-c", f"raise SystemExit({status})"]
+
+    monkeypatch.setattr(console.transport, "python", missing_runtime)
+    viewer = console.Display("qemu+ssh://lab/system", "id", protocol)
+    loop = console.GLib.MainLoop()
+    try:
+        viewer.status.connect(
+            "notify::label", lambda *_: loop.quit() if viewer.paused else None
+        )
+        timeout = console.GLib.timeout_add_seconds(3, loop.quit)
+        loop.run()
+        assert viewer.status.get_text() == expected
+        console.GLib.source_remove(timeout)
+        assert viewer.paused and not viewer.timer and not viewer.watchdog
+        assert roles == ["spice-main" if protocol == "spice" else "channel"]
+        assert not viewer.takeover_button.get_visible()
     finally:
         viewer.destroy()
         viewer.options.destroy()

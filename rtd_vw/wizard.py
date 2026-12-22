@@ -30,6 +30,7 @@ from .widgets import (
     detail,
     document,
     editor,
+    fit_window,
     form,
     label,
     message,
@@ -208,7 +209,7 @@ class Wizard(Gtk.Dialog):
         self.parent_window = parent
         self.rerun = rerun_target
         self.template_only = template
-        self.set_default_size(735, 660)
+        fit_window(self, 735, 660)
         self.prefs = defaults.settings()
         self.override = None
         self.devices = []

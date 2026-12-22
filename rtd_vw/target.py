@@ -1,4 +1,6 @@
-"""Self-contained target worker. Only Python stdlib and libvirt are needed here."""
+"""Self-contained worker. Keep this entire file parseable on Python 3.6:
+SSH media operations compile it on older hosts, including openSUSE Leap 15.6.
+"""
 
 import base64
 import fcntl
@@ -11,7 +13,7 @@ import tempfile
 import time
 import urllib.request
 import urllib.error
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, suppress
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -21,7 +23,12 @@ import libvirt_qemu
 
 def run(args, timeout=120, *, env=None):
     result = subprocess.run(
-        args, capture_output=True, text=True, timeout=timeout, env=env
+        args,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        universal_newlines=True,
+        timeout=timeout,
+        env=env,
     )
     if result.returncode:
         # Never include argv, passwords or unattended data in diagnostics.
@@ -42,19 +49,21 @@ class SecureRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, url)
 
 
+class CloneCancelled(Exception):
+    """Stop only between operations, never while a tool is writing a guest disk."""
+
+
 class DownloadCancelled(Exception):
     pass
 
 
 def fetch(url, path, report):
-    with (
-        urllib.request.build_opener(SecureRedirect).open(url, timeout=60) as src,
-        path.open("xb") as out,
-    ):
+    opener = urllib.request.build_opener(SecureRedirect)
+    with opener.open(url, timeout=60) as src, path.open("xb") as out:
         total = int(src.headers.get("Content-Length", 0))
         size = 0
         start = last = time.monotonic()
-        while chunk := src.read(1024**2):
+        for chunk in iter(lambda: src.read(1024**2), b""):
             out.write(chunk)
             size += len(chunk)
             now = time.monotonic()
@@ -202,13 +211,15 @@ def releases(system):
     """Use published stable channels, never beta, development or daily images."""
     if system == "ubuntu":
         data = catalog_text("https://changelogs.ubuntu.com/meta-release")
-        versions = [
-            m[1]
-            for block in data.split("\n\n")
-            if re.search(r"^Supported: 1$", block, re.M)
-            and (m := re.search(r"^Version: (\d{2}\.\d{2})", block, re.M))
-            and m[1] >= "22.04"
-        ]
+        versions = []
+        for block in data.split("\n\n"):
+            match = re.search(r"^Version: (\d{2}\.\d{2})", block, re.M)
+            if (
+                match
+                and match[1] >= "22.04"
+                and re.search(r"^Supported: 1$", block, re.M)
+            ):
+                versions.append(match[1])
     elif system == "debian":
         versions = re.findall(
             r"debian-(\d+)\.\d+\.\d+-amd64-netinst\.iso", catalog_text(DEBIAN_BASE)
@@ -295,7 +306,7 @@ def media_identity(name):
 
 
 def media_inventory(uri, iso_directory=None):
-    cache = state_root() / "iso"
+    cache = state_root(create=False) / "iso"
     rows = []
     for directory in media_dirs(cache, iso_directory):
         for path in directory_images(directory, uri):
@@ -453,13 +464,16 @@ def checksum(path, algorithm="sha256"):
     ):
         raise ValueError(f"Unsafe ISO path or permissions: {path.name}")
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, algorithm).hexdigest()
+        digest = hashlib.new(algorithm)
+        for chunk in iter(lambda: stream.read(1024**2), b""):
+            digest.update(chunk)
+        return digest.hexdigest()
 
 
 def remember_media(p, cache, path, digest):
     # Keep a small receipt instead of another multi-gigabyte copy. Only allow
     # paths relative to our known ISO directories when reading the receipt.
-    receipt = media_metadata(p) | {"filename": path.name}
+    receipt = dict(media_metadata(p), filename=path.name)
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         meta = Path(tmp) / "media.json"
         meta.write_text(json.dumps(receipt))
@@ -1129,7 +1143,8 @@ def discard_unattached(conn, name, volumes, *, uuid=None, root=None, pool=None):
             if root is not None and re.fullmatch(
                 r"rtd-[0-9a-f]{32}-(installer|answer)\.iso", path.name
             ):
-                (root / ("stage-" + path.stem[4:] + ".json")).unlink(missing_ok=True)
+                with suppress(FileNotFoundError):
+                    (root / ("stage-" + path.stem[4:] + ".json")).unlink()
         except (libvirt.libvirtError, OSError, ValueError, ET.ParseError):
             pass  # Preserve the original installation error. Never guess ownership.
 
@@ -1258,12 +1273,12 @@ def staged_media(uri, token=None):
     """List owned copies or remove one explicitly selected, inactive job's copy."""
     if uri != "qemu:///system":
         return []
-    root = state_root()
+    root = state_root(create=False)
     if token is None:
         items = []
         with closing(libvirt.open(uri)) as conn:
             for file in sorted(root.glob("stage-*.json")):
-                key = file.stem.removeprefix("stage-")
+                key = file.stem[len("stage-") :]
                 try:
                     record, _ = staged_volume(conn, root, key)
                 except (OSError, ValueError, KeyError, libvirt.libvirtError):
@@ -1447,7 +1462,7 @@ def deploy(p, root, report):
                             ET.tostring(disk, encoding="unicode"), flags
                         )
             for vol in volumes:
-                token = Path(vol.path()).stem.removeprefix("rtd-")
+                token = Path(vol.path()).stem[len("rtd-") :]
                 record, owned = staged_volume(conn, root, token)
                 check_references(conn, record)
                 owned.delete(0)
@@ -1470,11 +1485,12 @@ def deploy(p, root, report):
     return dom
 
 
-def state_root():
+def state_root(*, create=True):
     root = (
         Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "rtd-vw"
     )
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if create:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
     return root
 
 
@@ -1491,6 +1507,10 @@ def worker(p, clone_job=None):
     def write_event(message, state):
         with log.open("a") as f:
             f.write(json.dumps([time.time(), state, message]) + "\n")
+
+    def check_clone_cancel():
+        if control.exists() and control.read_text() == "cancel":
+            raise CloneCancelled
 
     def report(message, state="running"):
         if p.get("download") and control.exists():
@@ -1517,7 +1537,8 @@ def worker(p, clone_job=None):
             verify(dom, p, report)
             report("Automation verified", "completed")
         elif p.get("clone"):
-            clone_job(p, report)
+            check_clone_cancel()
+            clone_job(p, report, check_clone_cancel)
         elif p.get("personalize"):
             personalize(p, report)
         elif p.get("download"):
@@ -1541,6 +1562,12 @@ def worker(p, clone_job=None):
                     else "Installed and verified",
                     "completed",
                 )
+    except CloneCancelled:
+        write_event(
+            "Clone cancelled at a safe checkpoint. Any unfinished copy remains blocked. "
+            "Inspect its definition and retained disks before retrying.",
+            "cancelled",
+        )
     except DownloadCancelled:
         write_event("Download cancelled", "cancelled")
     except Exception as exc:
@@ -1554,7 +1581,8 @@ def worker(p, clone_job=None):
         write_event(reason, "failed")
     finally:
         guard.close()
-        control.unlink(missing_ok=True)
+        with suppress(FileNotFoundError):
+            control.unlink()
 
 
 def personalize(p, report):

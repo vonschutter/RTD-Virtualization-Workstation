@@ -41,7 +41,10 @@ def _graphics_bridge():
     import struct
     import sys
 
-    import libvirt
+    try:
+        import libvirt
+    except ImportError:
+        sys.exit(79)
 
     uuid, uri, role = sys.argv[1:]
     address = f"\0rtd-vw.spice.{os.getuid()}.{uuid}"
@@ -85,6 +88,8 @@ def _graphics_bridge():
     # No SPICE handshake is forwarded until the lease belongs to this process.
     conn = libvirt.open(uri)
     dom = conn.lookupByUUIDString(uuid)
+    if not hasattr(dom, "openGraphicsFD"):
+        sys.exit(79)
     graphics = socket.socket(
         fileno=dom.openGraphicsFD(0, libvirt.VIR_DOMAIN_OPEN_GRAPHICS_SKIPAUTH)
     )
@@ -158,7 +163,16 @@ def graphics(uri, name, uuid=None):
         return node.get("type"), dom.UUIDString(), monitor_layout(root)
 
 
-def stream(uri, uuid, children, cancelled=None, on_lease=None, *, takeover=False):
+def stream(
+    uri,
+    uuid,
+    children,
+    cancelled=None,
+    on_exit=None,
+    *,
+    takeover=False,
+    protocol="spice",
+):
     if transport.address(uri):
         viewer, peer = socket.socketpair()
         with viewer, peer:
@@ -167,7 +181,7 @@ def stream(uri, uuid, children, cancelled=None, on_lease=None, *, takeover=False
                 launcher.take_stdin_fd(os.dup(peer.fileno()))
                 launcher.take_stdout_fd(os.dup(peer.fileno()))
                 role = "channel"
-                if on_lease:
+                if on_exit and protocol == "spice":
                     role = "spice-takeover" if takeover else "spice-main"
                 proc = launcher.spawnv(
                     transport.python(uri, BRIDGE, uuid, transport.target_uri(uri), role)
@@ -175,17 +189,20 @@ def stream(uri, uuid, children, cancelled=None, on_lease=None, *, takeover=False
             finally:
                 launcher.close()
             children.append(proc)
-            if on_lease:
+            if on_exit:
 
                 def finished(child, result):
                     child.wait_finish(result)
                     if child.get_if_exited() and child.get_exit_status() in (
+                        2,
                         75,
                         76,
                         77,
                         78,
+                        79,
+                        127,
                     ):
-                        on_lease(child.get_exit_status())
+                        on_exit(child.get_exit_status())
 
                 proc.wait_async(None, finished)
             return viewer.detach()
@@ -386,17 +403,25 @@ class Display(Gtk.Box):
         return False
 
     def fd(self):
-        if (
-            self.protocol == "spice"
-            and not self.children_
-            and transport.address(self.uri)
-        ):
+        if not self.children_ and transport.address(self.uri):
             attempt = self.cancelled
 
-            def lease_ended(status):
+            def bridge_ended(status):
                 if self.closed or attempt is not self.cancelled:
                     return
-                if status == 75:
+                if status in (2, 127):
+                    self.pause_retries(
+                        "Remote Python unavailable",
+                        "Check that the SSH account can run python3 -I on the host. "
+                        "The console bridge needs Python 3.6 or later.",
+                    )
+                elif status == 79:
+                    self.pause_retries(
+                        "Remote libvirt bindings unavailable",
+                        "Install the host’s Python 3 libvirt bindings with graphics support. "
+                        "Check that python3 -I can import libvirt, then reconnect.",
+                    )
+                elif status == 75:
                     self.pause_retries(
                         "Console already in use",
                         "This guest is open in another RTD viewer. Close that view or take control here. The VM will keep running.",
@@ -426,8 +451,9 @@ class Display(Gtk.Box):
                 self.uuid,
                 self.children_,
                 attempt,
-                lease_ended,
+                bridge_ended,
                 takeover=takeover,
+                protocol=self.protocol,
             )
         return stream(self.uri, self.uuid, self.children_, self.cancelled)
 

@@ -13,6 +13,7 @@ from .widgets import (
     content,
     detail,
     editor,
+    fit_window,
     label,
     message,
     pack,
@@ -20,6 +21,9 @@ from .widgets import (
     scroll,
     spread,
 )
+
+CLASSIC_THEME = "Windows Classic (Compact)"
+THEMES = ("System", "Light", "Dark", CLASSIC_THEME)
 
 ACCOUNT = dict(
     username="rtduser",
@@ -226,8 +230,8 @@ def local_host_tab(area, dialog, parent):
                 return None
         return selected
 
-    def save(selected):
-        store.put("local-paths", selected)
+    def local_values(selected):
+        values = {"local-paths": selected}
         if online:
             if selected["disks"] != paths["disks"]:
                 name = next(
@@ -235,14 +239,14 @@ def local_host_tab(area, dialog, parent):
                     for name, folder in active.items()
                     if folder == selected["disks"]
                 )
-                resources.set_preferred_pool(uri, False, name)
+                values[resources.pool_key(uri, False)] = name
             key = network.get_active_id()
-            store.put(
-                "local-network",
-                None if key == "auto" else "" if key == "user" else key[4:],
+            values["local-network"] = (
+                None if key == "auto" else "" if key == "user" else key[4:]
             )
+        return values
 
-    return validate, save
+    return validate, local_values
 
 
 def preferences(parent):
@@ -251,7 +255,7 @@ def preferences(parent):
     values = settings()
     dialog = Gtk.Dialog(title="Preferences", transient_for=parent, modal=True)
     dialog.get_style_context().add_class("rtd")
-    dialog.set_default_size(740, 650)
+    fit_window(dialog, 740, 650)
     dialog.add_button("Cancel", 0)
     dialog.add_button("Save", 1).get_style_context().add_class("suggested-action")
     tabs = Gtk.Notebook()
@@ -391,9 +395,23 @@ def preferences(parent):
             )
             grid.attach(w, col, row, 1, 1)
             spins[name].append(w)
-    validate_local, save_local = local_host_tab(page("Local VM Host"), dialog, parent)
-    theme = combo(["System", "Light", "Dark"], store.get("theme", "System"))
-    pack(page("Appearance"), spread(label("Theme"), theme))
+    validate_local, local_values = local_host_tab(page("Local VM Host"), dialog, parent)
+    saved_theme = store.get("theme", "System")
+    if saved_theme not in THEMES:
+        saved_theme = "System"
+    theme = combo(THEMES, saved_theme)
+    theme.get_accessible().set_name("Theme")
+    theme.connect("changed", lambda selector: parent.theme(read(selector)))
+    pack(
+        page("Appearance"),
+        spread(label("Theme"), theme),
+        detail(
+            "Windows Classic uses a blue title bar, square buttons and tighter spacing for smaller screens. No additional theme is required."
+        ),
+        detail(
+            "Changes are previewed in Workstation only. Save to keep the new look or Cancel to restore the previous theme."
+        ),
+    )
     dialog.show_all()
     try:
         while dialog.run() == 1:
@@ -416,6 +434,7 @@ def preferences(parent):
                 selected = validate_local()
                 if selected is None:
                     continue
+                updates = local_values(selected)
                 if password:
                     if keyring.get_password("rtd-vw", ref) is not None and not confirm(
                         dialog,
@@ -425,24 +444,23 @@ def preferences(parent):
                     ):
                         continue
                     keyring.set_password("rtd-vw", ref, password)
-                    store.put(
-                        "credentials", sorted(set(store.get("credentials", []) + [ref]))
+                    updates["credentials"] = sorted(
+                        set(store.get("credentials", []) + [ref])
                     )
-                store.put(
-                    "installation",
-                    dict(
-                        account=data,
-                        sizes={k: [read(w) for w in row] for k, row in spins.items()},
-                        **scripts,
-                    ),
+                updates["installation"] = dict(
+                    account=data,
+                    sizes={k: [read(w) for w in row] for k, row in spins.items()},
+                    **scripts,
                 )
-                save_local(selected)
-                parent.theme(read(theme))
+                updates["theme"] = read(theme)
+                store.put_many(updates)
+                saved_theme = updates["theme"]
                 break
             except Exception as exc:
                 message(dialog, str(exc))
     finally:
         dialog.destroy()
+        parent.theme(saved_theme)
 
 
 def lines(text):

@@ -3,9 +3,9 @@
 import json
 import os
 import subprocess
+import sys
 import time
 import traceback
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import libvirt
@@ -26,10 +26,10 @@ from . import (
     transport,
     wizard,
 )
-from .metrics import HostMonitor, Usage
+from .metrics import HostMonitor
+from .workspace import VMWorkspace
 from .navigation import ACTIONS, Navigation
 from .widgets import (
-    Gdk,
     GLib,
     Gtk,
     box,
@@ -43,6 +43,7 @@ from .widgets import (
     detail,
     document,
     editor,
+    fit_window,
     form,
     icon_button,
     label,
@@ -51,6 +52,7 @@ from .widgets import (
     pack,
     scroll,
     spread,
+    table_density,
 )
 
 TITLE = "RTD Virtualization Workstation"
@@ -346,10 +348,13 @@ class Window(Navigation, Gtk.Window):
     def __init__(self):
         super().__init__(title=TITLE)
         self.get_style_context().add_class("rtd")
-        css = Gtk.CssProvider()
-        css.load_from_path(str(Path(__file__).with_name("workstation.css")))
-        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, 600)
-        self.set_default_size(*store.get("size", [1270, 825]))
+        self.base_css = self._stylesheet(
+            "workstation.css", Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+        self.classic_css = None
+        self.classic = False
+        self.connect("destroy", self._remove_styles)
+        fit_window(self, *store.get("size", [1270, 825]))
         self.set_icon_name("computer")
         self.hosts = store.hosts()
         self.host_labels = store.host_labels()
@@ -368,7 +373,6 @@ class Window(Navigation, Gtk.Window):
         self.full = False
         self.buttons = {}
         self.selected = None
-        self.theme(store.get("theme", "System"))
         root = box(True, 0)
         self.add(root)
         self.h = Gtk.Paned()
@@ -448,6 +452,7 @@ class Window(Navigation, Gtk.Window):
         self.h.set_position(store.get("left", 264))
         self.v.set_position(store.get("bottom", 530))
         self.v.set_wide_handle(True)
+        self.theme(store.get("theme", "System"))
         self.connect("delete-event", self.save)
         self.connect(
             "destroy", lambda *_: Gtk.main_quit() if Gtk.main_level() else None
@@ -543,13 +548,55 @@ class Window(Navigation, Gtk.Window):
         except Exception as exc:
             self.error(exc)
 
+    def _stylesheet(self, name, priority):
+        provider = Gtk.CssProvider()
+        provider.load_from_path(str(Path(__file__).with_name(name)))
+        Gtk.StyleContext.add_provider_for_screen(self.get_screen(), provider, priority)
+        return provider
+
+    def _remove_styles(self, *_):
+        if self.classic_css is not None:
+            Gtk.StyleContext.remove_provider_for_screen(
+                self.get_screen(), self.classic_css
+            )
+            Gtk.Settings.get_default().reset_property("gtk-theme-name")
+        Gtk.Settings.get_default().reset_property("gtk-application-prefer-dark-theme")
+        Gtk.StyleContext.remove_provider_for_screen(self.get_screen(), self.base_css)
+
     def theme(self, mode):
+        """Apply immediately within this process. Preferences owns persistence."""
         settings = Gtk.Settings.get_default()
-        if mode == "System":
+        classic = mode == defaults.CLASSIC_THEME
+        if classic != self.classic:
+            if classic:
+                # Use GTK's bundled light theme under the compact controls, even
+                # on a desktop with a dark-only theme or no Redmond installation.
+                self.classic_css = self._stylesheet(
+                    "classic.css", Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
+                )
+                settings.set_property("gtk-theme-name", "Adwaita")
+            else:
+                Gtk.StyleContext.remove_provider_for_screen(
+                    self.get_screen(), self.classic_css
+                )
+                self.classic_css = None
+                settings.reset_property("gtk-theme-name")
+            self.classic = classic
+            self.header.set_has_subtitle(not classic)
+            self.home.set_property("margin", 9 if classic else 22)
+            self.home.set_spacing(6 if classic else 12)
+            self.nav.set_spacing(3 if classic else 8)
+            self.search.set_property("margin", 4 if classic else 10)
+            self.activity.set_size_request(-1, 100 if classic else 140)
+            table_density(self.tree, classic, 7)
+            table_density(self.log, classic, 6)
+            for page in self.tabs.values():
+                page.set_density(classic)
+            self.enable()
+        if mode not in defaults.THEMES or mode == "System":
             settings.reset_property("gtk-application-prefer-dark-theme")
         else:
             settings.set_property("gtk-application-prefer-dark-theme", mode == "Dark")
-        store.put("theme", mode)
 
     def fullscreen_toggle(self):
         self.full = not self.full
@@ -1088,7 +1135,6 @@ class Window(Navigation, Gtk.Window):
 
     def add_workspace(self, page):
         def close():
-            self.tabs.pop(getattr(page, "pair", None), None)
             page.destroy()
 
         page.close_tab = close
@@ -1109,320 +1155,19 @@ class Window(Navigation, Gtk.Window):
         vm = self.vm(*pair)
         if not vm:
             return
-        n = vm["name"]
         self.history = ([list(pair)] + [p for p in self.history if p != list(pair)])[
             :12
         ]
         store.put("recent", self.history)
-        if pair in self.tabs:
-            page = self.tabs[pair]
+        page = self.tabs.get(pair)
+        if page is None:
+            page = self.tabs[pair] = VMWorkspace(self, pair, vm)
+            self.add_workspace(page)
+            page.stage.hide()
+        else:
             self.pages.set_current_page(self.pages.page_num(page))
-            if console_now:
-                page.open_display()
-            return
-        uri = self.hosts[h]
-        page = box(True, 4)
-        page.pair = pair
-        page.name_ = n
-        page.heading = label(n, "page-title")
-        page.connected = False
-        page.controls = {}
-        self.tabs[pair] = page
-        page.view = Gtk.Stack()
-        page.stage = label()
-        page.stage.set_ellipsize(3)
-        switch = Gtk.StackSwitcher(stack=page.view, halign=Gtk.Align.CENTER, margin=3)
-        pack(page, switch, page.stage)
-        page.pack_start(page.view, True, True, 0)
-        page.summary = label(self.describe(vm, h))
-        page.perf = label(self.stats(vm))
-        page.chart = Usage()
-        page.chart.sample(vm)
-        page.settings = button(
-            "Settings",
-            lambda: self.dispatch("settings", pair),
-            "preferences-system-symbolic",
-        )
-        page.settings.set_sensitive(services.permitted(vm, "settings"))
-        page.settings.set_tooltip_text(
-            "Shut down the machine to change hardware"
-            if vm["state"] != "Stopped"
-            else "Machine settings"
-        )
-        summary = pack(
-            box(True, 16, 20),
-            card(
-                spread(page.heading, page.settings),
-                page.summary,
-                detail(self.host_label(h) + "   ·   " + uid),
-            ),
-            card(label("Processor Usage", "heading"), page.chart, page.perf),
-        )
-        screen = box(True, 4)
-        displays = Gtk.Stack()
-        serial = box(True)
-        graphical = box(True)
-        displays.add_named(graphical, "Display")
-        displays.add_named(serial, "Serial")
-        snapshots = Gtk.TreeView(model=Gtk.TreeStore(str, str, str, str))
-        for idx, col in enumerate(("Snapshot", "Created", "Memory", "Description")):
-            snapshots.append_column(
-                Gtk.TreeViewColumn(col, Gtk.CellRendererText(ypad=6), text=idx)
-            )
-        notes = editor(store.get("notes:" + h + vm["uuid"], ""))
-
-        def attach():
-            if not services.permitted(self.vm(*pair), "serial"):
-                return
-            if not serial.get_children():
-                term = console.terminal(uri, uid)
-                term.connect("child-exited", lambda w, *_: w.destroy())
-                serial.pack_start(term, True, True, 0)
-                serial.show_all()
-            displays.set_visible_child_name("Serial")
-            page.view.set_visible_child_name("Console")
-
-        page.detached = None
-        page.viewer = page.console_body = page.console_controls = None
-        page.serial = serial
-
-        def close_console(*_):
-            page.connecting = False
-            if page.viewer:
-                page.viewer.stop()
-            if page.detached:
-                page.detached.destroy()
-                page.detached = None
-            else:
-                # The toolbar and the display live in separate containers.
-                if page.console_controls:
-                    page.console_controls.destroy()
-                if page.console_body:
-                    page.console_body.destroy()
-            page.viewer = page.console_body = page.console_controls = None
-            page.connected = False
-            if "console" in page.controls:
-                page.controls["console"].set_label("Connect Display")
-            clear(serial)
-            displays.set_visible_child_name("Display")
-
-        page.close_console = close_console
-        page.connect("destroy", close_console)
-
-        def display(reconnect=False):
-            if not services.permitted(self.vm(*pair), "console"):
-                return
-            if getattr(page, "connecting", False):
-                return
-            request = page.connecting = object()
-            displays.set_visible_child_name("Display")
-            page.view.set_visible_child_name("Console")
-            if page.connected:
-                page.connecting = False
-                if page.detached:
-                    page.detached.present()
-                if reconnect:
-                    page.viewer.restart()
-                return
-
-            def failed(e):
-                if page.connecting is not request:
-                    return
-                page.connecting = False
-                self.error(e)
-
-            def loaded(data):
-                if page.connecting is not request:
-                    return
-                page.connecting = False
-                if self.tabs.get(pair) is not page or not self.vm(*pair):
-                    return
-                protocol, uuid, heads = data
-                clear(graphical)
-                page.connected = False
-                view = page.viewer = console.Display(
-                    uri,
-                    uuid,
-                    protocol,
-                    heads,
-                    page.name_ + " · " + self.host_label(h),
-                    allowed=lambda: (
-                        self.tabs.get(pair) is page
-                        and services.permitted(self.vm(*pair), "console")
-                    ),
-                )
-                body = box(True, 4)
-                controls = box(False, 3)
-
-                def detach():
-                    if page.detached:
-                        page.detached.close()
-                        return
-                    window = page.detached = Gtk.Window(
-                        title=page.name_ + " · " + self.host_label(h),
-                        default_width=1024,
-                        default_height=700,
-                    )
-
-                    def reattach(*_):
-                        page.detached = None
-                        window.remove(body)
-                        body.remove(controls)
-                        bar.pack_start(controls, True, True, 0)
-                        bar.show_all()
-                        graphical.pack_start(body, True, True, 0)
-                        graphical.show_all()
-                        describe(move, "Move Display to New Window")
-                        self.enable()
-                        return False
-
-                    window.connect("delete-event", reattach)
-                    bar.remove(controls)
-                    pack(body, controls)
-                    graphical.remove(body)
-                    window.add(body)
-                    describe(move, "Return Display to Main Window")
-                    window.show_all()
-                    self.enable()
-
-                move = icon_button(
-                    "window-new-symbolic", "Move Display to New Window", detach
-                )
-                pack(
-                    controls,
-                    icon_button(
-                        "input-keyboard-symbolic", "Send Ctrl+Alt+Delete", view.cad
-                    ),
-                    icon_button(
-                        "camera-photo-symbolic",
-                        "Save Screenshot",
-                        lambda: self.safe(
-                            lambda: view.screenshot(choose(self, "Save PNG", True))
-                        ),
-                    ),
-                    view.options,
-                    move,
-                )
-                frame = Gtk.ScrolledWindow()
-                frame.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.EXTERNAL)
-                frame.add(view)
-                controls.pack_start(view.status, True, True, 0)
-                body.pack_start(frame, True, True, 0)
-                bar.pack_start(controls, True, True, 0)
-                bar.show_all()
-                graphical.pack_start(body, True, True, 0)
-                page.controls["console"].set_label("Reconnect")
-                page.console_controls = controls
-                page.console_body = body
-                graphical.show_all()
-                page.connected = True
-                self.enable()
-
-            self.async_call(
-                lambda: console.graphics(uri, page.name_, uid), loaded, failed
-            )
-
-        page.open_display = display
-        page.open_serial = attach
-        page.controls["console"] = button(
-            "Connect Display", lambda: display(True), style="flat"
-        )
-        screen.pack_start(displays, True, True, 0)
-        page.controls["serial"] = button("Serial Terminal", attach, style="flat")
-        bar = pack(box(False, 3), *page.controls.values())
-        bar.pack_end(detail("Release: Ctrl+Alt"), False, False, 4)
-        pack(screen, bar)
-
-        def update():
-            def loaded(data):
-                if self.tabs.get(pair) is not page:
-                    return
-                xml, snaps = data
-
-                model = snapshots.get_model()
-                model.clear()
-                by_name = {s["name"]: s for s in snaps}
-                nodes = {}
-
-                def add_snapshot(name):
-                    if name not in by_name:
-                        return None
-                    if name in nodes:
-                        return nodes[name]
-                    nodes[name] = None
-                    entry = by_name[name]
-                    parent = add_snapshot(entry["parent"])
-                    nodes[name] = model.append(
-                        parent,
-                        [
-                            ("● " if entry["current"] else "") + name,
-                            time.ctime(int(entry["created"])),
-                            entry["memory"],
-                            entry["description"] or "",
-                        ],
-                    )
-                    return nodes[name]
-
-                for name in by_name:
-                    add_snapshot(name)
-                snapshots.expand_all()
-
-            self.async_call(lambda: services.details(uri, page.name_, uid), loaded)
-
-        page.update_details = update
-        snap = box(True)
-        for op in ("snapshot", "restore", "delete-snapshot"):
-            page.controls[op] = button(
-                ACTIONS[op], lambda op=op: self.dispatch(op, pair)
-            )
-        for op, w in page.controls.items():
-            w.set_sensitive(services.permitted(vm, op))
-        pack(
-            snap,
-            pack(
-                box(),
-                *[page.controls[k] for k in ("snapshot", "restore", "delete-snapshot")],
-                icon_button("view-refresh-symbolic", "Refresh Snapshots", update),
-            ),
-        )
-        snap.pack_start(scroll(snapshots), True, True, 0)
-        note = box(True)
-        note.pack_start(scroll(notes), True, True, 0)
-        pack(
-            note,
-            button(
-                "Save notes",
-                lambda: store.put("notes:" + h + vm["uuid"], content(notes)),
-            ),
-        )
-
-        notes.set_size_request(-1, 115)
-        notes.get_accessible().set_name("Machine Notes")
-        pack(summary, card(label("Notes", "heading"), note))
-        for title, w in [
-            ("Overview", scroll(summary)),
-            ("Console", screen),
-            ("Snapshots", snap),
-        ]:
-            page.view.add_titled(w, title, title)
-
-        def changed(*_):
-            current = page.view.get_visible_child_name()
-            if current == "Snapshots":
-                update()
-            elif (
-                current == "Console"
-                and not page.connected
-                and displays.get_visible_child_name() != "Serial"
-            ):
-                display()
-            self.enable()
-
-        page.view.connect("notify::visible-child-name", changed)
-        self.add_workspace(page)
-        page.stage.hide()
         if console_now:
-            display()
+            page.open_display()
 
     def vm_action(self, op, pair=None):
         pair = pair or self.selected
@@ -1620,14 +1365,17 @@ class Window(Navigation, Gtk.Window):
                 )
         elif op in ("restore", "delete-snapshot", "settings"):
 
+            def details():
+                xml, snaps = services.details(self.hosts[h], n, uid)
+                backup = store.get("backup:" + h + uid) if op == "settings" else None
+                return xml, snaps, backup
+
             def loaded(data):
-                xml, snaps = data
+                xml, snaps, backup = data
                 if op == "settings":
-                    root = ET.fromstring(xml)
-                    key = "backup:" + h + root.findtext("uuid")
                     from .hardware import Hardware
 
-                    value = Hardware(self, xml, store.get(key)).edit()
+                    value = Hardware(self, xml, backup).edit()
                     if value and message(
                         self, f"Apply hardware changes to {h} / {n}?", True
                     ):
@@ -1646,7 +1394,7 @@ class Window(Navigation, Gtk.Window):
                     ):
                         run(result[0])
 
-            self.async_call(lambda: services.details(self.hosts[h], n, uid), loaded)
+            self.async_call(details, loaded)
         else:
             run()
 
@@ -1932,6 +1680,29 @@ class Window(Navigation, Gtk.Window):
         r = store.tasks(i)[0]
         if r["label"].startswith("Deploy "):
             return self.show_install(r)
+        if r["state"] == "running" and r.get("clone_source"):
+            choice = form(
+                self, "Clone control", [("Action", ["Show details", "Cancel clone…"])]
+            )
+            if not choice:
+                return
+            if choice[0] == "Cancel clone…":
+                if confirm(
+                    self,
+                    f"Cancel {r['label']} on {r['host']}?",
+                    "The current disk or identity operation will finish first. "
+                    "Keep the source stopped until Activity confirms cancellation. "
+                    "Incomplete copies and disks are retained.",
+                    "Cancel Clone",
+                ):
+                    self.async_call(
+                        lambda: services.cancel_task(i),
+                        lambda _: self.notify(
+                            "Cancellation requested. Check Activity for the final result.",
+                            task=i,
+                        ),
+                    )
+                return
         if r["state"] == "running" and r["label"].startswith("Download "):
             choice = form(
                 self,
@@ -1972,7 +1743,13 @@ def main():
         raise SystemExit("Run the workstation as a regular user")
     libvirt.registerErrorHandler(lambda *_: None, None)
     inventory.start_events()
-    app = Window()
-    app.present()
-    media.refresh_releases(app)
-    Gtk.main()
+
+    def preference_error(reason):
+        print(reason, file=sys.stderr)
+        GLib.idle_add(app.error, reason)
+
+    with store.desktop_preferences(preference_error):
+        app = Window()
+        app.present()
+        media.refresh_releases(app)
+        Gtk.main()

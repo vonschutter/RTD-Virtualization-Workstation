@@ -1,6 +1,7 @@
 """Stage local and streamed installs to check packaging without changing the host."""
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -203,10 +204,35 @@ def test_stream_and_download_clone_current_sources(tmp_path):
         GIT_CONFIG_VALUE_0="https://github.com/vonschutter/RTD-Virtualization-Workstation.git",
     )
     downloaded = tmp_path / "download.sh"
-    shutil.copy2(checkout / "install.sh", downloaded)
-    for mode in ("pipe", "file"):
+    trusted = git("rev-parse", "HEAD").decode().strip()
+    downloaded.write_text(
+        re.sub(
+            r"(?m)^    revision=[0-9a-f]{40}$",
+            "    revision=" + trusted,
+            (checkout / "install.sh").read_text(),
+        )
+    )
+    # Advance master after the bootstrap was reviewed. Only --development
+    # should pick up the newer content.
+    (mirror / "README.md").write_text("unreviewed development version")
+    git(
+        "-c",
+        "user.name=Installer Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qam",
+        "advance master",
+    )
+    for mode in ("pipe", "file", "revision", "development"):
         stage = tmp_path / mode
         cmd = ["bash"] if mode == "pipe" else ["bash", str(downloaded)]
+        if mode == "revision":
+            cmd.extend(["--revision", trusted])
+        if mode == "development":
+            cmd.append("--development")
         subprocess.run(
             cmd,
             input=downloaded.read_bytes() if mode == "pipe" else None,
@@ -215,6 +241,9 @@ def test_stream_and_download_clone_current_sources(tmp_path):
             check=True,
         )
         assert (stage / "usr/local/share/applications/rtd-vw.desktop").is_file()
+        readme = stage / "opt/rtd-virtualization-workstation/README.md"
+        expected = mirror if mode == "development" else checkout
+        assert readme.read_bytes() == (expected / "README.md").read_bytes()
         assert not list(scratch.iterdir())
 
     env["GIT_CONFIG_KEY_0"] = f"url.{(tmp_path / 'missing').as_uri()}.insteadOf"
@@ -251,21 +280,30 @@ if [[ $* == *install* ]]; then cp mock-git git; fi
     )
     executable(
         "mock-git",
-        """dest=${!#}
+        """if [[ $* == *rev-parse* ]]; then echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; exit; fi
+if [[ $1 != init ]]; then exit; fi
+dest=${!#}
 mkdir -p "$dest/packaging" "$dest/rtd_vw"
 : > "$dest/packaging/prerequisites.sh"
 : > "$dest/rtd_vw/__main__.py"
 echo 'exit 37' > "$dest/install.sh"
 """,
     )
-    result = subprocess.run(
-        ["/bin/bash"],
-        input=script,
-        cwd=directory,
-        env={"PATH": str(directory), "TMPDIR": str(directory)},
-        check=False,
-    )
-    assert result.returncode == 37
+
+    def bootstrap(revision):
+        return subprocess.run(
+            ["/bin/bash", "-s", "--", "--revision", revision],
+            input=script,
+            cwd=directory,
+            env={"PATH": str(directory), "TMPDIR": str(directory)},
+            capture_output=True,
+        )
+
+    assert bootstrap("master").returncode == 2
+    assert not (directory / "actions").exists()
+    mismatch = bootstrap("b" * 40)
+    assert mismatch.returncode == 1 and b"does not match" in mismatch.stderr
+    assert bootstrap("a" * 40).returncode == 37
     actions = (directory / "actions").read_text()
     assert "git" in actions and "ca-certificates" in actions
     assert not list(directory.glob("rtd-workstation.*"))
