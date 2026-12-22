@@ -611,6 +611,55 @@ def acquire(p, cache, report):
     return path
 
 
+def windows_agent_files(p, tmp):
+    """Stage only the matching signed serial driver and QGA from trusted media."""
+    iso = Path(p["virtio_iso"])
+    if not iso.is_absolute() or not iso.is_file():
+        raise ValueError("The target host cannot read the specified virtio-win ISO.")
+    version = p["version"]
+    if version in ("10", "11"):
+        version = "w" + version
+    if not re.fullmatch(r"w1[01]|2k[0-9]{2}(?:R2)?", version):
+        raise ValueError(
+            "Choose a supported Windows version for the virtio-win driver."
+        )
+    files = []
+    for name in ("vioser.inf", "vioser.sys", "vioser.cat", "qemu-ga-x86_64.msi"):
+        src = (
+            "/guest-agent/" if name.endswith(".msi") else f"/vioserial/{version}/amd64/"
+        )
+        dest = tmp / name
+        try:
+            run(
+                [
+                    "xorriso",
+                    "-osirrox",
+                    "on",
+                    "-indev",
+                    str(iso),
+                    "-extract",
+                    src + name,
+                    str(dest),
+                ]
+            )
+        except RuntimeError as err:
+            raise ValueError(
+                f"Missing {src}{name} on the virtio-win ISO. Check the driver release."
+            ) from err
+        if dest.is_symlink() or not dest.is_file() or not dest.stat().st_size:
+            raise ValueError("Invalid virtio-win driver media")
+        files.append(str(dest))
+    script = tmp / "rtd-agent.cmd"
+    script.write_text(
+        "@echo off\r\n"
+        'pnputil /add-driver "%~dp0vioser.inf" /install || exit /b 1\r\n'
+        'msiexec /i "%~dp0qemu-ga-x86_64.msi" /qn /norestart\r\n'
+        "if %errorlevel% equ 3010 exit /b 0\r\n"
+        "exit /b %errorlevel%\r\n"
+    )
+    return [*files, str(script)]
+
+
 def seed_iso(p, tmp):
     if "answer" in p:
         answer = tmp / p["answer_name"]
@@ -628,6 +677,7 @@ def seed_iso(p, tmp):
                 "-o",
                 str(iso),
                 str(answer),
+                *(windows_agent_files(p, tmp) if p.get("virtio_iso") else []),
             ]
         )
         return iso
@@ -833,11 +883,15 @@ def command(p, iso, seed=None, pw=None):
         args += ["--disk", f"path={seed},device=cdrom,readonly=on"]
         if p["distribution"] == "windows":
             return args + ["--cdrom", str(iso)]
+        if builtin_autoyast(p):
+            # virt-install ejects the installation DVD when defining the disk boot.
+            # Restore it before starting YaST's second stage.
+            args.append("--noreboot")
         agama = p["answer_name"] == "agama.json"
         boot = (
             "inst.auto=label://RTDSETUP/agama.json"
             if agama
-            else "autoyast=label://RTDSETUP/autoyast.xml"
+            else "autoyast=label://RTDSETUP/autoyast.xml ifcfg=*=dhcp"
         )
         return args + [
             "--location",
@@ -871,7 +925,7 @@ def command(p, iso, seed=None, pw=None):
                 extra += " vga=788 --- quiet"
         elif system == "zorin":
             location = str(iso) + ",kernel=casper/vmlinuz,initrd=casper/initrd.zstd"
-            extra = "boot=casper automatic-ubiquity file=/preseed.cfg auto=true priority=critical ubiquity/reboot=true noprompt"
+            extra = "boot=casper automatic-ubiquity only-ubiquity auto=true priority=critical ubiquity/reboot=true noprompt"
         else:
             location = (
                 f"{iso},kernel=images/pxeboot/vmlinuz,initrd=images/pxeboot/initrd.img"
@@ -898,9 +952,12 @@ def command(p, iso, seed=None, pw=None):
 
 def agent(dom, action, **kw):
     data = {"execute": "guest-" + action, "arguments": kw}
-    return json.loads(libvirt_qemu.qemuAgentCommand(dom, json.dumps(data), 10, 0))[
-        "return"
-    ]
+    reply = json.loads(libvirt_qemu.qemuAgentCommand(dom, json.dumps(data), 10, 0))
+    if "error" in reply:
+        # Some libvirt versions pass agent errors through as JSON. A missing
+        # first-boot marker is a transient result, not a malformed response.
+        raise libvirt.libvirtError(f"Guest agent rejected guest-{action}")
+    return reply["return"]
 
 
 def execute(dom, path, args, timeout):
@@ -914,7 +971,28 @@ def execute(dom, path, args, timeout):
     raise TimeoutError("Guest command timeout; process may still be running")
 
 
-def verify(dom, p, report):
+def builtin_autoyast(p):
+    return p.get("answer_name") == "autoyast.xml" and not p.get("custom_answer")
+
+
+def restore_install_dvd(dom, iso):
+    """Populate the installer tray emptied by virt-install, never the answer CD."""
+    flags = libvirt.VIR_DOMAIN_AFFECT_CONFIG
+    xml = ET.fromstring(dom.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE))
+    for disk in xml.findall("./devices/disk[@device='cdrom']"):
+        source = disk.find("source")
+        if source is not None and source.get("file") == str(iso):
+            return
+        if source is None or not source.attrib:
+            if source is None:
+                source = ET.SubElement(disk, "source")
+            source.set("file", str(iso))
+            dom.updateDeviceFlags(ET.tostring(disk, encoding="unicode"), flags)
+            return
+    raise RuntimeError("Cannot restore installation DVD for YaST configuration")
+
+
+def wait_for_install(dom, p, report):
     windows = p["distribution"] == "windows"
     report("Waiting for guest agent and installed system")
     for _ in range(360):
@@ -924,11 +1002,20 @@ def verify(dom, p, report):
                     execute(
                         dom,
                         "cmd.exe",
-                        ["/c", "if not exist C:\\Windows\\explorer.exe exit /b 1"],
+                        [
+                            "/c",
+                            r'reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State" /v ImageState | findstr /C:"IMAGE_STATE_COMPLETE"',
+                        ],
                         30,
                     )
                     == 0
                 )
+            elif builtin_autoyast(p):
+                # Tumbleweed disables guest-exec. YaST checks the account and
+                # writes this marker in stage two, not during disk installation.
+                handle = agent(dom, "file-open", path="/etc/rtd-installed", mode="r")
+                agent(dom, "file-close", handle=handle)
+                ready = True
             elif p.get("custom_answer"):
                 ready = (
                     execute(dom, "/usr/bin/test", ["-f", "/etc/os-release"], 30) == 0
@@ -955,6 +1042,18 @@ def verify(dom, p, report):
         time.sleep(5)
     else:
         raise RuntimeError("Cannot verify installed OS: check guest agent and console")
+
+
+def verify(dom, p, report, *, ready=False):
+    if not ready:
+        wait_for_install(dom, p, report)
+    if p["post_install"] and builtin_autoyast(p):
+        commands = agent(dom, "info")["supported_commands"]
+        if not any(c["name"] == "guest-exec" and c["enabled"] for c in commands):
+            raise RuntimeError(
+                "YaST finished, but the guest agent disables guest-exec. "
+                "Post-install scripts were not run."
+            )
     for job in p["post_install"]:
         kind = job["type"]
         if kind == "ansible-pull":
@@ -1135,23 +1234,38 @@ def deploy(p, root, report):
             )
         if manual:
             return dom
-        if not dom.isActive():
-            dom.create()
-        report("Removing installer media")
-        for flags in (libvirt.VIR_DOMAIN_AFFECT_CONFIG, libvirt.VIR_DOMAIN_AFFECT_LIVE):
-            xml = dom.XMLDesc(
-                libvirt.VIR_DOMAIN_XML_INACTIVE
-                if flags == libvirt.VIR_DOMAIN_AFFECT_CONFIG
-                else 0
-            )
-            for disk in ET.fromstring(xml).findall("./devices/disk[@device='cdrom']"):
-                src = disk.find("source")
-                if src is not None and src.get("file") in (str(seed), str(iso)):
-                    disk.remove(src)
-                    dom.updateDeviceFlags(ET.tostring(disk, encoding="unicode"), flags)
-        for vol in volumes:
-            vol.delete(0)
-    verify(dom, p, report)
+        # Windows specialize and YaST configuration need media across reboot.
+        staged = bool(p.get("virtio_iso")) or builtin_autoyast(p)
+        try:
+            if not dom.isActive():
+                if builtin_autoyast(p):
+                    restore_install_dvd(dom, iso)
+                dom.create()
+            if staged:
+                wait_for_install(dom, p, report)
+        finally:
+            report("Removing installer media")
+            for flags in (
+                libvirt.VIR_DOMAIN_AFFECT_CONFIG,
+                libvirt.VIR_DOMAIN_AFFECT_LIVE,
+            ):
+                xml = dom.XMLDesc(
+                    libvirt.VIR_DOMAIN_XML_INACTIVE
+                    if flags == libvirt.VIR_DOMAIN_AFFECT_CONFIG
+                    else 0
+                )
+                for disk in ET.fromstring(xml).findall(
+                    "./devices/disk[@device='cdrom']"
+                ):
+                    src = disk.find("source")
+                    if src is not None and src.get("file") in (str(seed), str(iso)):
+                        disk.remove(src)
+                        dom.updateDeviceFlags(
+                            ET.tostring(disk, encoding="unicode"), flags
+                        )
+            for vol in volumes:
+                vol.delete(0)
+    verify(dom, p, report, ready=staged)
     if p.get("template_role", "none") != "none":
         report("Shutting down verified template")
         if dom.isActive():

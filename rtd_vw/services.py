@@ -170,6 +170,10 @@ def submit(
     expected_uuid=None,
     override=None,
     commands="",
+    accept_license=False,
+    windows_index=None,
+    virtio_iso=None,
+    windows_key="",
 ):
     uri = store.hosts()[p.host]
     if rerun:
@@ -190,8 +194,48 @@ def submit(
             id=secrets.token_hex(16), download=True, ubuntu_desktop=p.ubuntu_desktop
         )
     else:
+        if p.install_mode == "auto" and override is None:
+            if p.distribution in ("windows", "rhel", "sles") and not accept_license:
+                raise ValueError(
+                    "Confirm the guest OS license for this deployment (--accept-license)."
+                )
+            if p.distribution == "windows":
+                if not windows_index or not 1 <= windows_index <= 999:
+                    raise ValueError(
+                        "Choose the Windows edition index from the installation image (1–999)."
+                    )
+                if (
+                    not virtio_iso
+                    or not virtio_iso.startswith("/")
+                    or not virtio_iso.lower().endswith(".iso")
+                ):
+                    raise ValueError(
+                        "Supply the absolute path to a trusted virtio-win ISO on the target host."
+                    )
+                if p.bus != "sata" or p.nic != "e1000e":
+                    raise ValueError(
+                        "Use SATA and e1000e for Windows Setup without additional storage or network drivers."
+                    )
+                if p.version == "11" and (
+                    p.firmware != "secure"
+                    or not p.tpm
+                    or p.disk_gib < 64
+                    or p.memory_mib < 4096
+                    or p.cores * p.sockets * p.threads < 2
+                ):
+                    raise ValueError(
+                        "Windows 11 requires Secure Boot, TPM, 64 GiB disk, 4 GiB RAM and 2 vCPUs."
+                    )
         data = providers.plan(
-            p, store.SCRIPTS, trust, override=override, commands=commands
+            p,
+            store.SCRIPTS,
+            trust,
+            override=override,
+            commands=commands,
+            accept_license=accept_license,
+            windows_index=windows_index,
+            virtio_iso=virtio_iso,
+            windows_key=windows_key,
         )
         # Bind Activity to the real domain before virt-install starts, even on SSH hosts.
         data["uuid"] = str(uuid4())

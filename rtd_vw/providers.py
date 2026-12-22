@@ -134,7 +134,18 @@ def script_jobs(p, scripts, trust=False):
     return jobs
 
 
-def plan(p, scripts, trust=False, override=None, commands=""):
+def plan(
+    p,
+    scripts,
+    trust=False,
+    override=None,
+    commands="",
+    *,
+    accept_license=False,
+    windows_index=None,
+    virtio_iso=None,
+    windows_key="",
+):
     jobs = script_jobs(p, scripts, trust)
     if (override or commands) and not trust:
         raise ValueError("Review and trust the custom installation content first")
@@ -160,7 +171,20 @@ def plan(p, scripts, trust=False, override=None, commands=""):
             raise ValueError(
                 "Windows requires a keyring password, not a Linux RTD password hash."
             )
-        document = RENDERERS[p.distribution](p, secret)
+        if p.distribution == "windows":
+            document = answers.windows(
+                p,
+                secret,
+                index=windows_index,
+                accepted=accept_license,
+                product_key=windows_key,
+            )
+            if virtio_iso:
+                data["virtio_iso"] = virtio_iso
+        elif p.distribution == "rhel":
+            document = fedora(p, secret, accepted=accept_license)
+        else:
+            document = RENDERERS[p.distribution](p, secret)
     data["answer_name"] = answers.filename(p)
     data["seed" if p.distribution == "ubuntu" else "answer"] = document
     return data
@@ -188,8 +212,26 @@ def debian(p, secret=None):
         late += f"; in-target groupadd -f {p.group}; in-target usermod -aG {p.group} {p.username}"
     if p.preset == "debian-minecraft":
         late += f'; in-target sh -c "{MINECRAFT_MANAGER}"'
-    mirror = "http.kali.org" if p.distribution == "kali" else "deb.debian.org"
-    directory_name = "kali" if p.distribution == "kali" else "debian"
+    # Kali's installer normally loads these from /simple-cdd/kali.preseed.
+    # Direct kernel boot bypasses the DVD menu and its profile selection.
+    kali = p.distribution == "kali"
+    sources = (
+        """d-i apt-setup/services-select multiselect
+d-i apt-setup/contrib boolean true
+d-i apt-setup/non-free boolean true
+d-i apt-setup/non-free-firmware boolean true
+d-i apt-setup/disable-cdrom-entries boolean true
+d-i apt-setup/enable-source-repositories boolean false
+d-i pkgsel/update-policy select none
+samba-common samba-common/dhcp boolean false
+macchanger macchanger/automatically_run boolean false
+wireshark-common wireshark-common/install-setuid boolean false
+"""
+        if kali
+        else ""
+    )
+    mirror = "http.kali.org" if kali else "deb.debian.org"
+    directory_name = "kali" if kali else "debian"
     if p.ssh_keys:
         encoded = base64.b64encode(("\n".join(p.ssh_keys) + "\n").encode()).decode()
         directory = f"/home/{p.username}/.ssh"
@@ -202,6 +244,13 @@ def debian(p, secret=None):
     )
     return f"""d-i debian-installer/locale string {p.locale}
 d-i keyboard-configuration/xkb-keymap select {p.keyboard}
+# Desktop packages configure the keyboard again in the installed system.
+keyboard-configuration keyboard-configuration/modelcode string pc105
+keyboard-configuration keyboard-configuration/layoutcode string {p.keyboard}
+keyboard-configuration debian-installer/keymap string {p.keyboard}
+keyboard-configuration keyboard-configuration/layout select
+keyboard-configuration keyboard-configuration/variant select
+keyboard-configuration keyboard-configuration/xkb-keymap select {p.keyboard}
 d-i netcfg/choose_interface select auto
 d-i netcfg/get_hostname string {p.hostname}
 d-i netcfg/hostname string {p.hostname}
@@ -224,34 +273,43 @@ d-i partman/choose_partition select finish
 d-i partman/confirm boolean true
 d-i partman/confirm_nooverwrite boolean true
 d-i apt-setup/cdrom/set-first boolean false
+d-i apt-setup/cdrom/set-next boolean false
 d-i apt-setup/use_mirror boolean true
-tasksel tasksel/first multiselect standard, ssh-server
+{sources}tasksel tasksel/first multiselect standard, ssh-server
 d-i pkgsel/include string sudo openssh-server {" ".join(packages(p))}
 d-i pkgsel/upgrade select none
 popularity-contest popularity-contest/participate boolean false
 d-i grub-installer/only_debian boolean true
-d-i grub-installer/bootdev string default
+d-i grub-installer/bootdev string /dev/{disk}
 d-i preseed/late_command string {late}
 d-i finish-install/reboot_in_progress note
 """
 
 
-def fedora(p, secret=None):
+def fedora(p, secret=None, *, accepted=False):
+    # F44 treats its own graphical ProgressSpoke as interactive with
+    # --non-interactive. A complete Kickstart runs it automatically without that flag.
     keys = "\n".join(
         f'sshkey --username={p.username} "{" ".join(key.split()[:2])}"'
         for key in p.ssh_keys
     )
     disk = "vda" if p.bus == "virtio" else "sda"
     env = p.recipe.environment if p.recipe else ""
+    if not env and p.vdi:
+        env = (
+            "@^workstation-product-environment"
+            if p.distribution == "fedora"
+            else "@^graphical-server-environment"
+        )
     repository = ""
-    if (
-        p.distribution == "fedora"
-        and p.recipe
-        and (p.vdi or p.preset == "fedora-ansible")
+    if p.distribution == "fedora" and (
+        p.vdi or p.preset == "fedora-ansible" or p.display == "spice" or p.packages
     ):
         repository = f"repo --name=Everything --baseurl=https://dl.fedoraproject.org/pub/fedora/linux/releases/{p.version}/Everything/x86_64/os/"
     return f"""#version={"RHEL" if p.distribution == "rhel" else "F"}{p.version}
-{"graphical" if p.vdi else "text"}
+{"graphical" if p.vdi else "cmdline"}
+firstboot --disable
+{"eula --agreed" if accepted and p.distribution == "rhel" else ""}
 cdrom
 {repository}
 lang {p.locale}
@@ -270,7 +328,7 @@ firewall --enabled --service=ssh
 reboot
 {"xconfig --startxonboot" if p.vdi else ""}
 %packages
-{env or ("@^graphical-server-environment" if p.vdi else "@core")}
+{env or "@core"}
 openssh-server
 {chr(10).join(packages(p))}
 %end
@@ -291,9 +349,23 @@ def zorin(p, secret=None):
         for line in text.splitlines()
         if line.startswith("d-i preseed/late_command string ")
     ).split(" string ", 1)[1]
+    # Ubiquity uses the live image's repositories, not Debian installer mirrors.
+    text = "\n".join(
+        line
+        for line in text.splitlines()
+        if not line.startswith(
+            ("d-i mirror/", "d-i preseed/late_command", "tasksel ", "d-i pkgsel/")
+        )
+    )
     return (
         text
-        + f"""ubiquity ubiquity/success_command string in-target apt-get -y install openssh-server {" ".join(packages(p))}; {late}
+        + f"""
+ubiquity ubiquity/summary note
+ubiquity ubiquity/use_nonfree boolean false
+ubiquity ubiquity/download_updates boolean false
+ubiquity ubiquity/minimal_install boolean false
+ubiquity ubiquity/no_zorin_os_census boolean true
+ubiquity ubiquity/success_command string in-target apt-get update && in-target env DEBIAN_FRONTEND=noninteractive apt-get -y install openssh-server {" ".join(packages(p))} && {late}
 ubiquity ubiquity/reboot boolean true
 """
     )

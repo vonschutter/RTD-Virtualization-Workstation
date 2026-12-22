@@ -72,6 +72,24 @@ def parser():
         help="Run the profile scripts again on the existing VM",
     )
     deploy.add_argument("--trust-scripts", action="store_true")
+    deploy.add_argument(
+        "--accept-license",
+        action="store_true",
+        help="Accept the guest OS license for this installation only",
+    )
+    deploy.add_argument(
+        "--windows-index",
+        type=int,
+        help="Windows edition index in install.wim or install.esd",
+    )
+    deploy.add_argument(
+        "--virtio-iso", help="Trusted virtio-win ISO path on the target host"
+    )
+    deploy.add_argument(
+        "--windows-key-stdin",
+        action="store_true",
+        help="Read a Windows setup key from standard input, not the command line",
+    )
     return root
 
 
@@ -90,7 +108,13 @@ def dispatch(a):
         return p.model_dump() if a.op == "show" else {"valid": True}
     if a.group == "deploy":
         return services.submit(
-            profile.load(a.profile), a.trust_scripts, rerun=a.scripts_only
+            profile.load(a.profile),
+            a.trust_scripts,
+            rerun=a.scripts_only,
+            accept_license=a.accept_license,
+            windows_index=a.windows_index,
+            virtio_iso=a.virtio_iso,
+            windows_key=sys.stdin.readline().strip() if a.windows_key_stdin else "",
         )
     if a.group == "iso":
         if a.op == "list":

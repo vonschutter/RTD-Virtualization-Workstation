@@ -128,7 +128,7 @@ def test_rtd_recipe(key, tmp_path, monkeypatch):
         assert ("inst.graphical" in args[-1]) == desktop
         assert ("inst.cmdline" in args[-1]) != desktop
         assert ("graphical" in doc.splitlines()) == desktop
-        assert ("text" in doc.splitlines()) != desktop
+        assert ("cmdline" in doc.splitlines()) != desktop
     if recipe.role == "vdi":
         assert "console=ttyS0" not in " ".join(args)
 

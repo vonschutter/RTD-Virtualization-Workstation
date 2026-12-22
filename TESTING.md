@@ -2,6 +2,8 @@
 
 Use disposable domains and volumes only. Never run mutation tests on a real inventory. Use libvirt test driver for API tests and a private session daemon with isolated XDG directories for KVM. Record actual verification separately from planned coverage.
 
+On this workstation use a private per-run directory under `$HOME/.cache/codex-vm` for all VM test disks, writable overlays and VM-tool temporary files. Check `df -hT` for disk-backed capacity, export `TMPDIR` to that directory, and use absolute disk paths. Stop and wait for each disposable guest before deleting its own test files. Do not put VM disks in RAM-backed temporary storage.
+
 ## Automated suite
 
 With system Python dependencies and pytest available, run `python3 -m pytest -q`. GTK tests require a display and skip when unavailable. The suite uses temporary data directories and libvirt's test driver; it never creates production domains. It covers validation, inheritance, key handling, scripts, checksums, seed ISO generation, CLI service paths, detached workers, task journaling, GTK initialization and hardware editing. GTK may emit an upstream GLib deprecation warning.
@@ -15,6 +17,12 @@ Enumerated the boot pool and home ISO folders on local and SSH targets without c
 ## Deployment permissions
 
 Verified a remote virt-install 5.0.0 dry run against the libvirt test driver with a root-owned default virt-manager cache. The unprivileged user extracted Debian GTK boot media, injected a test Preseed and generated installation XML in a private workspace. Confirmed cleanup. No guest was started. Tests cover SSH refusal, host-key failure, unwritable state, startup ordering and cleanup of staged media after a failed launch.
+
+## Unattended installer trials
+
+See the [media-by-media results](SUPPORTED_OPERATING_SYSTEMS.md). These are direct QEMU/KVM tests, not tests of every GUI or remote deployment path. Render a built-in plan with disposable credentials, use the matching installer kernel, initrd and kernel arguments, inject the answer or attach its seed CD, and install to a new empty disk with DHCP. Do not answer installer questions. Boot the installed disk and verify the configured account and expected desktop via the guest agent. For Ubuntu check cloud-init completion, not just guest-agent startup. For AutoYaST retain the DVD during second-stage configuration and check its completion marker. Stop the guest and wait before removing test data.
+
+Real boots caught questions that syntax checks missed: Debian keyboard selection, Kali security repositories, Zorin third-party drivers and the AutoYaST second-stage DVD request. Fedora 44 Anaconda aborted on its own progress screen with `graphical --non-interactive`; the graphical Kickstart instead supplies complete answers without that switch. The Fedora and RHEL Kickstarts were also checked with matching F44, F45, RHEL9 and RHEL10 validators. Windows answer CDs were built with real virtio-win files; successful XML parsing and ISO creation do not prove Windows Setup will finish.
 
 ## Graphical VDI startup
 
@@ -52,7 +60,7 @@ Do not extrapolate loopback SSH to a separate production server. System-daemon i
 - 73 tests passed. Automated coverage includes native answer generation, XML and JSON parsing, auxiliary CD creation, one-off overrides, manual boot without keyring access, cache integrity, hardware arguments, template grouping, size selection and clone disk guards.
 - In an isolated KVM session, started an interactive server template with two disks and RNG, stopped it and ran virt-clone. The clone had 4 vCPUs, 6128 MiB RAM and a 10 GiB primary disk, with no template marker. The source retained 2 vCPUs, 4096 MiB RAM and an 8 GiB primary disk. This checks boot, not OS installation.
 - Repeated SPICE and VNC detach, reattach and forced reconnect checks locally and over pinned loopback SSH. The [console capture](docs/console.png) shows an actual Debian installer boot menu over SPICE. The [overview](docs/desktop.png), [assistant](docs/new-machine.png) and [preferences](docs/preferences.png) use isolated sample data. Earlier captures are historical.
-- Full Fedora, openSUSE, SLES and Windows installations and physical host upgrades remain unverified. For each new medium, check the selected disk, installed locale, key access, agent, post-install exit status, template shutdown and clone identity before qualifying it.
+- Full RHEL, SLES and Windows installations and physical host upgrades remain unverified. For each new medium, check the selected disk, installed locale, key access, agent, post-install exit status, template shutdown and clone identity before qualifying it.
 
 ## RTD preset and account coverage
 

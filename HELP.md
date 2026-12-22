@@ -176,6 +176,22 @@ This walkthrough creates a regular Ubuntu Server guest. Use a disposable machine
 
 **Try Debian instead:** Choose Debian 13 and the official netinst image. Keep internet access available throughout package installation. The assistant generates Preseed rather than Ubuntu cloud-config.
 
+### Prepare for an unattended installation
+
+- Use an installer image, not a live desktop image, for Fedora and Kali. Fedora uses the Server DVD and its matching Everything repository for desktop and SPICE packages. Kali uses the full installer and its rolling archive. Zorin Core needs the Ubiquity installer.
+- Keep DHCP, DNS and internet access available for package installation. Tumbleweed uses the OSS repository for packages missing from the DVD. An unreachable mirror or an unavailable package can still fail the installation.
+- Leave the DVD attached through both AutoYaST stages. Workstation checks for the installed account and a completion marker before ejecting it. On Tumbleweed, the guest agent may disable command execution: built-in installation verification does not need it, but optional post-install commands and scripts do.
+- For RHEL, SLES or Windows, use licensed installation media. The built-in workflow asks you to confirm the guest OS license once per deployment, **before** it starts. Cancel if you have not reviewed or accepted the applicable terms. Use the full SLES 15 offline image; register the installed system separately. For RHEL use a full installation DVD.
+- Custom answers replace these defaults and must handle installation, licenses, and guest-agent setup themselves. Watch **Activity** until verification succeeds.
+
+### Install Windows with the built-in answer
+
+1. Use a matching x64 installation ISO and a keyring password, not a Linux hash. Choose **SATA** and **e1000e**. Windows 11 also needs Secure Boot, a TPM, 2 vCPUs, at least 4 GiB RAM and a 64 GiB disk.
+2. On the host, make a trusted virtio-win ISO readable by the deployment account. Check the edition index on your Windows media, for example with `wiminfo /path/to/sources/install.wim` on mounted media (or use `install.esd`). Index numbers vary between releases.
+3. On submission enter the index, the absolute path to the virtio-win ISO **on the VM host**, and a matching setup key if required. The installer uses the serial driver and QEMU guest agent from that ISO, not the entire driver suite. It keeps the answer CD attached through Windows setup.
+4. Confirm the license only if authorized. The index, setup key and license choice are not saved to the profile. Protect installation media: the temporary answer contains a reversible password and any supplied product key. Activation, media-specific boot prompts and organization enrollment are not automated.
+5. For CLI deployments use `--accept-license`, `--windows-index N` and `--virtio-iso /path/to/virtio-win.iso`. To supply a setup key, use `--windows-key-stdin` and pipe it from a secret manager, not a command-line argument.
+
 ## Boot an ISO manually
 
 1. Choose **New Virtual Machine**, confirm the host and guest name, and choose the OS and release. Select **Boot ISO · interactive setup**.
@@ -205,7 +221,7 @@ This walkthrough creates a regular Ubuntu Server guest. Use a disposable machine
 3. Choose **Custom Answer File** and select a nonempty UTF-8 text file of at most 1 MiB on the desktop. The assistant reads that version now. If you edit it later, select it again.
 4. Confirm the displayed filename. The custom file replaces the built-in answer, account defaults and setup jobs. The account page is skipped. Changing OS, version or mode clears the selection. **Use Built-in** restores normal setup.
 5. Review the target hardware and confirm trust only if you recognize the answer. The custom content is not exported to YAML. Protect the original and any staged installer media.
-6. Follow Activity and the console. Fedora, SUSE and Windows automation is experimental. For Windows provide guest tools separately; the built-in answer does not install the guest agent or a VirtIO driver pack.
+6. Follow Activity and the console. Fedora, SUSE and Windows automation is experimental. Custom Windows answers must install a compatible VirtIO serial driver and QEMU guest agent.
 
 ## Size and add hardware
 

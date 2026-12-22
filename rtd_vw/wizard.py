@@ -945,7 +945,7 @@ class Wizard(Gtk.Dialog):
         self.set_value("sha256", digest)
 
     def local_iso(self):
-        if store.hosts()[read(self.fields["host"])].startswith("qemu+"):
+        if store.hosts()[self.value("host")].startswith("qemu+"):
             return message(self, "Enter the path on the remote host or an HTTPS URL.")
         path = choose(self, "Select ISO")
         if path:
@@ -1333,6 +1333,45 @@ class Wizard(Gtk.Dialog):
                 False,
             ):
                 return
+        options = {}
+        if (
+            not self.rerun
+            and p.install_mode == "auto"
+            and override is None
+            and p.distribution in ("windows", "rhel", "sles")
+        ):
+            if p.distribution == "windows":
+                result = form(
+                    self,
+                    "Windows installation media",
+                    [
+                        ("Edition index in install.wim or install.esd", ""),
+                        ("Trusted virtio-win ISO on host", ""),
+                        ("Setup key (if required by media)", None),
+                    ],
+                    "Continue",
+                )
+                if not result:
+                    return
+                index, path, key = result
+                if not index.isdecimal() or not 1 <= int(index) <= 999:
+                    raise ValueError(
+                        "Enter the numeric image index of the Windows edition you are licensed to install."
+                    )
+                options.update(
+                    windows_index=int(index),
+                    virtio_iso=path.strip(),
+                    windows_key=key.strip(),
+                )
+            if not confirm(
+                self,
+                "Accept the guest OS license?",
+                f"Only continue if you have reviewed and accept the {OS_NAMES[p.distribution]} {p.version} license terms for this installation on {p.name}. This choice is not saved.",
+                "Accept and Install",
+                False,
+            ):
+                return
+            options["accept_license"] = True
         self.submitting = True
         self.set_sensitive(False)
 
@@ -1370,6 +1409,7 @@ class Wizard(Gtk.Dialog):
                 override=override,
                 rerun=bool(self.rerun),
                 expected_uuid=self.rerun[1] if self.rerun else None,
+                **options,
             ),
             done,
             fail,
