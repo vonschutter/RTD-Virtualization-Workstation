@@ -275,11 +275,12 @@ def test_identity_and_state_rechecked_at_dispatch():
     connection.lookupByName.assert_not_called()
 
 
-def test_bash_launcher_preserves_relative_paths(tmp_path):
+def test_bash_launcher_preserves_relative_paths(tmp_path, monkeypatch):
     import subprocess
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     (tmp_path / "input.yaml").write_bytes(
         (root / "examples/ubuntu-dev.yaml").read_bytes()
     )
@@ -288,6 +289,7 @@ def test_bash_launcher_preserves_relative_paths(tmp_path):
         cwd=tmp_path,
         check=True,
     )
+    assert not (tmp_path / "data/rtd-vw/history.db").exists()
 
 
 def test_unconfirmed_launch_reconciles_without_resubmitting(isolated, monkeypatch):

@@ -183,6 +183,8 @@ def document(parent, title, text, edit=False):
     if edit:
         d.add_button("Apply", 1)
     view = editor(text, edit)
+    if not edit:
+        view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
     d.get_content_area().pack_start(scroll(view), True, True, 0)
     d.show_all()
     result = content(view) if d.run() == 1 else None

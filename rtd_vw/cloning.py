@@ -22,7 +22,7 @@ if __name__ != "rtd_target":
 
 
 def attributes(xml, name):
-    root = ET.fromstring(xml)
+    root = xml if isinstance(xml, ET.Element) else ET.fromstring(xml)
     if root.find(f"metadata/{PENDING}") is not None:
         return dict(clone_pending=True, os="unknown")
     marker = root.find(f"./metadata/{{{TEMPLATE_NS}}}template")
@@ -88,18 +88,46 @@ def memory_mib(root):
     return int(node.text) * scales[unit] // 2**20
 
 
+def simple_topology(root):
+    """Never silently discard a hand-tuned CPU layout in the editor or a clone."""
+    vcpu = root.find("vcpu")
+    if (
+        vcpu is None
+        or vcpu.get("current") is not None
+        or vcpu.get("cpuset")
+        or any(
+            root.find(path) is not None
+            for path in ("vcpus", "cpu/numa", "cputune", "numatune")
+        )
+    ):
+        raise ValueError(
+            "This guest uses NUMA, CPU pinning or hotplug. Use Advanced XML."
+        )
+    topology = root.find("cpu/topology")
+    if topology is not None and any(
+        v != "1"
+        for k, v in topology.attrib.items()
+        if k not in ("sockets", "cores", "threads")
+    ):
+        raise ValueError("Multi-die or clustered topology requires Advanced XML.")
+    return topology
+
+
 def resize(root, cpu, ram):
     if not 1 <= cpu <= 512 or not 128 <= ram <= 4194304:
         raise ValueError("Invalid CPU or memory size")
     if cpu != int(root.findtext("vcpu")):
-        if root.find("vcpus") is not None or root.find("cpu/numa") is not None:
-            raise ValueError("Explicit vCPU or NUMA layout: edit XML instead")
-        root.find("vcpu").text = str(cpu)
-        root.find("vcpu").attrib.pop("current", None)
-        topology = root.find("cpu/topology")
+        topology = simple_topology(root)
         if topology is not None:
-            topology.attrib.clear()
-            topology.attrib.update(sockets="1", cores=str(cpu), threads="1")
+            factor = int(topology.get("sockets", "1")) * int(
+                topology.get("threads", "1")
+            )
+            if not factor or cpu % factor:
+                raise ValueError(
+                    "This vCPU count conflicts with the sockets and threads. Change CPU Model & Topology or keep the source size."
+                )
+            topology.set("cores", str(cpu // factor))
+        root.find("vcpu").text = str(cpu)
     if ram != memory_mib(root):
         for node in root.findall("memory") + root.findall("currentMemory"):
             node.set("unit", "MiB")
@@ -219,6 +247,9 @@ def draft_clone(xml, p):
         raise ValueError("Source clone setup is incomplete")
     if p["identity"] and root.findall("devices/hostdev"):
         raise ValueError("Detach passthrough devices before isolated personalization")
+    if p.get("size"):
+        # Reject incompatible CPU layouts before virt-clone copies any disks.
+        resize(root, *p["size"][:2])
     meta = root.find("metadata")
     if meta is None:
         meta = ET.SubElement(root, "metadata")

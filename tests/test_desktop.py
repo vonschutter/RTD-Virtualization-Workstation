@@ -1267,3 +1267,132 @@ def test_small_screen_window_size_uses_parent_monitor():
     dialog.set_default_size.assert_called_once_with(768, 536)
     fit_window(dialog, 530, 400)
     dialog.set_default_size.assert_called_with(530, 400)
+
+
+def test_cpu_editor_updates_draft_only(workstation):
+    from rtd_vw.hardware import Hardware, ProcessorEditor
+    from rtd_vw import processors
+
+    xml = """<domain type="kvm"><name>lab</name><vcpu>2</vcpu><memory>4194304</memory><os/>
+    <cpu mode="host-passthrough"/><devices/></domain>"""
+    host = dict(modes=list(processors.MODES), models=["Haswell-v4"], max_vcpus=8)
+    dialog = Hardware(workstation, xml, None, host)
+    editor = ProcessorEditor(dialog, dialog.root, host)
+    try:
+        assert not editor.model_row.get_visible()
+        editor.mode.set_active_id("custom")
+        assert editor.model_row.get_visible() and editor.draft is None
+        editor.model.set_active_id("Haswell-v4")
+        editor.topology[2].set_value(2)
+        assert editor.draft.findtext("vcpu") == "4"
+        assert dialog.root.findtext("vcpu") == "2"
+        editor.topology[0].set_value(4)
+        assert (
+            editor.draft is None
+            and not editor.get_widget_for_response(1).get_sensitive()
+        )
+    finally:
+        editor.destroy()
+        dialog.destroy()
+
+
+def test_wizard_cpu_model_changes_with_host(workstation):
+    from rtd_vw import wizard, processors
+
+    w = workstation
+    for host, model in [("local", "Haswell-v4"), ("lab", "EPYC-Rome")]:
+        w.info[host]["processor"] = dict(
+            modes=list(processors.MODES), models=[model], max_vcpus=8
+        )
+    dialog = wizard.Wizard(w, "local")
+    try:
+        dialog.go(1)
+        dialog.set_value("cpu", "custom")
+        assert dialog.rows["cpu_model"].get_visible()
+        assert not dialog.validate(1)
+        dialog.set_value("cpu_model", "Haswell-v4")
+        assert dialog.validate(1)
+        saved = dialog.model()
+        assert saved.cpu_model == "Haswell-v4"
+        dialog.set_value("host", "lab")
+        assert not dialog.validate(1)
+        dialog.set_value("cpu_model", "EPYC-Rome")
+        assert dialog.validate(1)
+        dialog.set_value("cpu", "host-model")
+        assert (
+            not dialog.rows["cpu_model"].get_visible() and not dialog.model().cpu_model
+        )
+        dialog.apply_profile(saved)
+        assert dialog.model() == saved
+    finally:
+        dialog.destroy()
+
+
+def test_windows_template_compatibility_before_submission(workstation, monkeypatch):
+    from rtd_vw import wizard
+
+    w = workstation
+    w.info["local"]["processor"] = dict(
+        brand="Intel(R) Core(TM) i5-4460S CPU @ 2.90GHz"
+    )
+    dialog = wizard.Wizard(w, "local", template=True)
+    prompts = []
+    monkeypatch.setattr(
+        wizard,
+        "confirm",
+        lambda parent, title, body, *args: prompts.append((title, body)) or False,
+    )
+    monkeypatch.setattr(
+        w, "async_call", lambda *_: pytest.fail("Unexpected submission")
+    )
+    try:
+        dialog.set_value("preset", "windows-11")
+        dialog.set_value("media", "/Windows.iso")
+        dialog.set_value("sha256", "1" * 64)
+        dialog.go(3)
+        assert "generation 4" in dialog.processor_summary.get_text()
+        dialog.submit()
+        assert len(prompts) == 1 and "Windows 11 compatibility" in prompts[0][0]
+        assert "generation 4" in prompts[0][1]
+    finally:
+        dialog.destroy()
+
+
+def test_windows_template_clone_compatibility_warning(workstation, monkeypatch):
+    from rtd_vw import desktop
+
+    w = workstation
+    vm = w.info["lab"]["vms"][0]
+    vm.update(
+        name="Template_Windows11",
+        is_template=True,
+        processor=dict(
+            windows11=True,
+            mode="host-passthrough",
+            vcpus=4,
+            memory=4096,
+            tpm2=True,
+            secure=True,
+        ),
+    )
+    w.info["lab"]["processor"] = dict(brand="Intel(R) Core(TM) i5-4460S CPU @ 2.90GHz")
+    monkeypatch.setattr(
+        desktop,
+        "form",
+        lambda *a, **k: ["new-win", "Unchanged", "Keep source size", "Same as source"],
+    )
+    prompts = []
+    monkeypatch.setattr(
+        desktop,
+        "confirm",
+        lambda parent, title, body, *args: prompts.append(body) or False,
+    )
+
+    def review(uri, name, uid, size, host):
+        assert uri == w.hosts["lab"] and uid == "lab-id" and name == vm["name"]
+        return desktop.processors.clone_check(host, vm["processor"], size)
+
+    monkeypatch.setattr(desktop.services, "clone_review", review)
+    monkeypatch.setattr(w, "async_call", lambda read, done: done(read()))
+    w.vm_action("clone", ("lab", "lab-id"))
+    assert len(prompts) == 1 and "generation 4" in prompts[0]

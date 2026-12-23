@@ -264,9 +264,16 @@
       "enum": [
         "host-passthrough",
         "host-model",
-        "maximum"
+        "maximum",
+        "custom"
       ],
       "title": "Cpu",
+      "type": "string"
+    },
+    "cpu_model": {
+      "default": "",
+      "pattern": "^([a-zA-Z0-9][a-zA-Z0-9_.+-]{0,95})?$",
+      "title": "Cpu Model",
       "type": "string"
     },
     "memory_mib": {

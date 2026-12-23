@@ -17,11 +17,24 @@ for path in root.glob('*.json'):
         if row.get('schema')!='rtd.vm-template.defaults.v1':continue
         out[row['vm_name']]={k:row.get(k) for k in ('role','os_family','ready_to_clone','automation_status','support_level','notes')}
     except (OSError,ValueError,TypeError,KeyError,AttributeError):continue
-print(json.dumps(out))
+# Piggyback on the existing metadata request; do not launch another SSH probe.
+cpu={}
+try:
+    records=Path('/proc/cpuinfo').read_text().split('\\n\\n')
+    common=None
+    for record in records:
+        fields={k.strip():v.strip() for k,v in (line.split(':',1) for line in record.splitlines() if ':' in line)}
+        if not fields: continue
+        if fields.get('model name'): cpu.setdefault('brand',fields['model name'])
+        flags=set(fields.get('flags',fields.get('Features','')).split())
+        if flags: common=flags if common is None else common & flags
+    if common: cpu['flags']=sorted(common)
+except (OSError,ValueError): pass
+print(json.dumps([out,cpu]))
 """
 
 
-def templates(uri):
+def snapshot(uri):
     result = subprocess.run(
         transport.python(uri, READ),
         text=True,
@@ -30,3 +43,7 @@ def templates(uri):
         check=True,
     )
     return json.loads(result.stdout)
+
+
+def templates(uri):
+    return snapshot(uri)[0]

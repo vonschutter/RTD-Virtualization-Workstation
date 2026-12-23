@@ -15,7 +15,8 @@ See [Ubuntu example](examples/ubuntu-dev.yaml), [Debian override](examples/debia
 |devices|Additional hardware list: each entry has kind and optionally a string value. disk requires GiB as a string, network/bridge require a name. user, sound, rng, watchdog and controller have no value.|
 |host, description, autostart|Inventory alias (default local), optional domain description, libvirt autostart.|
 |distribution, version, media, sha256|Quote the release string. Use official for the signed Ubuntu/Debian catalog, pinned vendor build or current Fedora/openSUSE HTTPS checksum, otherwise an absolute target .iso path or HTTPS .iso URL plus a trusted 64-digit SHA-256. No embedded URL credentials.|
-|sockets, cores, threads, cpu, memory_mib|Topology multiplies to vCPU count; host-passthrough by default.|
+|sockets, cores, threads, memory_mib|Sockets × cores per socket × threads per core gives the total allocation, at most 512 vCPUs and subject to the target machine limit.|
+|cpu, cpu_model|Use `host-passthrough` (default), `host-model`, `maximum` or `custom`. Only `cpu: custom` requires a nonempty `cpu_model`, e.g. `cpu_model: Haswell-v4` if listed by `rtd-vw host cpu --host lab`. Omit the model for other modes. The target checks usability before preparing media; no model fallback.|
 |pool, disk_gib, format, bus|Primary managed disk. The wizard resolves host-specific VM/template storage defaults to an explicit pool name. QCOW2 for internal snapshots.|
 |network_type, network, nic|network = libvirt network, bridge = host bridge, user = unprivileged user networking (source ignored).|
 |monitors|Integer 1–4, default 1. More than one requires SPICE and configures Virtio video outputs.|

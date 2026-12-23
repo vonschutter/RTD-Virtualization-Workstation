@@ -16,31 +16,39 @@ from . import background, transport
 ROOT = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "rtd-vw"
 SCRIPTS = ROOT / "scripts"
 PROFILES = ROOT / "profiles"
+SCHEMA_VERSION = 2
 
 
 def initialize(c):
     # Check the on-disk version, not a process flag: CLI and GUI can start together.
-    if c.execute("pragma user_version").fetchone()[0] >= 1:
+    if c.execute("pragma user_version").fetchone()[0] >= SCHEMA_VERSION:
         return
-    c.execute("begin immediate")
-    if c.execute("pragma user_version").fetchone()[0] >= 1:
-        c.commit()
-        return
-    for sql in (
-        "create table if not exists prefs(k text primary key,v text)",
-        "create table if not exists tasks(id integer primary key,started real,updated real,host text,label text,state text,detail text,job text,uri text)",
-        "create table if not exists deployments(task integer primary key,vm_uuid text not null)",
-        "create table if not exists hosts(name text primary key,uri text)",
-        "insert or ignore into hosts values('local','qemu:///system')",
-        "alter table tasks add column cursor integer not null default 0",
-        "alter table tasks add column clone_source text",
-        "alter table tasks add column latest text not null default ''",
-        "update tasks set latest=substr(detail,-512)",
-        "create index if not exists active_tasks on tasks(state,uri) where job is not null",
-        "pragma user_version=1",
-    ):
-        c.execute(sql)
-    c.commit()
+    with c:
+        c.execute("begin immediate")
+        version = c.execute("pragma user_version").fetchone()[0]
+        if version >= SCHEMA_VERSION:
+            return
+        if version == 0:
+            for sql in (
+                "create table if not exists prefs(k text primary key,v text)",
+                "create table if not exists tasks(id integer primary key,started real,updated real,host text,label text,state text,detail text,job text,uri text)",
+                "create table if not exists deployments(task integer primary key,vm_uuid text not null)",
+                "create table if not exists hosts(name text primary key,uri text)",
+                "insert or ignore into hosts values('local','qemu:///system')",
+                "create index if not exists active_tasks on tasks(state,uri) where job is not null",
+            ):
+                c.execute(sql)
+        # Version 1 shipped both with and without clone_source. Preserve existing
+        # clone guards, journal offsets and summaries when upgrading either layout.
+        columns = {row[1] for row in c.execute("pragma table_info(tasks)")}
+        if "cursor" not in columns:
+            c.execute("alter table tasks add column cursor integer not null default 0")
+        if "latest" not in columns:
+            c.execute("alter table tasks add column latest text not null default ''")
+            c.execute("update tasks set latest=coalesce(substr(detail,-512),'')")
+        if "clone_source" not in columns:
+            c.execute("alter table tasks add column clone_source text")
+        c.execute(f"pragma user_version={SCHEMA_VERSION}")
 
 
 @contextmanager

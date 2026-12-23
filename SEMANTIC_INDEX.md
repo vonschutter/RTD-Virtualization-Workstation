@@ -46,6 +46,8 @@ Each row adds the description on the left to the search context of the linked de
 | Generate Windows unattended setup, edition selection and VirtIO drivers | [windows](rtd_vw/answers.py) → [windows_agent_files](rtd_vw/target.py) |
 | Launch a detached installer and verify first boot via the guest agent | [launch](rtd_vw/transport.py) → [deploy](rtd_vw/target.py) → [wait_for_install](rtd_vw/target.py) |
 | Edit virtual hardware, CPU allocation, RAM and devices | [Hardware.edit](rtd_vw/hardware.py) → [configure](rtd_vw/hardware.py) → [resize](rtd_vw/cloning.py) |
+| Choose a virtual CPU model, sockets, cores and threads | [ProcessorEditor.edit](rtd_vw/hardware.py) → [edit_cpu](rtd_vw/processors.py) → [cpu_options](rtd_vw/target.py) |
+| Check Windows 11 processor requirements and compare hosts before migration | [Window.compare_processors](rtd_vw/desktop.py) → [compatibility](rtd_vw/processors.py) → [windows_check](rtd_vw/processors.py) → [migration_check](rtd_vw/processors.py) |
 | Manage machine templates, naming and deployment from a preset | [Manager.present_manager](rtd_vw/templates.py) → [template_name](rtd_vw/presets.py) → [suggest](rtd_vw/presets.py) |
 | Clone a virtual machine and replace its machine ID and SSH host keys | [clone_job](rtd_vw/cloning.py) → [personalize](rtd_vw/target.py) → [finish_clone](rtd_vw/cloning.py) |
 | Cancel a running clone or template copy at a safe checkpoint | [cancel_task](rtd_vw/services.py) → [worker.check_clone_cancel](rtd_vw/target.py) |

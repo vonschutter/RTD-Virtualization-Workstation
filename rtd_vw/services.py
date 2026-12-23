@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import libvirt
 
-from . import providers, store, target, transport
+from . import processors, providers, store, target, transport
 from .cloning import (
     attributes as attributes,
     clone_storage as clone_storage,
@@ -71,7 +71,9 @@ def sample(conn, resources, definitions):
             key = (uid, name, state)
             attrs = definitions.get(key)
             if attrs is None:
-                attrs = attributes(d.XMLDesc(0), name)
+                root = ET.fromstring(d.XMLDesc(0))
+                attrs = attributes(root, name)
+                attrs["processor"] = processors.guest_info(root)
             current[key] = attrs
             rows.append(
                 dict(
@@ -95,12 +97,14 @@ def sample(conn, resources, definitions):
 
 def topology(conn):
     info = conn.getInfo()
+    capabilities = conn.getCapabilities()
     data = dict(
         arch=info[0],
         memory=info[1],
         cpus=info[2],
         free=conn.getFreeMemory() // 1048576,
-        kvm="type='kvm'" in conn.getCapabilities(),
+        kvm="type='kvm'" in capabilities,
+        processor=processors.capabilities(conn, capabilities),
         networks=[],
         pools=[],
     )
@@ -388,7 +392,15 @@ def copy_local_definition(uri, dom):
             ) from exc
 
 
-def action(host, name, op, value=None, *, uuid=None):
+def clone_review(uri, name, uid, size, host):
+    with closing(transport.connect(uri)) as conn:
+        dom = domain(conn, name, uid, "clone")
+        root = ET.fromstring(dom.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE))
+        guest = processors.guest_details(conn, dom, root, host)
+        return processors.clone_check(host, guest, size)
+
+
+def action(host, name, op, value=None, *, uuid=None, warning=None):
     uri = store.hosts()[host]
 
     def perform():
@@ -470,7 +482,14 @@ def action(host, name, op, value=None, *, uuid=None):
                     clone_name(new)
                     size = sizes[0] if sizes else None
                     pool_name = sizes[1] if len(sizes) > 1 else None
-                if attributes(d.XMLDesc(0), name).get("template_stage") == "building":
+                root = ET.fromstring(d.XMLDesc(0))
+                if warning and processors.guest_info(root)["windows11"]:
+                    cpu = processors.host_details(c, uri, root)
+                    guest = processors.guest_details(c, d, root, cpu)
+                    note, warn = processors.clone_check(cpu, guest, size)
+                    if warn:
+                        warning(note)
+                if attributes(root, name).get("template_stage") == "building":
                     raise ValueError("Template has not finished installation")
                 identity = "sysprep" if custom is True else custom
                 if identity not in (False, "sysprep", "agent"):

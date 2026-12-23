@@ -2,6 +2,7 @@
 
 import xml.etree.ElementTree as ET
 
+from . import processors
 from .cloning import memory_mib, resize
 from .widgets import (
     Gtk,
@@ -10,11 +11,13 @@ from .widgets import (
     confirm,
     detail,
     document,
+    fit_window,
     form,
     label,
     message,
     pack,
     scroll,
+    spread,
 )
 
 
@@ -79,13 +82,113 @@ def spice_devices(root, heads, agent, audio, usb):
     return changed
 
 
+class ProcessorEditor(Gtk.Dialog):
+    """Edit a stopped guest's CPU in a draft. Apply remains the commit point."""
+
+    def __init__(self, parent, root, host):
+        super().__init__(
+            title="Processor Compatibility", transient_for=parent, modal=True
+        )
+        self.root, self.host = root, host
+        current = processors.guest_info(root)
+        layout = current["topology"]
+        area = self.get_content_area()
+        area.set_border_width(16)
+        area.set_spacing(10)
+        self.add_button("Cancel", 0)
+        self.add_button("Update Draft", 1).get_style_context().add_class(
+            "suggested-action"
+        )
+        pack(area, label("Host processor", "heading"), detail(processors.summary(host)))
+        self.mode = Gtk.ComboBoxText()
+        if current["mode"] not in processors.MODES:
+            self.mode.append(current["mode"], "Keep current · " + current["mode"])
+        for mode, title in processors.MODES.items():
+            if mode == current["mode"] or mode in host.get("modes", []):
+                self.mode.append(mode, title)
+        self.mode.set_active_id(current["mode"])
+        self.mode.get_accessible().set_name("CPU mode")
+        self.model = Gtk.ComboBoxText()
+        self.model.append("", "Choose a usable model…")
+        for model in host.get("models", []):
+            self.model.append(model, model)
+        self.model.set_active(0)
+        if current["mode"] == "custom" and current["model"]:
+            if not self.model.set_active_id(current["model"]):
+                self.model.append(current["model"], current["model"] + " · current")
+                self.model.set_active_id(current["model"])
+        self.model.get_accessible().set_name("Custom CPU model")
+        self.model_row = spread(label("Custom CPU model"), self.model)
+        self.hint = detail("")
+        pack(area, spread(label("CPU mode"), self.mode), self.model_row, self.hint)
+        self.topology = []
+        grid = Gtk.Grid(column_spacing=12, row_spacing=4)
+        for i, (name, title, maximum, default) in enumerate(
+            [
+                ("sockets", "Sockets", 16, 1),
+                ("cores", "Cores per socket", 512, current["vcpus"]),
+                ("threads", "Threads per core", 8, 1),
+            ]
+        ):
+            initial = int(layout.get(name, default))
+            field = Gtk.SpinButton.new_with_range(1, max(maximum, initial), 1)
+            field.set_value(initial)
+            field.get_accessible().set_name(title)
+            self.topology.append(field)
+            grid.attach(label(title), i, 0, 1, 1)
+            grid.attach(field, i, 1, 1, 1)
+            field.connect("value-changed", self.update_summary)
+        self.total = label("", "heading")
+        self.problem = detail("")
+        self.problem.get_style_context().add_class("warning")
+        pack(area, grid, self.total, self.problem)
+        self.mode.connect("changed", self.update_summary)
+        self.model.connect("changed", self.update_summary)
+        self.show_all()
+        self.update_summary()
+
+    def update_summary(self, *_):
+        mode = self.mode.get_active_id()
+        self.model_row.set_visible(mode == "custom")
+        self.hint.set_text(
+            processors.HINTS.get(mode, "Retain the existing CPU definition.")
+        )
+        sockets, cores, threads = [w.get_value_as_int() for w in self.topology]
+        self.total.set_text(
+            f"{sockets} × {cores} × {threads} = {sockets * cores * threads} vCPUs"
+        )
+        try:
+            self.draft = processors.edit_cpu(
+                self.root,
+                self.host,
+                mode,
+                self.model.get_active_id(),
+                sockets,
+                cores,
+                threads,
+            )
+        except ValueError as exc:
+            self.draft = None
+            self.problem.set_text(str(exc))
+        self.problem.set_visible(self.draft is None)
+        self.set_response_sensitive(1, self.draft is not None)
+
+    def edit(self):
+        try:
+            if self.run() == 1:
+                return self.draft
+        finally:
+            self.destroy()
+
+
 class Hardware(Gtk.Dialog):
-    def __init__(self, parent, xml, backup):
+    def __init__(self, parent, xml, backup, processor=None):
         super().__init__(
             title="Hardware settings · powered off", transient_for=parent, modal=True
         )
         self.get_style_context().add_class("rtd")
-        self.set_default_size(810, 480)
+        fit_window(self, 835, 595)
+        self.processor = processor or {}
         self.xml = xml
         self.root = ET.fromstring(xml)
         self.list = Gtk.ListBox()
@@ -139,13 +242,28 @@ class Hardware(Gtk.Dialog):
         idx = row.get_index()
         pack(self.panel, label(row.get_child().get_text(), "heading"))
         if idx == 0:
+            guest = processors.guest_info(self.root)
             pack(
                 self.panel,
                 label(
                     f"{self.root.findtext('vcpu')} vCPU    ·    {memory_mib(self.root)} MiB"
                 ),
                 button("Change allocation…", self.allocation),
+                label("Processor Compatibility", "heading"),
+                detail(processors.guest_summary(guest)),
+                button("CPU Model & Topology…", self.processors),
+                button(
+                    "Host CPU & Features…",
+                    lambda: document(
+                        self, "Host CPU & Features", processors.report(self.processor)
+                    ),
+                ),
             )
+            if guest["windows11"]:
+                pack(
+                    self.panel,
+                    detail(processors.windows_check(self.processor, guest)[0]),
+                )
         else:
             node = self.root.find("os") if idx == 1 else self.devices[idx - 2]
             for field, value in attributes(node):
@@ -166,6 +284,11 @@ class Hardware(Gtk.Dialog):
                     button("Remove from definition", lambda: self.remove_device(node)),
                 )
         self.panel.show_all()
+
+    def processors(self):
+        draft = ProcessorEditor(self, self.root, self.processor).edit()
+        if draft is not None:
+            self.reset(ET.tostring(draft, encoding="unicode"))
 
     def spice_settings(self):
         r = form(

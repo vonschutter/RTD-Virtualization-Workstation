@@ -103,7 +103,10 @@ class Profile(Model):
     cores: int = Field(default=2, ge=1, le=512)
     sockets: int = Field(default=1, ge=1, le=16)
     threads: int = Field(default=1, ge=1, le=8)
-    cpu: Literal["host-passthrough", "host-model", "maximum"] = "host-passthrough"
+    cpu: Literal["host-passthrough", "host-model", "maximum", "custom"] = (
+        "host-passthrough"
+    )
+    cpu_model: str = Field(default="", pattern=r"^([a-zA-Z0-9][a-zA-Z0-9_.+-]{0,95})?$")
     memory_mib: int = Field(default=4096, ge=1024, le=4194304)
     disk_gib: int = Field(default=40, ge=8, le=65536)
     pool: Name = "default"
@@ -165,6 +168,12 @@ class Profile(Model):
 
     @model_validator(mode="after")
     def supported(self):
+        if (self.cpu == "custom") != bool(self.cpu_model):
+            raise ValueError(
+                "Set cpu_model only for custom CPU mode and choose a model"
+            )
+        if self.sockets * self.cores * self.threads > 512:
+            raise ValueError("CPU topology may not exceed 512 vCPUs")
         if self.preset:
             recipe = CATALOG.get(self.preset)
             if (

@@ -13,6 +13,7 @@ from . import (
     media,
     resources,
     presets,
+    processors,
     profile,
     providers,
     services,
@@ -82,7 +83,9 @@ LABELS = dict(
     nic="Adapter",
     bus="Disk bus",
     format="Disk format",
-    cpu="CPU model",
+    cpu="CPU mode",
+    cpu_model="Custom CPU model",
+    threads="Threads per core",
     tpm="Virtual TPM",
     username="Username",
     password_ref="Saved password",
@@ -92,6 +95,7 @@ LABELS = dict(
     timezone="Time zone",
 )
 OPTIONS = {
+    "cpu": processors.MODES,
     "preset": {
         "": "Standard installation",
         **{
@@ -137,6 +141,7 @@ STEPS = [
             "sockets",
             "threads",
             "cpu",
+            "cpu_model",
             "format",
             "bus",
             "nic",
@@ -272,10 +277,13 @@ class Wizard(Gtk.Dialog):
                     )
                 if i == 1:
                     self.capacity = detail("")
+                    self.processor_summary = detail("")
                     self.device_list = box(True, 4)
                     pack(
                         page,
                         self.capacity,
+                        self.processor_summary,
+                        button("Host CPU & Features…", self.show_processor),
                         button("Storage Location…", self.location),
                         self.device_list,
                         button("Add Hardware…", self.add_device),
@@ -538,7 +546,7 @@ class Wizard(Gtk.Dialog):
             for host in self.parent_window.hosts:
                 w.append(host, self.parent_window.host_label(host))
             w.set_active(0)
-        elif key in ("pool", "network", "password_ref", "version"):
+        elif key in ("pool", "network", "password_ref", "version", "cpu_model"):
             w = Gtk.ComboBoxText.new_with_entry()
             w.get_child().get_accessible().set_name(title)
             if key == "password_ref":
@@ -633,6 +641,13 @@ class Wizard(Gtk.Dialog):
         w.get_style_context().remove_class("error")
         self.update_summary()
 
+    def processor(self):
+        data = self.parent_window.info.get(self.value("host"))
+        return data.get("processor", {}) if isinstance(data, dict) else {}
+
+    def show_processor(self):
+        document(self, "Host CPU & Features", processors.report(self.processor()))
+
     def update_summary(self):
         val = self.value
         self.rows["preset"].set_visible(val("install_mode") == "auto")
@@ -642,6 +657,12 @@ class Wizard(Gtk.Dialog):
             or self.automatic.get_active()
         )
         win = val("distribution") == "windows"
+        cpu = self.processor()
+        self.rows["cpu_model"].set_visible(val("cpu") == "custom")
+        summary = processors.HINTS.get(val("cpu"), "")
+        if win and val("version") == "11":
+            summary += "\n" + processors.windows_check(cpu)[0]
+        self.processor_summary.set_text(summary)
         for w, show in [
             (self.keys, not win),
             (self.commands["commands"], not win),
@@ -688,6 +709,12 @@ class Wizard(Gtk.Dialog):
             host = self.value("host")
             data = self.parent_window.info.get(host)
             data = data if isinstance(data, dict) else {}
+            models = self.fields["cpu_model"]
+            requested = self.value("cpu_model")
+            models.remove_all()
+            for model in data.get("processor", {}).get("models", []):
+                models.append_text(model)
+            self.set_value("cpu_model", requested)
             for key, collection in [("pool", "pools"), ("network", "networks")]:
                 w = self.fields[key]
                 before = self.value(key)
@@ -967,6 +994,8 @@ class Wizard(Gtk.Dialog):
 
     def draft(self):
         data = {k: self.value(k) for k in self.fields}
+        if data["cpu"] != "custom":
+            data["cpu_model"] = ""
         data["packages"] = data["packages"].split()
         data["password_ref"] = legacy.credential_ref(data["password_ref"])
         if data["network_type"] == "user":
@@ -1041,6 +1070,24 @@ class Wizard(Gtk.Dialog):
             )
             return False
         if through >= 1:
+            cpu = self.processor()
+            if data["cpu"] == "custom" and data["cpu_model"] not in cpu.get(
+                "models", []
+            ):
+                self.invalid(
+                    "cpu_model",
+                    "Choose a custom CPU model reported as usable by this host.",
+                )
+                return False
+            if cpu.get("modes") and data["cpu"] not in cpu["modes"]:
+                self.invalid("cpu", "This host does not support the selected CPU mode.")
+                return False
+            maximum = min(512, cpu.get("max_vcpus") or 512)
+            if data["sockets"] * data["cores"] * data["threads"] > maximum:
+                self.invalid(
+                    "cores", f"Choose a topology with at most {maximum} vCPUs."
+                )
+                return False
             pools = {x["name"]: x for x in info["pools"] if x["active"]}
             if data["pool"] not in pools:
                 self.invalid(
@@ -1177,6 +1224,19 @@ class Wizard(Gtk.Dialog):
                 + ("Yes" if p.baseline_snapshot else "No"),
             ),
         ]
+        rows[1] = (
+            rows[1][0],
+            rows[1][1]
+            + f"\nCPU: {p.cpu_model or p.cpu} · {p.sockets} sockets × {p.cores} cores × {p.threads} threads",
+        )
+        if p.distribution == "windows" and p.version == "11" and not self.rerun:
+            note, warn = processors.windows_check(
+                self.processor(), processors.profile_info(p)
+            )
+            status = detail(note)
+            if warn:
+                status.get_style_context().add_class("warning")
+            pack(self.review_area, status)
         role = OPTIONS["template_role"][p.template_role]
         mode = (
             "Interactive ISO boot"
@@ -1310,6 +1370,14 @@ class Wizard(Gtk.Dialog):
         p = self.model()
         if self.rerun and not self.jobs:
             raise ValueError("This profile has no guest scripts.")
+        if not self.rerun and p.distribution == "windows" and p.version == "11":
+            note, warn = processors.windows_check(
+                self.processor(), processors.profile_info(p)
+            )
+            if warn and not confirm(
+                self, "Review Windows 11 compatibility", note, "Continue Anyway", False
+            ):
+                return
         jobs = providers.script_jobs(p, store.SCRIPTS, True)
         commands = self.setup_commands()
         override = self.override

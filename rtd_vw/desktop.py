@@ -6,6 +6,8 @@ import subprocess
 import sys
 import time
 import traceback
+import xml.etree.ElementTree as ET
+from contextlib import closing
 from pathlib import Path
 
 import libvirt
@@ -18,6 +20,7 @@ from . import (
     inventory,
     media,
     presets,
+    processors,
     profile,
     resources,
     rtd,
@@ -780,13 +783,14 @@ class Window(Navigation, Gtk.Window):
             "" if preferred else "/",
         )
         # Read RTD-Setup metadata once per host per minute, not every UI tick.
-        stamp, metadata = self.rtd_cache.get(uri, (0, {}))
+        stamp, metadata, physical = self.rtd_cache.get(uri, (0, {}, {}))
         if time.monotonic() - stamp > 60 or not stamp:
             try:
-                metadata = rtd.templates(uri)
+                metadata, physical = rtd.snapshot(uri)
             except (OSError, ValueError, subprocess.SubprocessError):
                 pass
-            self.rtd_cache[uri] = (time.monotonic(), metadata)
+            self.rtd_cache[uri] = (time.monotonic(), metadata, physical)
+        data["processor"] = data.get("processor", {}) | physical
         for vm in data["vms"]:
             if vm["name"] in metadata:
                 item = metadata[vm["name"]]
@@ -895,7 +899,12 @@ class Window(Navigation, Gtk.Window):
                     self.host_label(h),
                     uri,
                     h in self.offline,
-                    (data["memory"], data["cpus"], data.get("disk_path"))
+                    (
+                        data["memory"],
+                        data["cpus"],
+                        data.get("disk_path"),
+                        data.get("processor", {}).get("brand"),
+                    )
                     if isinstance(data := self.info.get(h), dict)
                     else str(data),
                 )
@@ -976,6 +985,18 @@ class Window(Navigation, Gtk.Window):
                     monitor.panel(data["cpus"]),
                 )
                 if host:
+                    processor = data.get("processor", {})
+                    if processor.get("brand") or processor.get("model"):
+                        pack(
+                            item,
+                            spread(
+                                detail(processor.get("brand") or processor["model"]),
+                                button(
+                                    "Processor Compatibility…",
+                                    lambda h=h: self.host_processors(h),
+                                ),
+                            ),
+                        )
                     more = menu_button(
                         "Host Options",
                         "view-more-symbolic",
@@ -1118,6 +1139,59 @@ class Window(Navigation, Gtk.Window):
 
     def show_highlight(self):
         self.logs(self.highlight.task_id)
+
+    def host_processors(self, h):
+        info = self.info.get(h)
+        if isinstance(info, dict):
+            document(
+                self,
+                "Processor Compatibility · " + self.host_label(h),
+                processors.report(info.get("processor", {})),
+            )
+
+    def compare_processors(self, pair):
+        h, uid = pair
+        vm = self.vm(*pair)
+        if not vm:
+            return self.error("Reconnect the source host first.")
+        candidates = {
+            f"{self.host_label(key)} · {key}": key
+            for key, info in self.info.items()
+            if isinstance(info, dict)
+            and key not in self.offline
+            and self.hosts[key] != self.hosts[h]
+        }
+        dest = None
+        if candidates:
+            answer = form(
+                self,
+                "Processor Compatibility · " + vm["name"],
+                [("Compare with", ["Current host only", *candidates])],
+                "Check",
+            )
+            if not answer:
+                return
+            dest = candidates.get(answer[0])
+        source = self.hosts[h]
+        destination = self.hosts[dest] if dest else None
+        title = self.host_label(h) + (" → " + self.host_label(dest) if dest else "")
+        progress = "Checking processor compatibility · " + title
+        self.notify(progress)
+
+        def done(report):
+            if self.hosts.get(h) != source or (
+                dest and self.hosts.get(dest) != destination
+            ):
+                return self.error(
+                    "Connection changed. Run the compatibility check again."
+                )
+            if self.notice_text == progress:
+                self.notice.hide()
+            document(self, "Processor Compatibility · " + title, report)
+
+        self.async_call(
+            lambda: processors.compatibility(source, vm["name"], uid, destination), done
+        )
 
     def show_host(self, h):
         self.host_view = h
@@ -1273,6 +1347,35 @@ class Window(Navigation, Gtk.Window):
                 for p in self.info[h]["pools"]
                 if resources.disk_pool(p) and p.get("directory")
             }
+
+            uri = self.hosts[h]
+            cpu = self.info[h].get("processor", {})
+
+            def review_clone(proceed, size=None):
+                if not vm.get("processor", {}).get("windows11"):
+                    return proceed()
+
+                def reviewed(result):
+                    if self.hosts.get(h) != uri or not services.permitted(
+                        self.vm(*pair), op
+                    ):
+                        return self.error(
+                            "Connection or machine changed. Refresh and retry."
+                        )
+                    note, warn = result
+                    if not warn or confirm(
+                        self,
+                        "Review Windows 11 compatibility",
+                        note,
+                        "Continue Anyway",
+                        False,
+                    ):
+                        proceed()
+
+                self.async_call(
+                    lambda: services.clone_review(uri, n, uid, size, cpu), reviewed
+                )
+
             if op == "template-copy":
                 if not pools:
                     return message(
@@ -1301,7 +1404,7 @@ class Window(Navigation, Gtk.Window):
                         return message(
                             self, "That template already exists on this host."
                         )
-                    run((new, pools[result[1]]))
+                    review_clone(lambda: run((new, pools[result[1]])))
                 return
             locations = sorted(
                 ["Same as source", *pools],
@@ -1334,8 +1437,8 @@ class Window(Navigation, Gtk.Window):
                 "Deploy" if template else "Clone",
                 required_choice=1,
             )
-            if result:
-                services.clone_name(result[0])
+
+            def confirm_clone():
                 if not confirm(
                     self,
                     "Keep the source accounts and passwords?",
@@ -1363,19 +1466,31 @@ class Window(Navigation, Gtk.Window):
                         pools.get(result[3]),
                     )
                 )
+
+            if result:
+                services.clone_name(result[0])
+                review_clone(confirm_clone, sizes.get(result[2]))
         elif op in ("restore", "delete-snapshot", "settings"):
+            uri = self.hosts[h]
 
             def details():
-                xml, snaps = services.details(self.hosts[h], n, uid)
-                backup = store.get("backup:" + h + uid) if op == "settings" else None
-                return xml, snaps, backup
+                if op != "settings":
+                    xml, snaps = services.details(uri, n, uid)
+                    return xml, snaps, None, {}
+                with closing(transport.connect(uri)) as conn:
+                    dom = services.domain(conn, n, uid, "settings")
+                    xml = dom.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE)
+                    cpu = processors.host_details(conn, uri, ET.fromstring(xml))
+                return xml, [], store.get("backup:" + h + uid), cpu
 
             def loaded(data):
-                xml, snaps, backup = data
+                if self.hosts.get(h) != uri or not self.vm(*pair):
+                    return self.error("Connection changed. Refresh and retry.")
+                xml, snaps, backup, cpu = data
                 if op == "settings":
                     from .hardware import Hardware
 
-                    value = Hardware(self, xml, backup).edit()
+                    value = Hardware(self, xml, backup, cpu).edit()
                     if value and message(
                         self, f"Apply hardware changes to {h} / {n}?", True
                     ):

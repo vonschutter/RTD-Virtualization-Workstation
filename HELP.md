@@ -145,30 +145,6 @@ The original alias remains the internal identifier for saved profiles. If you al
 
 **For a one-off change:** Edit Account & Setup in the assistant. Choose **Set Password** with a different credential name to avoid replacing a shared password.
 
-## Change the theme or fit a small screen
-
-Open **☰ → Preferences → Appearance → Theme**. Select a theme to preview it immediately. Choose **Save** to use it on future launches or **Cancel** to restore the previous look. Your host and guest desktops keep their own settings.
-
-### Compare the four themes
-
-- **System** follows the desktop’s GTK theme. The example uses Yaru, so your colors and controls may look different.
-- **Light** and **Dark** request light or dark controls from GTK. The examples use Adwaita. If your desktop theme offers only one variant, these choices may look alike.
-- **Windows Classic (Compact)** uses a shorter blue title bar, square buttons and tighter rows without reducing the font size. It uses GTK’s built-in Adwaita and needs no additional theme package or GNOME session.
-
-![System and Light above Dark and Windows Classic (Compact), all showing the same sample inventory](docs/theme-comparison.png)
-
-Compare the bottom of each panel. At the same window and font size, the compact layout shows two recent machines where the others show only the **Recent Machines** heading.
-
-### Read the compact dashboard
-
-![Windows Classic overview with two hosts, resource graphs and four recent machines](docs/compact-classic.png)
-
-The left pane groups favorites, hosts and templates. The graphs on the right show CPU, memory and disk use for **Local Computer** and **Lab Server**. Below them, each recent machine lists its host, assigned CPUs and memory, and power state. For example, **Build Agent** is running on **Lab Server** with 4 vCPUs and 4 GiB of memory.
-
-### Make more room for the guest
-
-In a VM view, Classic puts the machine name, host and state on one line. In any theme, press **F9** to hide the inventory, **F8** to hide Activity if open and **F11** for full screen. Release guest input with **Ctrl+Alt** first.
-
 ## Choose or download an ISO
 
 ### Use the host's ISO store
@@ -257,6 +233,37 @@ This walkthrough creates a regular Ubuntu Server guest. Use a disposable machine
 4. Confirm the displayed filename. The custom file replaces the built-in answer, account defaults and setup jobs. The account page is skipped. Changing OS, version or mode clears the selection. **Use Built-in** restores normal setup.
 5. Review the target hardware and confirm trust only if you recognize the answer. The custom content is not exported to YAML. Protect the original and any staged installer media.
 6. Follow Activity and the console. Fedora, SUSE and Windows automation is experimental. Custom Windows answers must install a compatible VirtIO serial driver and QEMU guest agent.
+
+## Check processor compatibility
+
+### Why does Windows Update reject my processor?
+
+1. Select the **host** in the sidebar and choose **Processor Compatibility…** below its resource graphs. The first line is the physical processor name reported by Linux. The KVM host model is the virtual model libvirt can expose. These names can differ.
+2. Select the **VM → Overview → Processor Compatibility…**. If prompted, leave **Compare with** on **Current host only** and choose **Check**. The report works while the VM is running. It shows the running CPU and any different next-boot configuration.
+3. Check the Windows 11 section for the host family, CPU instructions, vCPU count, memory, first disk, TPM 2.0 and Secure Boot capability. Confirm that the first disk is the Windows disk. A configured device is not proof that Windows is using it. In Windows, run **msinfo32** for the processor, BIOS mode and Secure Boot state, and **tpm.msc** for the TPM version.
+4. If the physical processor is too old, adding cores or changing the virtual model cannot make it supported. For example, a fourth-generation Intel Core remains outside the listed families even with host passthrough. Compare a newer host instead. If only guest features are missing, check the selected CPU model and any disabled instructions.
+
+This is a preliminary x64 check, not a guarantee of an upgrade. It recognizes common Intel Core and AMD Ryzen families, not every processor. Check unknown models and other releases against [Microsoft’s VM requirements](https://learn.microsoft.com/en-us/windows/whats-new/windows-11-requirements#virtual-machine-support) and the Windows 11 25H2 lists for [Intel](https://learn.microsoft.com/en-us/windows-hardware/design/minimum/supported/windows-11-25h2-supported-intel-processors) and [AMD](https://learn.microsoft.com/en-us/windows-hardware/design/minimum/supported/windows-11-25h2-supported-amd-processors).
+
+### Compare two hosts before a move
+
+1. Connect both hosts. On the machine's **Overview**, choose **Processor Compatibility…**, choose the destination under **Compare with**, then **Check**. Nothing is copied, shut down or migrated.
+2. Look for an architecture or CPU mismatch, host-dependent features and models usable on both hosts. A shared model is a candidate, not proof that it exposes all the instructions needed by this guest. A running VM may show a resolved CPU different from its saved definition. Recheck after shutdown before a cold move.
+3. Do not live migrate between Intel and AMD or dissimilar passthrough hosts. Test an isolated, powered-off copy first. Check storage, networks, firmware, TPM state and passthrough devices separately. For encrypted Windows systems, have the recovery key available before changing hardware.
+
+### Change CPU mode and layout
+
+1. Shut down the VM or template. Select **Overview → Settings → Processors and memory**. Use **Host CPU & Features…** to see CPU flags and usable models.
+
+![A stopped Windows VM showing the host processor warning and CPU controls](docs/cpu-settings.png)
+
+2. Choose **CPU Model & Topology…**. **Host passthrough** is the default for a machine staying on one host. **Host model** lets libvirt choose a close match at boot. **Custom model** selects a named CPU reported usable on this host, without silently falling back to another model. **Maximum** requests the hypervisor's maximum available features, not a portable baseline.
+3. Set sockets, cores per socket and threads per core. For four vCPUs, try **1 × 4 × 1**. The product is the new allocation. Complex layouts such as NUMA, CPU pinning and hotplug require **Advanced XML**. Changing the allocation later preserves sockets and threads, so the new total must divide evenly by their product.
+4. Choose **Update Draft**, review the changes, then **Apply** and confirm. Restart and check the guest. **Cancel** or **Discard edits** abandons an unapplied draft. After applying, use **Load backup** when available to restore the previous definition.
+
+![Choosing a custom CPU model and four cores in the processor editor](docs/cpu-editor.png)
+
+For new VMs and templates, open **Resources → Advanced Hardware**. Set cores under **Resources** and CPU mode, sockets and threads under **Advanced Hardware**. For Windows 11, review warnings before creating a VM, building a template or cloning a recognized Windows 11 source. **Continue Anyway** does not bypass Windows checks.
 
 ## Size and add hardware
 
@@ -553,3 +560,27 @@ Use `rtd-vw` with the Debian package. From a checkout replace it with `./rtd-wor
 6. Inspect recent work: `rtd-vw task list` and `rtd-vw task logs 1`
 7. Clone a stopped compatible Linux template: `rtd-vw vm clone Template_Ubuntu_Server --name lab-01 --guest-identity`. Choose exactly one of `--guest-identity`, `--sysprep` or `--keep-identity`. The last option preserves duplicate identities. Follow the returned task ID until completion.
 8. Display the available operations and flags: `rtd-vw --help` or `rtd-vw vm clone --help`
+
+## Change the theme or fit a small screen
+
+Open **☰ → Preferences → Appearance → Theme**. Select a theme to preview it immediately. Choose **Save** to use it on future launches or **Cancel** to restore the previous look. Your host and guest desktops keep their own settings.
+
+### Compare the four themes
+
+- **System** follows the desktop’s GTK theme. The example uses Yaru, so your colors and controls may look different.
+- **Light** and **Dark** request light or dark controls from GTK. The examples use Adwaita. If your desktop theme offers only one variant, these choices may look alike.
+- **Windows Classic (Compact)** uses a shorter blue title bar, square buttons and tighter rows without reducing the font size. It uses GTK’s built-in Adwaita and needs no additional theme package or GNOME session.
+
+![System and Light above Dark and Windows Classic (Compact), all showing the same sample inventory](docs/theme-comparison.png)
+
+Compare the bottom of each panel. At the same window and font size, the compact layout shows two recent machines where the others show only the **Recent Machines** heading.
+
+### Read the compact dashboard
+
+![Windows Classic overview with two hosts, resource graphs and four recent machines](docs/compact-classic.png)
+
+The left pane groups favorites, hosts and templates. The graphs on the right show CPU, memory and disk use for **Local Computer** and **Lab Server**. Below them, each recent machine lists its host, assigned CPUs and memory, and power state. For example, **Build Agent** is running on **Lab Server** with 4 vCPUs and 4 GiB of memory.
+
+### Make more room for the guest
+
+In a VM view, Classic puts the machine name, host and state on one line. In any theme, press **F9** to hide the inventory, **F8** to hide Activity if open and **F11** for full screen. Release guest input with **Ctrl+Alt** first.

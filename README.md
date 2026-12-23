@@ -8,23 +8,6 @@ Experimental native Linux manager for local and SSH-connected KVM/QEMU. The GTK 
 
 For development, see the [semantic index and code map](SEMANTIC_INDEX.md) to find implementation entry points by behavior.
 
-## Compare themes
-
-Open **☰ → Preferences → Appearance → Theme** to preview a theme. Choose **Save** to keep it or **Cancel** to restore the previous look. This changes Workstation only, not the guest desktop.
-
-![The same Workstation overview in System, Light, Dark and Windows Classic (Compact), with two recent VMs visible in the compact layout](docs/theme-comparison.png)
-
-**System** follows your desktop’s GTK theme (Yaru here). **Light** and **Dark** request the corresponding GTK variant (Adwaita shown). **Windows Classic (Compact)** uses a shorter blue title bar, square buttons and tighter rows. At the same font size and window dimensions, the compact view shows two machines under **Recent Machines** where the other three views reach only the heading.
-
-<details>
-<summary>See the full Windows Classic (Compact) dashboard</summary>
-
-![Windows Classic overview showing the inventory, resource graphs for Local Computer and Lab Server, and four recent machines](docs/compact-classic.png)
-
-The left pane groups favorites, hosts and templates. On the right, each host has CPU, memory and disk graphs. The recent machines list shows which host each VM belongs to, its assigned CPUs and memory, and whether it is running or stopped. No extra desktop theme is required.
-
-</details>
-
 ## Workstation Help
 
 Open **☰ → Help** or press **F1** outside a guest display or terminal. The [illustrated user guide](HELP.md) works offline and stays open alongside the workstation. Press **Ctrl+F** to search across topics, then select a result. Click a screenshot to inspect it at full size. **Escape** clears the search or closes the guide.
@@ -123,6 +106,8 @@ New drafts use available RTD account settings and one local SSH public key by de
 
 ![Overview with per-host resource graphs and recent machines](docs/desktop.png)
 
+Choose **Processor Compatibility…** on a host or VM overview to [check Windows 11 requirements and compare connected hosts](HELP.md#check-processor-compatibility) without migrating. For a stopped machine, **Settings → Processors and memory → [CPU Model & Topology](docs/cpu-editor.png)** edits the virtual processor. The Windows check is preliminary; changing a virtual model cannot qualify an unsupported physical CPU.
+
 1. Open **☰ → Preferences**. In [Auto Install](docs/preferences.png), set the guest username, password, language, keyboard and time zone. **Keys & Commands** accepts one SSH public key per line, plus separate Bash and PowerShell commands. These defaults apply to new drafts on every host. Profiles keep their own values. New passwords live in the desktop keyring; leave the password fields blank to keep an existing credential. No shared password, keys or commands ship with the application. Do not put secrets in command text.
 2. Open **☰ → [Template Manager](docs/templates.png)**. Choose **Servers** or **Desktops (VDI)**, select a preset and click **Create Template**. For interactive ISO setup with full hardware controls, choose **Custom Template** instead. Names follow the RTD pattern, such as `Template_Ubuntu_Server_LAMP`. VDI presets use the [graphical installer](HELP.md#graphical-desktop-installation) where supported, including Debian GTK with Preseed. The [assistant](docs/new-machine.png) checks the selected host’s ISO store, rechecks the digest, and downloads missing official media. Use **Media Manager** to browse, add or download an ISO. For licensed Windows, RHEL or SLES media supply a target path or HTTPS URL and SHA-256. See [unattended installation prerequisites](HELP.md#prepare-for-an-unattended-installation) for license confirmation, Windows edition selection and guest drivers.
 3. In [Resources](docs/resources.png), choose a size or enter your own values. **Add Hardware** adds disks, network adapters, sound, random number generation, a watchdog or a SCSI controller. SPICE already includes a sound card. Configure the five presets under [Preferences → T-Shirt Sizes](docs/sizes.png).
@@ -178,7 +163,10 @@ Use the installed command or replace `rtd-vw` with `./rtd-workstation` from sour
 rtd-vw host list --json
 rtd-vw host add lab qemu+ssh://user@kvm.example.org:2222/system
 rtd-vw host test --host lab
+rtd-vw host cpu --host lab
 rtd-vw vm list --host lab
+# Substitute an existing guest name. Omit --destination to inspect the source only.
+rtd-vw vm compatibility my-vm --host lab --destination local
 rtd-vw iso download ubuntu --version 24.04 --host lab
 rtd-vw iso list --host lab
 rtd-vw profile validate examples/ubuntu-dev.yaml
@@ -197,5 +185,22 @@ rtd-vw vm clone ubuntu-dev-01 --name ubuntu-dev-02 --guest-identity
 ```
 
 The example targets **local**, not lab. Provision its keyring reference first. Add `--trust-scripts` only after review. Asynchronous submission returns a task ID, not installation success. Use `--json` for structured results. Exit codes: 0 success/accepted, 1 operation failed, 2 usage or validation error.
+
+## Compare themes
+
+Open **☰ → Preferences → Appearance → Theme** to preview a theme. Choose **Save** to keep it or **Cancel** to restore the previous look. This changes Workstation only, not the guest desktop.
+
+![The same Workstation overview in System, Light, Dark and Windows Classic (Compact), with two recent VMs visible in the compact layout](docs/theme-comparison.png)
+
+**System** follows your desktop’s GTK theme (Yaru here). **Light** and **Dark** request the corresponding GTK variant (Adwaita shown). **Windows Classic (Compact)** uses a shorter blue title bar, square buttons and tighter rows. At the same font size and window dimensions, the compact view shows two machines under **Recent Machines** where the other three views reach only the heading.
+
+<details>
+<summary>See the full Windows Classic (Compact) dashboard</summary>
+
+![Windows Classic overview showing the inventory, resource graphs for Local Computer and Lab Server, and four recent machines](docs/compact-classic.png)
+
+The left pane groups favorites, hosts and templates. On the right, each host has CPU, memory and disk graphs. The recent machines list shows which host each VM belongs to, its assigned CPUs and memory, and whether it is running or stopped. No extra desktop theme is required.
+
+</details>
 
 [Architecture](ARCHITECTURE.md) · [Requirements](REQUIREMENTS.md) · [RTD mapping](RTD_INTEGRATION.md) · [Configuration](CONFIGURATION_SCHEMA.md)

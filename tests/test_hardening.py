@@ -92,6 +92,47 @@ def test_schema_upgrade_and_read_only_queries(history):
         assert c.total_changes == 0
 
 
+@pytest.mark.parametrize("has_clone_source", [False, True])
+def test_v1_history_allows_vm_start_after_upgrade(
+    history, monkeypatch, has_clone_source
+):
+    store.ROOT.mkdir()
+    with sqlite3.connect(store.ROOT / "history.db") as c:
+        c.executescript("""
+            create table hosts(name text primary key,uri text);
+            insert into hosts values('local','qemu:///system');
+            create table deployments(task integer primary key,vm_uuid text not null);
+            create table tasks(id integer primary key,started real,updated real,host text,
+                label text,state text,detail text,job text,uri text,
+                cursor integer not null default 0,latest text not null default '');
+            insert into tasks(id,state,detail,uri,cursor,latest)
+                values(1,'running','journal','qemu:///system',42,'last event');
+            insert into deployments values(1,'old-guest');
+            pragma user_version=1;
+        """)
+        if has_clone_source:
+            c.execute("alter table tasks add column clone_source text")
+            c.execute("update tasks set clone_source='old-source'")
+
+    conn = Mock()
+    guest = conn.lookupByUUIDString.return_value
+    guest.name.return_value = "windows11"
+    guest.UUIDString.return_value = "guest-id"
+    guest.info.return_value = (libvirt.VIR_DOMAIN_SHUTOFF, 0, 0, 0, 0)
+    guest.XMLDesc.return_value = "<domain/>"
+    monkeypatch.setattr(transport, "connect", lambda _: conn)
+    services.action("local", "windows11", "start", uuid="guest-id")
+    guest.create.assert_called_once_with()
+    new, old = store.tasks()
+    assert new["state"] == "completed" and new["clone_source"] is None
+    assert old["cursor"] == 42 and old["latest"] == "last event"
+    assert old["detail"] == "journal" and old["vm_uuid"] == "old-guest"
+    assert store.copying("qemu:///system", "old-source") is has_clone_source
+    with store.db() as c:
+        assert c.execute("pragma user_version").fetchone()[0] == store.SCHEMA_VERSION
+        assert c.total_changes == 0
+
+
 def test_incremental_journal_batch_and_no_duplicate_writes(history, monkeypatch):
     jobs = ["a" * 32, "b" * 32]
     tasks = [store.start("local", "Test", j) for j in jobs]

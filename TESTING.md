@@ -77,6 +77,12 @@ Ubuntu 26.04, Python 3.14, libvirt 12, virt-install 5.1, KVM. Fresh HOME and XDG
 - Full clone of a stopped guest: separate QCOW2 path, UUID and MAC. Applied XML changes. Ran isolated guest-agent customization via SSH. Rebooted clone and source; compared hostnames, machine IDs and SSH public host key digests. All three differed.
 - Debian 13 netinst: validated signed manifest and cached digest, injected Preseed, waited for reboot and QGA, then confirmed Debian 13, installer marker, configured account and active SSH service.
 
+## Processor checks
+
+- [Processor tests](tests/test_processors.py) cover constrained CPU models, topology, Windows warnings, migration comparisons and CLI reports. [GTK tests](tests/test_desktop.py) exercise draft edits, changing hosts, and cancelling Windows template creation or deployment before submission.
+- In an isolated libvirt session, started a diskless Q35 KVM guest with host passthrough, host model, custom EPYC-Rome and maximum. Verified four vCPUs (1 socket × 2 cores × 2 threads) in live XML, expanded the custom model and compared it on the same host. Destroyed each transient guest and confirmed empty inventory.
+- Compared a running Windows 11 VM on an Intel Haswell host with an AMD Ryzen host using read-only queries. Confirmed the old-family warning and cross-vendor migration warning. This did not test a Windows upgrade or move the VM.
+
 ## Remaining verification
 
 Do not extrapolate loopback SSH to a separate production server. System-daemon installation, real desktop keyring interaction, LDAP/polkit restrictions, Windows and SUSE media, Fedora DVD, Ansible Pull, offline sysprep, firmware/TPM, cancellation under real network failure, independent hosts, live migration and clean OS package installation have not been qualified. For new tests create a new unprivileged session with isolated HOME, XDG_RUNTIME_DIR, XDG_CONFIG_HOME, XDG_CACHE_HOME, XDG_DATA_HOME and XDG_STATE_HOME. Ensure the private socket exists and inventory is empty before creating a pool. Use fresh keys and passwords. Never point destructive tests at qemu:///system on a shared workstation.

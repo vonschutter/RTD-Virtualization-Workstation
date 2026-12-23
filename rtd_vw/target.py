@@ -736,9 +736,11 @@ def upload(conn, pool, path, name):
 TEMPLATE_NS = "urn:rtd:workstation:template:1"
 
 
-def template_metadata(dom, role, distribution, stage):
+def template_metadata(dom, role, distribution, stage, version=None):
     """Keep the lifecycle state out of the title displayed by virt-manager."""
     marker = ET.Element("template", role=role, distribution=distribution, stage=stage)
+    if version:
+        marker.set("version", version)
     dom.setMetadata(
         libvirt.VIR_DOMAIN_METADATA_ELEMENT,
         ET.tostring(marker, encoding="unicode"),
@@ -777,6 +779,43 @@ def create_template_disks(pool, disks, fmt, created):
         created.append(pool.createXML(ET.tostring(xml, encoding="unicode"), 0))
 
 
+def cpu_options(conn, arch="x86_64", machine=None, virt_type="kvm"):
+    """Read QEMU's usable choices, not the global list of known CPU names."""
+    xml = ET.fromstring(conn.getDomainCapabilities(None, arch, machine, virt_type))
+    modes = {
+        node.get("name"): node for node in xml.findall("cpu/mode[@supported='yes']")
+    }
+    custom = modes.get("custom")
+    models = (
+        sorted(
+            {
+                node.text
+                for node in custom.findall("model[@usable='yes']")
+                if node.text
+                and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,95}", node.text)
+            }
+        )
+        if custom is not None
+        else []
+    )
+    vcpu = xml.find("vcpu")
+    return dict(
+        models=models,
+        modes=sorted(modes),
+        host_model=xml.findtext("cpu/mode[@name='host-model']/model"),
+        max_vcpus=int(vcpu.get("max", 0)) if vcpu is not None else 0,
+    )
+
+
+def cpu_argument(p):
+    if p["cpu"] != "custom":
+        return p["cpu"]
+    model = p.get("cpu_model", "")
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,95}", model):
+        raise ValueError("Invalid custom CPU model")
+    return "mode=custom,model=" + model + ",model.fallback=forbid,match=exact"
+
+
 def command(p, iso, seed=None, pw=None):
     disks = iter(template_disks(p))
 
@@ -811,7 +850,7 @@ def command(p, iso, seed=None, pw=None):
         "--memory",
         str(p["memory_mib"]),
         "--cpu",
-        p["cpu"],
+        cpu_argument(p),
         "--vcpus",
         "sockets={sockets},cores={cores},threads={threads}".format(**p),
         "--disk",
@@ -1327,6 +1366,16 @@ def deploy(p, root, report):
         ) from exc
     if not os.access("/dev/kvm", os.R_OK | os.W_OK) and p["uri"] == "qemu:///session":
         raise ValueError("KVM unavailable to session user")
+    if p.get("cpu") == "custom":
+        cpu_argument(p)
+        choices = cpu_options(conn)
+        if p["cpu_model"] not in choices["models"]:
+            raise ValueError("Custom CPU model is not usable on the selected KVM host")
+        if (
+            choices["max_vcpus"]
+            and p["sockets"] * p["cores"] * p["threads"] > choices["max_vcpus"]
+        ):
+            raise ValueError("CPU topology exceeds the host machine limit")
     if p["name"] in [d.name() for d in conn.listAllDomains()]:
         raise ValueError("Domain already exists")
     pool = conn.storagePoolLookupByName(p["pool"])
@@ -1418,6 +1467,7 @@ def deploy(p, root, report):
                 p["template_role"],
                 p["distribution"],
                 "manual" if manual else "building",
+                p["version"],
             )
         if disks or p.get("description"):
             dom.setMetadata(
@@ -1481,7 +1531,9 @@ def deploy(p, root, report):
             raise RuntimeError(
                 "Template did not shut down. Check its console before cloning."
             )
-        template_metadata(dom, p["template_role"], p["distribution"], "ready")
+        template_metadata(
+            dom, p["template_role"], p["distribution"], "ready", p["version"]
+        )
     return dom
 
 

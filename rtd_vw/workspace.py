@@ -2,7 +2,7 @@
 
 import time
 
-from . import console, services, store
+from . import console, processors, services, store
 from .metrics import Usage
 from .navigation import ACTIONS
 from .widgets import (
@@ -56,6 +56,10 @@ class VMWorkspace(Gtk.Box):
         self.heading = label(self.name_, "page-title")
         self.summary = label()
         self.perf = label()
+        self.cpu_summary = detail("")
+        self.cpu_check = button(
+            "Processor Compatibility…", lambda: self.owner.compare_processors(self.pair)
+        )
         self.chart = Usage()
         self.settings = button(
             "Settings",
@@ -90,7 +94,12 @@ class VMWorkspace(Gtk.Box):
                     self.summary,
                     detail(self.owner.host_label(self.host) + "   ·   " + self.uuid),
                 ),
-                card(label("Processor Usage", "heading"), self.chart, self.perf),
+                card(
+                    spread(label("Processor Usage", "heading"), self.cpu_check),
+                    self.cpu_summary,
+                    self.chart,
+                    self.perf,
+                ),
                 card(label("Notes", "heading"), note),
             )
         )
@@ -111,6 +120,12 @@ class VMWorkspace(Gtk.Box):
             self.owner.describe(vm, self.host)
             if vm
             else "Machine unavailable. Reconnect or refresh this host."
+        )
+        self.cpu_check.set_sensitive(bool(vm))
+        self.cpu_summary.set_text(
+            processors.guest_summary(vm["processor"])
+            if vm and vm.get("processor")
+            else ""
         )
         self.chart.sample(vm)
         self.perf.set_text(self.owner.stats(vm) if vm else "Unavailable")
