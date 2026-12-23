@@ -147,12 +147,27 @@ The original alias remains the internal identifier for saved profiles. If you al
 
 ## Change the theme or fit a small screen
 
-1. Open **☰ → Preferences → Appearance** and choose **Theme**. The change previews immediately. **System**, **Light** and **Dark** use the desktop’s GTK styling.
-2. Select **Windows Classic (Compact)** for a blue title bar, square controls and tighter inventory and activity rows. The VM name, host and state share one line. The theme uses GTK’s built-in Adwaita as its base and needs no additional theme package or GNOME session.
-3. Choose **Save** to use the theme on future launches. **Cancel** or closing Preferences restores your previous theme. The setting affects Workstation only, not the guest desktop, host desktop or font size.
-4. To give a guest more room, use **F9** to hide the inventory, **F8** to hide Activity if open and **F11** for full screen. Release guest input with **Ctrl+Alt** first.
+Open **☰ → Preferences → Appearance → Theme**. Select a theme to preview it immediately. Choose **Save** to use it on future launches or **Cancel** to restore the previous look. Your host and guest desktops keep their own settings.
 
-![Windows Classic compact layout with sample hosts and virtual machines](docs/compact-classic.png)
+### Compare the four themes
+
+- **System** follows the desktop’s GTK theme. The example uses Yaru, so your colors and controls may look different.
+- **Light** and **Dark** request light or dark controls from GTK. The examples use Adwaita. If your desktop theme offers only one variant, these choices may look alike.
+- **Windows Classic (Compact)** uses a shorter blue title bar, square buttons and tighter rows without reducing the font size. It uses GTK’s built-in Adwaita and needs no additional theme package or GNOME session.
+
+![System and Light above Dark and Windows Classic (Compact), all showing the same sample inventory](docs/theme-comparison.png)
+
+Compare the bottom of each panel. At the same window and font size, the compact layout shows two recent machines where the others show only the **Recent Machines** heading.
+
+### Read the compact dashboard
+
+![Windows Classic overview with two hosts, resource graphs and four recent machines](docs/compact-classic.png)
+
+The left pane groups favorites, hosts and templates. The graphs on the right show CPU, memory and disk use for **Local Computer** and **Lab Server**. Below them, each recent machine lists its host, assigned CPUs and memory, and power state. For example, **Build Agent** is running on **Lab Server** with 4 vCPUs and 4 GiB of memory.
+
+### Make more room for the guest
+
+In a VM view, Classic puts the machine name, host and state on one line. In any theme, press **F9** to hide the inventory, **F8** to hide Activity if open and **F11** for full screen. Release guest input with **Ctrl+Alt** first.
 
 ## Choose or download an ISO
 

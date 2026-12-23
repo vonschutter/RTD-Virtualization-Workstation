@@ -12,7 +12,7 @@ Installer tests use temporary `DESTDIR` trees for current and legacy removal, st
 
 ## Compact appearance
 
-The GTK appearance tests preview and cancel the classic theme, save it, reopen with the saved choice, check new and existing machine pages and restore the desktop theme. The [compact screenshot](docs/compact-classic.png) uses a simulated inventory and counters. On this workstation the sample header went from 47 to 34 pixels and inventory rows from 34 to 24 pixels with the desktop font unchanged. Exact sizes depend on the GTK font and display settings.
+The GTK appearance tests preview and cancel the classic theme, save it, reopen with the saved choice, check new and existing machine pages and restore the desktop theme. The [compact screenshot](docs/compact-classic.png) and [theme comparison](docs/theme-comparison.png) use a simulated inventory and counters. Each comparison panel shows the top 1024 × 555 pixels of a native GTK dashboard using the same sample data and font. System shows Yaru; Light and Dark use Adwaita. On this workstation the sample header went from 47 to 34 pixels and inventory rows from 34 to 24 pixels with the desktop font unchanged. Exact sizes depend on the GTK font and display settings.
 
 ## Review regression checks
 

@@ -8,7 +8,22 @@ Experimental native Linux manager for local and SSH-connected KVM/QEMU. The GTK 
 
 For development, see the [semantic index and code map](SEMANTIC_INDEX.md) to find implementation entry points by behavior.
 
-For a denser layout on small screens, try **☰ → Preferences → Appearance → Theme → Windows Classic (Compact)**. It works without installing a desktop theme. [Preview the compact layout](docs/compact-classic.png).
+## Compare themes
+
+Open **☰ → Preferences → Appearance → Theme** to preview a theme. Choose **Save** to keep it or **Cancel** to restore the previous look. This changes Workstation only, not the guest desktop.
+
+![The same Workstation overview in System, Light, Dark and Windows Classic (Compact), with two recent VMs visible in the compact layout](docs/theme-comparison.png)
+
+**System** follows your desktop’s GTK theme (Yaru here). **Light** and **Dark** request the corresponding GTK variant (Adwaita shown). **Windows Classic (Compact)** uses a shorter blue title bar, square buttons and tighter rows. At the same font size and window dimensions, the compact view shows two machines under **Recent Machines** where the other three views reach only the heading.
+
+<details>
+<summary>See the full Windows Classic (Compact) dashboard</summary>
+
+![Windows Classic overview showing the inventory, resource graphs for Local Computer and Lab Server, and four recent machines](docs/compact-classic.png)
+
+The left pane groups favorites, hosts and templates. On the right, each host has CPU, memory and disk graphs. The recent machines list shows which host each VM belongs to, its assigned CPUs and memory, and whether it is running or stopped. No extra desktop theme is required.
+
+</details>
 
 ## Workstation Help
 
