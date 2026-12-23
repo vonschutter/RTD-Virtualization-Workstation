@@ -35,7 +35,7 @@ Both commands fetch a **moving bootstrap script**. If you need a reproducible in
 From a reviewed copy of this installer, use a full commit ID obtained through a trusted channel to override the default. Only select `--development` to explicitly follow the moving master branch. These options fetch a separate checkout even when used inside a local repository.
 
 ```bash
-bash install.sh --revision 1c7fc242c5b68972c6186d701a10b1413d057001
+bash install.sh --revision 9cd3d98acf974740bb19271921c557786a77b901
 # Or, for development only:
 bash install.sh --development
 ```
