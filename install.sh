@@ -287,7 +287,7 @@ bootstrap() {
     prefix=/opt/rtd-virtualization-workstation
     root=${DESTDIR:-}
     # Advance only after publishing and reviewing a new full commit ID.
-    revision=d3385d1474c789abcc44bf9c90ad2a94df20c7d4
+    revision=1c7fc242c5b68972c6186d701a10b1413d057001
     case ${1:-} in
         --revision)
             if [[ ! ${2:-} =~ ^[0-9a-fA-F]{40}$ ]]; then
