@@ -17,34 +17,13 @@
 #::
 #:: Requires:    bash >= 4.4
 #::
-#:: Notes:      DESTDIR stages files only; no host packages are changed.
+#:: Notes:      Progress uses Zenity, dialog or text. DESTDIR stages files only.
 #::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 #::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 
 
 set -euo pipefail
 umask 022
-# Print phase boundaries, not estimated download times. Keep logged output readable.
-install_progress() {
-    local index=$1 n remaining='' bar='' percent
-    local -a steps=('Check system' 'Install packages' 'Verify runtime' 'Copy workstation' 'Register desktop menu' 'Complete')
-    if [[ -n ${DESTDIR:-} ]]; then
-        steps=('Check staging path' 'Copy workstation' 'Register desktop menu' 'Complete')
-        if (( index >= 3 )); then index=$((index - 2)); fi
-    fi
-    if (( index == 0 )); then
-        printf '\n  RTD Virtualization Workstation  |  Installer\n  --------------------------------------------\n'
-    fi
-    percent=$((100 * index / (${#steps[@]} - 1)))
-    for ((n=0; n<25; n++)); do
-        if (( n * 4 < percent )); then bar+='#'; else bar+='-'; fi
-    done
-    for ((n=index+1; n<${#steps[@]}; n++)); do
-        remaining+="${remaining:+ → }${steps[n]}"
-    done
-    printf '\n  [%s] %3d%%  %s\n' "$bar" "$percent" "${steps[index]}"
-    if [[ -n $remaining ]]; then printf '  Remaining: %s\n' "$remaining"; fi
-}
 
 # Capture at top level: stdin has no source path. Never trust a checkout
 # just because it happens to be in the caller's current working directory.
@@ -132,8 +111,8 @@ refresh_menu() {
 legacy_files() {
     printf '%s\n' .gitignore install.sh rtd-workstation pyproject.toml profile.schema.json rtd-vw.desktop \
         {AGENTS,ARCHITECTURE,CONFIGURATION_SCHEMA,GNOME_UX_PLAN,HELP,IMPLEMENTATION_PLAN,README,REQUIREMENTS,RTD_INTEGRATION,SEMANTIC_INDEX,SUPPORTED_OPERATING_SYSTEMS,TESTING}.md \
-        packaging/{build-deb.sh,prerequisites.sh,ubuntu-cd.asc} tools/{index,semantic_index}.py image/README/1797540654759.png \
-        docs/{account,compact-classic,console,cpu-editor,cpu-settings,debian-graphical,deployment,desktop,edit-connection,help,host-status,install-progress,local-host,machine,media,new-machine,overview,preferences,remote-console,resources,review,sizes,templates,theme-comparison}.png \
+        packaging/{build-deb.sh,prerequisites.sh,progress.sh,ubuntu-cd.asc} tools/{index,semantic_index}.py image/README/1797540654759.png \
+        docs/{account,compact-classic,console,cpu-editor,cpu-settings,debian-graphical,deployment,desktop,edit-connection,help,host-status,install-progress,installer-zenity,local-host,machine,media,new-machine,overview,preferences,remote-console,resources,review,sizes,templates,theme-comparison}.png \
         examples/{debian-lab,interactive,server-template,ubuntu-dev}.yaml tests/test_{console,core,desktop,hardening,index,install,presets,processors,unattended}.py \
         rtd_vw/{__init__,__main__,answers,background,cli,cloning,console,defaults,desktop,hardware,help_viewer,icons,inventory,legacy,media,metrics,navigation,presets,processors,profile,providers,resources,rtd,services,store,target,templates,transport,widgets,wizard,workspace}.py \
         rtd_vw/ssh-strict rtd_vw/workstation.css rtd_vw/classic.css
@@ -352,9 +331,15 @@ bootstrap() {
         exit 1
     fi
 
-    if [[ ${1:-} != --check ]]; then install_progress 0; fi
+    if [[ -z $root ]]; then export PATH=/usr/sbin:/usr/bin:/sbin:/bin; fi
+    if [[ ${1:-} != --check ]]; then
+        # shellcheck source=packaging/progress.sh
+        source ./packaging/progress.sh
+        entry=
+        trap 'finish_progress "$?"; if [[ -n $entry && -f $entry ]]; then unlink "$entry"; fi' EXIT
+        install_progress 0
+    fi
     if [[ -z $root ]]; then
-        export PATH=/usr/sbin:/usr/bin:/sbin:/bin
         # shellcheck source=packaging/prerequisites.sh
         source ./packaging/prerequisites.sh
         ensure_prerequisites "${1:-install}"
@@ -385,7 +370,6 @@ bootstrap() {
     # One XDG desktop entry serves both GNOME and KDE. Leave the packaged
     # desktop template in the installation unchanged.
     entry=$(mktemp "$applications/.rtd-vw.XXXXXX.desktop")
-    trap 'if [[ -f $entry ]]; then unlink "$entry"; fi' EXIT
     sed "s|^Exec=.*|Exec=$prefix/rtd-workstation|" "$app/rtd-vw.desktop" > "$entry"
     if command -v desktop-file-validate >/dev/null; then
         desktop-file-validate "$entry"
@@ -394,5 +378,7 @@ bootstrap() {
     mv -fT -- "$entry" "$applications/rtd-vw.desktop"
     refresh_menu
     install_progress 5
+    stop_viewer
+    trap - EXIT
     printf 'Installed in %s\nMenu entry: %s/rtd-vw.desktop\n' "$app" "$applications"
 }

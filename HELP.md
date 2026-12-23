@@ -26,6 +26,14 @@ Use this guide alongside the workstation. Open **☰ → Help** or press **F1** 
 4. If you prefer to run from the checkout, use `./rtd-workstation` instead. It checks the desktop runtime before opening a window. It does not install missing packages.
 5. To update a checkout installation, close the application, update the checkout, then run the installer again from that checkout. Do not run the installation from inside its destination.
 
+### Follow installation progress
+
+The installer uses Zenity when it can open a desktop window. Otherwise it tries **dialog** in the terminal, then falls back to a text progress bar and a list of remaining steps. No extra software is required for progress reporting.
+
+![Zenity showing two completed steps while RTD verifies the runtime](docs/installer-zenity.png)
+
+The heading shows the current step. Boxes are checked automatically when each step finishes. Keep the terminal open for package prompts and the final installation paths. Closing the progress window does not cancel the installation. If a step fails, the terminal shows the failed step and diagnostic output.
+
 ### Install from a standalone script
 
 Review the downloaded bootstrap before running it. `bash install.sh --help` shows the default pinned commit. Use `bash install.sh --revision FULL_COMMIT_ID` for a different trusted 40-character commit ID. Only `--development` follows the current master branch. A mismatch stops the download workflow before running the downloaded installer. A local checkout without these options still installs the files on disk.

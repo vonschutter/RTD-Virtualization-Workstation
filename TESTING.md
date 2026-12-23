@@ -10,6 +10,8 @@ With system Python dependencies and pytest available, run `python3 -m pytest -q`
 
 Installer tests use temporary `DESTDIR` trees for current and legacy removal, standalone purge, repeat runs and preservation of unrelated files. Mock Debian and RPM tools verify package tracking and dependency refusal without removing host packages.
 
+The progress tests use substitute viewers and a pseudo-terminal to check selection order, checkboxes, percentages, fallback and error propagation. The [Zenity screenshot](docs/installer-zenity.png) shows the native viewer with simulated phase updates. A real terminal gauge was also exercised without installing packages.
+
 ## Compact appearance
 
 The GTK appearance tests preview and cancel the classic theme, save it, reopen with the saved choice, check new and existing machine pages and restore the desktop theme. The [compact screenshot](docs/compact-classic.png) and [theme comparison](docs/theme-comparison.png) use a simulated inventory and counters. Each comparison panel shows the top 1024 × 555 pixels of a native GTK dashboard using the same sample data and font. System shows Yaru; Light and Dark use Adwaita. On this workstation the sample header went from 47 to 34 pixels and inventory rows from 34 to 24 pixels with the desktop font unchanged. Exact sizes depend on the GTK font and display settings.

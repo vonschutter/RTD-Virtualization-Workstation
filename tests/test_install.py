@@ -8,6 +8,118 @@ from pathlib import Path
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def headless_installer(monkeypatch):
+    """Never open progress windows on the developer's desktop."""
+    for key in ("DISPLAY", "WAYLAND_DISPLAY", "SUDO_UID", "SUDO_GID"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("TERM", "dumb")
+
+
+@pytest.mark.parametrize(
+    "frontend", ["zenity", "dialog", "rejected-zenity", "rejected-dialog"]
+)
+def test_installer_progress_frontends(tmp_path, frontend):
+    # Give dialog a terminal even when the installer has no interactive stdin.
+    # Record the viewers' actual stdin, without depending on GTK or curses.
+    installer = Path(__file__).resolve().parents[1] / "install.sh"
+    env = dict(
+        os.environ,
+        PATH=f"{tmp_path}:{os.environ['PATH']}",
+        TERM="xterm",
+        TMPDIR=str(tmp_path),
+        DESTDIR=str(tmp_path / "stage"),
+    )
+    if frontend in ("zenity", "rejected-zenity"):
+        env["WAYLAND_DISPLAY"] = "mock-display"
+    for viewer in ("zenity", "dialog"):
+        path = tmp_path / viewer
+        path.write_text(
+            "#!/bin/bash\n"
+            f'echo "$*" >> "$TMPDIR/{viewer}.args"\n'
+            + (
+                "exit 1\n"
+                if frontend == f"rejected-{viewer}"
+                else f'cat > "$TMPDIR/{viewer}.frames"\n'
+            )
+            + "echo viewer-output\n"
+        )
+        path.chmod(0o755)
+    master, terminal = os.openpty()
+    try:
+        result = subprocess.run(
+            [installer],
+            stdin=subprocess.DEVNULL,
+            stdout=terminal if frontend == "dialog" else subprocess.PIPE,
+            stderr=terminal,
+            env=env,
+            check=True,
+            text=True,
+            timeout=15,
+        )
+    finally:
+        os.close(terminal)
+        os.close(master)
+    viewer = "zenity" if frontend == "zenity" else "dialog"
+    args = (tmp_path / f"{viewer}.args").read_text().splitlines()
+    assert len(args) == 1
+    if result.stdout is not None:
+        assert "viewer-output" not in result.stdout and "Installed in" in result.stdout
+    if frontend == "rejected-dialog":
+        assert "Remaining:" in result.stdout and "100%  Complete" in result.stdout
+        return
+    frames = (tmp_path / f"{viewer}.frames").read_text()
+    if viewer == "zenity":
+        assert "--progress" in args[0] and "--no-cancel" in args[0]
+        assert not (tmp_path / "dialog.args").exists()
+        checked, pending = "☑", "☐"
+    else:
+        assert "--gauge" in args[0] and frames.count("XXX\n") == 8
+        assert (tmp_path / "zenity.args").exists() == (frontend == "rejected-zenity")
+        checked, pending = "[x]", "[ ]"
+    assert re.findall(r"^\d+$", frames, re.MULTILINE) == ["0", "33", "66", "100"]
+    labels = [line for line in frames.splitlines() if "Check staging path" in line]
+    assert [line.count(checked) for line in labels] == [0, 1, 2, 3]
+    assert [line.count(pending) for line in labels] == [3, 2, 1, 0]
+    assert "Installation complete" in labels[-1]
+    assert "Install packages" not in frames
+
+
+def test_closed_progress_window_preserves_failure(tmp_path):
+    viewer = tmp_path / "zenity"
+    viewer.write_text('#!/bin/bash\nread -r line\necho "$line" > "$TMPDIR/first"\n')
+    viewer.chmod(0o755)
+    result = subprocess.run(
+        [
+            "bash",
+            "-euc",
+            """
+        source packaging/progress.sh
+        trap 'finish_progress "$?"' EXIT
+        install_progress 0
+        wait "$progress_pid"
+        install_progress 1
+        exit 37
+        """,
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        env=dict(
+            os.environ,
+            DISPLAY=":mock",
+            PATH=f"{tmp_path}:{os.environ['PATH']}",
+            TMPDIR=str(tmp_path),
+            DESTDIR="",
+        ),
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert "Step 1 of 5" in (tmp_path / "first").read_text()
+    assert result.returncode == 37
+    assert "20%  Install packages" in result.stdout and "100%" not in result.stdout
+    assert "Installation failed during: Install packages" in result.stderr
+
+
 def test_staged_install_and_upgrade(tmp_path):
     checkout = Path(__file__).resolve().parents[1]
     stage = tmp_path / "staging root"

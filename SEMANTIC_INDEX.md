@@ -54,4 +54,5 @@ Each row adds the description on the left to the search context of the linked de
 | Track deployment progress, recover interrupted tasks and show Activity | [Window.poll](rtd_vw/desktop.py) → [JournalPoller.schedule](rtd_vw/store.py) → [read_journals](rtd_vw/transport.py) |
 | Install dependencies for Debian, Fedora and SUSE hosts | [select_packages](packaging/prerequisites.sh) → [ensure_prerequisites](packaging/prerequisites.sh) |
 | Verify the downloaded installer revision before elevation | [bootstrap](install.sh) |
+| Show installation steps in Zenity, dialog or text | [install_progress](packaging/progress.sh) → [progress_frame](packaging/progress.sh) |
 | Uninstall the workstation or purge tracked packages | [remove_workstation](install.sh) → [purge_packages](install.sh) |
