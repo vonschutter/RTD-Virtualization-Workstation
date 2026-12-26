@@ -346,16 +346,12 @@ def test_stream_and_download_clone_current_sources(tmp_path):
     )
     downloaded = tmp_path / "download.sh"
     trusted = git("rev-parse", "HEAD").decode().strip()
-    downloaded.write_text(
-        re.sub(
-            r"(?m)^    revision=[0-9a-f]{40}$",
-            "    revision=" + trusted,
-            (checkout / "install.sh").read_text(),
-        )
-    )
-    # Advance master after the bootstrap was reviewed. Only --development
-    # should pick up the newer content.
-    (mirror / "README.md").write_text("unreviewed development version")
+    shutil.copy2(mirror / "install.sh", downloaded)
+    # Advance master after saving the standalone script. Both the installer
+    # and the files it copies must move together unless --revision is given.
+    (mirror / "README.md").write_text("latest version")
+    with (mirror / "install.sh").open("a") as script:
+        script.write("\n# updated installer\n")
     git(
         "-c",
         "user.name=Installer Test",
@@ -367,24 +363,34 @@ def test_stream_and_download_clone_current_sources(tmp_path):
         "-qam",
         "advance master",
     )
-    for mode in ("pipe", "file", "revision", "development"):
+    latest = git("rev-parse", "HEAD").decode().strip()
+    for mode in ("pipe", "file", "revision", "development", "checkout"):
         stage = tmp_path / mode
         cmd = ["bash"] if mode == "pipe" else ["bash", str(downloaded)]
         if mode == "revision":
             cmd.extend(["--revision", trusted])
         if mode == "development":
-            cmd.append("--development")
-        subprocess.run(
+            cmd = ["bash", str(checkout / "install.sh"), "--development"]
+        if mode == "checkout":
+            cmd = ["bash", str(checkout / "install.sh")]
+        result = subprocess.run(
             cmd,
             input=downloaded.read_bytes() if mode == "pipe" else None,
             cwd=tmp_path,
             env=dict(env, DESTDIR=str(stage)),
+            stdout=subprocess.PIPE,
             check=True,
         )
         assert (stage / "usr/local/share/applications/rtd-vw.desktop").is_file()
-        readme = stage / "opt/rtd-virtualization-workstation/README.md"
-        expected = mirror if mode == "development" else checkout
-        assert readme.read_bytes() == (expected / "README.md").read_bytes()
+        if mode == "checkout":
+            assert b"Downloading RTD" not in result.stdout
+        else:
+            revision = trusted if mode == "revision" else latest
+            assert f"Installing verified checkout: {revision}".encode() in result.stdout
+        app = stage / "opt/rtd-virtualization-workstation"
+        expected = checkout if mode in ("revision", "checkout") else mirror
+        for name in ("README.md", "install.sh"):
+            assert (app / name).read_bytes() == (expected / name).read_bytes()
         assert not list(scratch.iterdir())
 
     env["GIT_CONFIG_KEY_0"] = f"url.{(tmp_path / 'missing').as_uri()}.insteadOf"

@@ -30,17 +30,15 @@ curl -fsSL https://raw.githubusercontent.com/vonschutter/RTD-Virtualization-Work
 wget -qO- https://raw.githubusercontent.com/vonschutter/RTD-Virtualization-Workstation/master/install.sh | bash
 ```
 
-Both commands fetch a **moving bootstrap script**. If you need a reproducible installation, obtain and review the bootstrap independently before running it. The standalone script defaults to its embedded, published commit (see `bash install.sh --help`), not the tip of master. It installs Git and CA certificates if needed, fetches the selected commit in a private temporary directory, verifies the commit and checkout before invoking the downloaded installer with sudo, and cleans up on exit. This verifies the checkout, not the authenticity of the bootstrap itself or the versions of OS packages.
+Both commands install the **latest commit on `master`**. The standalone installer installs Git and CA certificates if needed, fetches the branch into a private temporary directory, checks out the fetched commit, prints its ID and runs that revision’s installer. It removes the temporary checkout on exit. Download a fresh copy if you saved an older installer that still defaults to a fixed revision.
 
-From a reviewed copy of this installer, use a full commit ID obtained through a trusted channel to override the default. Only select `--development` to explicitly follow the moving master branch. These options fetch a separate checkout even when used inside a local repository.
+For a reproducible source version, use a reviewed installer and pass a trusted full 40-character commit ID instead. The installer refuses a different commit. This does not authenticate the bootstrap script itself or pin operating system packages.
 
 ```bash
-bash install.sh --revision d00a757ba29e46e17eb2c2e4a664ac2d7bd04ee3
-# Or, for development only:
-bash install.sh --development
+bash install.sh --revision FULL_COMMIT_ID
 ```
 
-**From an existing checkout** (uses your local files without cloning):
+**From an existing checkout** (uses the files on disk without pulling or cloning; `bash install.sh --development` explicitly fetches the latest `master` instead):
 
 ```bash
 sudo ./install.sh

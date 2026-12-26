@@ -40,7 +40,7 @@ Run `./install.sh --check` to diagnose missing components without changing the s
 
 ### Install from a standalone script
 
-Review the downloaded bootstrap before running it. `bash install.sh --help` shows the default pinned commit. Use `bash install.sh --revision FULL_COMMIT_ID` for a different trusted 40-character commit ID. Only `--development` follows the current master branch. A mismatch stops the download workflow before running the downloaded installer. A local checkout without these options still installs the files on disk.
+A standalone or piped installer fetches the latest commit on **master** and prints the exact commit ID it installs. Review the script before running it. Replace older saved scripts that still default to a fixed revision. To install a specific source version, use `bash install.sh --revision FULL_COMMIT_ID` with a trusted 40-character commit ID. A mismatch stops the installation. Running from a checkout uses local files unless you specify `--revision` or use `--development` to fetch master.
 
 ### Find the right command
 

@@ -18,7 +18,7 @@ The GTK appearance tests preview and cancel the classic theme, save it, reopen w
 
 ## Review regression checks
 
-The streamed installer tests advance a local mirror after pinning a commit, check the selected content in staged installations, and reject mismatched revisions before running downloaded code. A separate staged GitHub fetch verified the installed console against the published pinned commit without changing the live installation. The GTK suite covers stale display and snapshot callbacks, detached-window cleanup and reconnect. SQLite contention tests hold an exclusive lock during cached preference reads and writes. Simulated copy, sysprep and guest-agent phases test cancellation before work, during a phase and after finalization; no real disks are modified by these tests.
+Installer tests save a standalone script, then advance a local mirror. Both streamed and saved scripts must install the updated installer and source files from master. An explicit `--revision` must reproduce the selected older checkout, and a mismatched revision must fail before running downloaded code. The GTK suite covers stale display and snapshot callbacks, detached-window cleanup and reconnect. SQLite contention tests hold an exclusive lock during cached preference reads and writes. Simulated copy, sysprep and guest-agent phases test cancellation before work, during a phase and after finalization; no real disks are modified by these tests.
 
 ## Hardening and performance checks
 

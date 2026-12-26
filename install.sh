@@ -266,8 +266,8 @@ bootstrap() {
 {
     prefix=/opt/rtd-virtualization-workstation
     root=${DESTDIR:-}
-    # Advance only after publishing and reviewing a new full commit ID.
-    revision=d00a757ba29e46e17eb2c2e4a664ac2d7bd04ee3
+    # Standalone downloads follow master. A checkout uses its local files.
+    revision=refs/heads/master
     case ${1:-} in
         --revision)
             if [[ ! ${2:-} =~ ^[0-9a-fA-F]{40}$ ]]; then
@@ -278,7 +278,7 @@ bootstrap() {
             source_dir=
             shift 2 ;;
         --development)
-            revision=refs/heads/master
+            # Keep the existing way to request a fresh checkout from a local tree.
             source_dir=
             shift ;;
     esac
@@ -286,8 +286,8 @@ bootstrap() {
         --help|-h)
             echo "Usage: sudo ./install.sh              Install or upgrade"
             echo "       bash install.sh --revision SHA  Fetch and verify a full commit ID"
-            echo "       bash install.sh --development   Explicitly track the current master branch"
-            echo "       Standalone default revision: $revision"
+            echo "       bash install.sh --development   Fetch master even from a checkout"
+            echo "       Standalone default: latest commit on master"
             echo "       ./install.sh --check           Check requirements (read only)"
             echo "       sudo ./install.sh --repair     Install missing prerequisites, including RDP support"
             echo "       sudo ./install.sh --uninstall  Remove application files and the menu entry"
