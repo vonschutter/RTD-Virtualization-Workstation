@@ -62,7 +62,7 @@ def packages(p):
 # Install the pinned RTD manager, not an unattended server or license acceptance.
 MINECRAFT_MANAGER = (
     "curl -fsSL --proto '=https' https://raw.githubusercontent.com/vonschutter/RTD-Core-Admin-Tools/"
-    "45a78b52b5343999c048d061d7a6e8dd6432a9dd/modules/minecraft-server-manager.mod/rtd-minecraft-server "
+    "e6fec4679b66792b7b64a93f88adbd737629b1ab/modules/minecraft-server-manager.mod/rtd-minecraft-server "
     "-o /tmp/rtd-minecraft-server && "
     "echo 5f1d8d895029bcec8acc2b1291a525792660d57b426d95ba475dd1b826637a27'  '/tmp/rtd-minecraft-server "
     "| sha256sum -c - && install -m 755 /tmp/rtd-minecraft-server /usr/local/bin/rtd-minecraft-server"
@@ -77,9 +77,9 @@ def tools_install(p):
     return (
         'set -e; dir=$(mktemp -d); cd "$dir"; '
         'curl --retry 4 -fsSL --proto "=https" '
-        "https://raw.githubusercontent.com/vonschutter/RTD-Setup/rtd-split-v1/rtd-me.sh.cmd "
+        "https://raw.githubusercontent.com/vonschutter/RTD-Setup/rtd-split-v1.1/rtd-me.sh.cmd "
         "-o rtd-me.sh.cmd; "
-        'echo "c247b908e150ae54d47ff9e7d3b21991a8e1d7111bdd350e3d7cee8aaa44618e  rtd-me.sh.cmd" | sha256sum -c -; '
+        'echo "71dd05c4b8dec0a11297486051b88044f048df6f365a4599cff0b984dd2559eb  rtd-me.sh.cmd" | sha256sum -c -; '
         f"bash rtd-me.sh.cmd --noninteractive --handoff tools-only --profile {profile}; "
         f'test "$(cat /var/lib/rtd/components-ready)" = {profile}; '
         'test -x /usr/local/bin/rtd-self-update; cd /; rm -rf -- "$dir"'
