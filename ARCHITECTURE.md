@@ -2,7 +2,7 @@
 
 GTK and argparse are adapters over the same Python services. GTK 3 replaces the suggested Qt binding because GtkVnc, SpiceClientGtk and VTE provide native embeddable widgets without an external viewer, browser bridge or X11 reparenting. GTK mutations belong on the GLib main loop. Blocking inventory and operations use workers.
 
-Each [VM workspace](rtd_vw/workspace.py) owns its display, detached window, serial terminal and pending callbacks. Disconnect and disposal share a teardown path; closing a workspace also removes it from the window’s UUID index.
+Each [VM workspace](rtd_vw/workspace.py) owns its display, detached window, serial terminal, guest SSH session and pending callbacks. The SSH tab reuses the same terminal across view changes. Hypervisor SSH terminals are separate workspaces keyed by host. Disconnect and disposal share a teardown path; closing a workspace also removes it from the window’s UUID index.
 
 The desktop owns profiles, keyring references, host aliases, notes and SQLite task history. GTK reads common preferences from a session cache; a single writer coalesces updates and drains on normal exit. Notes and backup XML load on demand off the UI thread. A host alias resolves to a constrained libvirt URI. Remote libvirt uses OpenSSH and the same SSH config as target commands. Graphical streams use libvirt graphics FDs on the target, not public display listeners.
 

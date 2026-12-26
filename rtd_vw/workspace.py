@@ -2,7 +2,7 @@
 
 import time
 
-from . import console, processors, services, store
+from . import console, processors, services, ssh_terminal, store
 from .metrics import Usage
 from .navigation import ACTIONS
 from .widgets import (
@@ -30,7 +30,11 @@ class VMWorkspace(Gtk.Box):
         self.owner, self.pair = owner, pair
         self.host, self.uuid = pair
         self.uri = owner.hosts[self.host]
+        self.prefer_ssh = store.get(
+            ssh_terminal.preference_key(self.uri, self.uuid), {}
+        ).get("primary", False)
         self.name_ = vm["name"]
+        self.ssh_session = None
         self.disposed = False
         self.connected = False
         self.connecting = self.snapshot_request = None
@@ -66,6 +70,9 @@ class VMWorkspace(Gtk.Box):
             lambda: self.owner.dispatch("settings", self.pair),
             "preferences-system-symbolic",
         )
+        self.controls["ssh"] = button(
+            "SSH Terminal…", self.open_ssh, "utilities-terminal-symbolic"
+        )
         self.notes_key = "notes:" + self.host + self.uuid
         self.notes = editor()
         self.notes.set_sensitive(False)
@@ -90,7 +97,7 @@ class VMWorkspace(Gtk.Box):
             pack(
                 box(True, 16, 20),
                 card(
-                    spread(self.heading, self.settings),
+                    spread(self.heading, self.controls["ssh"], self.settings),
                     self.summary,
                     detail(self.owner.host_label(self.host) + "   ·   " + self.uuid),
                 ),
@@ -138,6 +145,41 @@ class VMWorkspace(Gtk.Box):
         )
         for operation, control in self.controls.items():
             control.set_sensitive(services.permitted(vm, operation))
+        self.ssh_shortcut.set_sensitive(services.permitted(vm, "ssh"))
+
+    def open_ssh(self):
+        self.owner.dispatch("ssh", self.pair)
+
+    def show_ssh(self, argv=None):
+        """Switch back to this VM's existing PTY, creating it only on login."""
+        if self.disposed:
+            return
+        if self.ssh_session is None:
+            if not argv:
+                return
+            session = ssh_terminal.SSHWorkspace(argv)
+            self.ssh_session = session
+            session.connect("destroy", self._ssh_closed)
+            self.view.add_titled(session, "SSH", "SSH")
+            self.view.child_set_property(session, "position", 2)
+            self.controls["ssh"].set_label("Return to SSH")
+            describe(self.ssh_shortcut, "Return to this guest’s SSH terminal")
+            self.ssh_shortcut.set_label("Show SSH")
+            session.show_all()
+        self.view.set_visible_child(self.ssh_session)
+        if self.ssh_session.term:
+            self.ssh_session.term.grab_focus()
+
+    def _ssh_closed(self, session):
+        self.ssh_session = None
+        if self.disposed:
+            return
+        if self.view.get_visible_child() is session:
+            self.view.set_visible_child_name("Overview")
+        self.controls["ssh"].set_label("SSH Terminal…")
+        self.ssh_shortcut.set_label("SSH…")
+        describe(self.ssh_shortcut, "SSH Terminal to Guest")
+        self.owner.enable()
 
     def _screen(self):
         screen = box(True, 4)
@@ -152,8 +194,14 @@ class VMWorkspace(Gtk.Box):
         self.controls["serial"] = button(
             "Serial Terminal", self.open_serial, style="flat"
         )
+        self.ssh_shortcut = describe(
+            button("SSH…", self.open_ssh, style="flat"), "SSH Terminal to Guest"
+        )
         self.bar = pack(
-            box(False, 3), self.controls["console"], self.controls["serial"]
+            box(False, 3),
+            self.controls["console"],
+            self.controls["serial"],
+            self.ssh_shortcut,
         )
         self.bar.pack_end(detail("Release: Ctrl+Alt"), False, False, 4)
         screen.pack_start(self.displays, True, True, 0)
@@ -303,6 +351,8 @@ class VMWorkspace(Gtk.Box):
         self.viewer = self.console_body = self.console_controls = self.move = None
         for term in self.serial.get_children():
             term.destroy()
+        if self.ssh_session is not None:
+            self.ssh_session.destroy()
         if not self.disposed:
             self.controls["console"].set_label("Connect Display")
             self.displays.set_visible_child_name("Display")

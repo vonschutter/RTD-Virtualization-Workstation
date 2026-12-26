@@ -1060,9 +1060,10 @@ def test_repeated_disconnect_releases_viewers_and_controls(workstation, monkeypa
         page = w.tabs["local", "local-id"]
         retained.append(weakref.ref(page.viewer))
         bar = page.controls["console"].get_parent()
-        assert len(bar.get_children()) == 4
+        assert page.ssh_shortcut in bar.get_children()
+        assert len(bar.get_children()) == 5
         w.connection(False)
-        assert len(bar.get_children()) == 3
+        assert len(bar.get_children()) == 4
         w.connection(True)
     # Let queued native teardown complete before checking weak references.
     loop = console.GLib.MainLoop()
@@ -1173,7 +1174,7 @@ def test_workspace_disposes_detached_display(workstation, monkeypatch):
     assert not window.get_visible() and viewer.closed and not page.connected
     assert page.console_controls is None and page.detached is None
     page.open_display()
-    assert page.viewer is not viewer and len(page.bar.get_children()) == 4
+    assert page.viewer is not viewer and len(page.bar.get_children()) == 5
     page.close_tab()
     assert page.disposed and not page.viewer
 
@@ -1396,3 +1397,233 @@ def test_windows_template_clone_compatibility_warning(workstation, monkeypatch):
     monkeypatch.setattr(w, "async_call", lambda read, done: done(read()))
     w.vm_action("clone", ("lab", "lab-id"))
     assert len(prompts) == 1 and "generation 4" in prompts[0]
+
+
+def test_guest_ssh_dialog_preserves_manual_edits(workstation, monkeypatch):
+    from rtd_vw import ssh_terminal
+
+    w = workstation
+    calls = []
+    monkeypatch.setattr(w, "async_call", lambda work, done, fail: calls.append(done))
+    d = ssh_terminal.GuestLogin(w, ("local", "local-id"), "server")
+    assert not d.jump.get_visible()
+    d.address.set_text("custom.example")
+    calls[0](["192.0.2.1"])
+    assert d.address.get_text() == "custom.example"
+    assert "differs" in d.hint.get_text()
+    d.destroy()
+    calls[0](["192.0.2.2"])
+    d = ssh_terminal.GuestLogin(w, ("lab", "lab-id"), "server")
+    assert d.jump.get_active()
+    calls[1](["192.0.2.5", "2001:db8::2"])
+    assert d.address.get_text() == "192.0.2.5"
+    d.destroy()
+
+
+def test_guest_ssh_opens_without_display_and_remembers_route(workstation, monkeypatch):
+    from rtd_vw import console, desktop, ssh_terminal, store
+
+    w = workstation
+    pair = ("lab", "lab-id")
+    w.open_vm(*pair)
+    page = w.tabs[pair]
+    assert not page.controls["ssh"].get_sensitive()
+    w.vm(*pair)["state"] = "Running"
+    page.refresh_vm(w.vm(*pair))
+    w.enable()
+    monkeypatch.setattr(
+        console, "graphics", lambda *_: pytest.fail("Unexpected console")
+    )
+    monkeypatch.setattr(desktop.services, "guest_addresses", lambda *_: ["192.0.2.4"])
+    monkeypatch.setattr(w, "async_call", lambda work, done, fail: done(work()))
+    calls = []
+
+    def login(d):
+        assert d.address.get_text() == "192.0.2.4"
+        d.primary.set_active(True)
+        d.user.set_text("guest")
+        calls.append("login")
+        return desktop.Gtk.ResponseType.OK
+
+    monkeypatch.setattr(ssh_terminal.GuestLogin, "run", login)
+    spawn = console.terminal
+
+    def terminal(*, argv, started):
+        calls.append(argv)
+        return spawn(argv=["/bin/true"], started=started)
+
+    monkeypatch.setattr(console, "terminal", terminal)
+    page.controls["ssh"].clicked()
+    term = page.ssh_session
+    assert w.pages.get_nth_page(w.pages.get_current_page()) is page
+    assert page.view.get_visible_child() is term
+    assert w.selected == pair
+    model, it = w.tree.get_selection().get_selected()
+    assert tuple(model[it])[1:] == ("lab", "vm", "lab-id")
+    assert not page.connected and not page.connecting
+    assert calls[1][-4:] == ["-l", "guest", "--", "192.0.2.4"] and "-J" in calls[1]
+    key = ssh_terminal.preference_key(w.hosts["lab"], "lab-id")
+    assert store.get(key) == dict(
+        primary=True, host="192.0.2.4", jump=True, user="guest", port=""
+    )
+    w.set_host_label("lab", "New Name")
+    w.rebuild()
+    assert "New Name" in w.header.get_subtitle()
+    term.destroy()
+    assert page.ssh_session is None and page.view.get_visible_child_name() == "Overview"
+    assert w.primary.get_label() == "Open SSH"
+    w.primary_action()
+    assert len(calls) == 3 and calls[1] == calls[2]
+    assert page.ssh_session is not None
+    monkeypatch.setattr(desktop, "confirm", lambda *_: False)
+    w.connection(False)
+    assert page.ssh_session is not None and "lab" not in w.offline
+    monkeypatch.setattr(desktop, "confirm", lambda *_: True)
+    w.connection(False)
+    assert page.ssh_session is None
+
+
+def test_ssh_returns_to_same_terminal_across_console_and_hosts(
+    workstation, monkeypatch
+):
+    from rtd_vw import console, desktop, ssh_terminal
+
+    w = workstation
+    pair = ("local", "local-id")
+    w.open_vm(*pair)
+    page = w.tabs[pair]
+    calls = []
+
+    def launch(*, argv, started):
+        calls.append(argv)
+        return console.Vte.Terminal()
+
+    monkeypatch.setattr(console, "terminal", launch)
+    monkeypatch.setattr(w, "async_call", lambda *_: None)
+
+    def choose(dialog):
+        dialog.destroy()
+        return dict(host="192.0.2.1", user="alex", port="", jump=False, primary=True)
+
+    monkeypatch.setattr(ssh_terminal.GuestLogin, "choose", choose)
+    w.buttons["ssh"].activate()
+    session = page.ssh_session
+    terminal = session.term
+
+    def select(name):
+        buttons = {b.get_child().get_text(): b for b in page.switch.get_children()}
+        assert list(buttons) == ["Overview", "Console", "SSH", "Snapshots"]
+        buttons[name].clicked()
+
+    select("Console")
+    assert page.view.get_visible_child_name() == "Console"
+    monkeypatch.setattr(desktop, "confirm", lambda *_: False)
+    page.close_tab()
+    assert not page.disposed and page.ssh_session is session
+    assert page.ssh_shortcut.get_label() == "Show SSH"
+    page.ssh_shortcut.clicked()
+    assert page.view.get_visible_child() is session
+    select("Overview")
+    assert w.primary.get_label() == "Return to SSH"
+    w.primary_action()
+    assert page.view.get_visible_child() is session
+    select("Console")
+    select("SSH")
+    select("Console")
+    w.open_vm("lab", "lab-id")
+    menu = desktop.Gtk.Menu()
+    w.populate_views(menu)
+    next(
+        i
+        for i in menu.get_children()
+        if i.get_label() == "SSH · ubuntu-dev · Local Computer"
+    ).activate()
+    assert w.selected == pair and page.view.get_visible_child() is session
+    w.show_host(None)
+    w.dispatch("ssh", pair)
+    assert page.ssh_session.term is terminal and len(calls) == 1
+    page.close_tab()
+    assert page.ssh_session is None and session.term is None
+    assert w.tabs[pair] is page and page.view.get_child_by_name("SSH") is None
+    assert page.controls["ssh"].get_label() == "SSH Terminal…"
+    assert page.ssh_shortcut.get_label() == "SSH…"
+
+
+def test_ssh_login_rechecks_vm_and_host(workstation, monkeypatch):
+    from rtd_vw import console, ssh_terminal
+
+    w = workstation
+    pair = ("local", "local-id")
+    w.open_vm(*pair)
+    monkeypatch.setattr(w, "async_call", lambda *_: None)
+    monkeypatch.setattr(
+        console, "terminal", lambda **_: pytest.fail("Unexpected connection")
+    )
+
+    def changed(d):
+        w.vm(*pair)["state"] = "Stopped"
+        d.address.set_text("server")
+        return ssh_terminal.Gtk.ResponseType.OK
+
+    monkeypatch.setattr(ssh_terminal.GuestLogin, "run", changed)
+    w.buttons["ssh"].activate()
+    assert "changed" in w.notice_text
+
+
+def test_host_ssh_shortcut_targets_the_server(workstation, monkeypatch):
+    from rtd_vw import console, transport
+    from rtd_vw.widgets import Gtk, GLib
+
+    w = workstation
+
+    def buttons(widget):
+        if isinstance(widget, Gtk.Button) and widget.get_label() in (
+            "SSH Terminal",
+            "Return to SSH",
+        ):
+            yield widget
+        elif isinstance(widget, Gtk.Container):
+            for child in widget.get_children():
+                yield from buttons(child)
+
+    w.show_host("local")
+    assert not list(buttons(w.home))
+    w.show_host("lab")
+    calls = []
+    spawn = console.terminal
+
+    def launch(*, argv, started):
+        calls.append(argv)
+        return spawn(argv=["/bin/sh", "-c", "exit 17"], started=started)
+
+    monkeypatch.setattr(console, "terminal", launch)
+    next(buttons(w.home)).clicked()
+    page = w.pages.get_nth_page(w.pages.get_current_page())
+    assert page.ssh_title == "SSH · lab" and page.ssh_host == "lab"
+    assert calls == [transport.ssh(w.hosts["lab"])]
+    w.show_host(None)
+    w.pages.set_current_page(w.pages.page_num(page))
+    model, it = w.tree.get_selection().get_selected()
+    assert tuple(model[it])[1:3] == ("lab", "host")
+    w.show_host("lab")
+    resume = next(buttons(w.home))
+    assert resume.get_label() == "Return to SSH"
+    resume.clicked()
+    assert w.pages.get_nth_page(w.pages.get_current_page()) is page and len(calls) == 1
+    loop = GLib.MainLoop()
+
+    def ready(*_):
+        if page.retry.get_sensitive():
+            loop.quit()
+
+    page.retry.connect("notify::sensitive", ready)
+    if not page.retry.get_sensitive():
+        timeout = GLib.timeout_add_seconds(4, loop.quit)
+        loop.run()
+        if page.retry.get_sensitive():
+            GLib.source_remove(timeout)
+    assert page.retry.get_sensitive() and "17" in page.status.get_text()
+    page.retry.clicked()
+    assert len(calls) == 2 and len(page.screen.get_children()) == 1
+    page.close_tab()
+    assert page.term is None

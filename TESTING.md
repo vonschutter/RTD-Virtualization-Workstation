@@ -79,6 +79,10 @@ Ubuntu 26.04, Python 3.14, libvirt 12, virt-install 5.1, KVM. Fresh HOME and XDG
 - Full clone of a stopped guest: separate QCOW2 path, UUID and MAC. Applied XML changes. Ran isolated guest-agent customization via SSH. Rebooted clone and source; compared hostnames, machine IDs and SSH public host key digests. All three differed.
 - Debian 13 netinst: validated signed manifest and cached digest, injected Preseed, waited for reboot and QGA, then confirmed Debian 13, installer marker, configured account and active SSH service.
 
+## SSH terminal checks
+
+GTK tests cover guest and host selection, address suggestions, manual overrides, saved primary actions, stale dialogs, disconnect, child exit and reconnect. Switching among the VM console, SSH and other machines reuses the original terminal. A separate local PTY check retained keyboard focus, output and input across three round trips. The [SSH session screenshot](docs/ssh-session.png) uses sample inventory and simulated shell output. Transport tests cover IPv6, jump ports, host key separation and unavailable address sources. A separate local check opened an embedded VTE session directly and through an OpenSSH jump on two loopback ports with disposable keys and a restricted test server. Both returned the expected output and confirmed a remote TTY. RDP was investigated, not connected or enabled.
+
 ## Processor checks
 
 - [Processor tests](tests/test_processors.py) cover constrained CPU models, topology, Windows warnings, migration comparisons and CLI reports. [GTK tests](tests/test_desktop.py) exercise draft edits, changing hosts, and cancelling Windows template creation or deployment before submission.

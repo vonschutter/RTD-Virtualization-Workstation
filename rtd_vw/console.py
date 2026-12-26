@@ -933,14 +933,15 @@ class Display(Gtk.Box):
             self.view.send_keys(keys, SpiceClientGtk.DisplayKeyEvent.CLICK)
 
 
-def terminal(uri, name=None):
+def terminal(uri=None, name=None, *, argv=None, started=None):
     term = Vte.Terminal()
     term.set_size(80, 20)
-    argv = (
-        ["virsh", "-c", transport.connect_uri(uri), "console", "--domain", name]
-        if name
-        else transport.ssh(uri)
-    )
+    if argv is None:
+        argv = (
+            ["virsh", "-c", transport.connect_uri(uri), "console", "--domain", name]
+            if name
+            else transport.ssh(uri)
+        )
     term.spawn_async(
         Vte.PtyFlags.DEFAULT,
         None,
@@ -951,7 +952,7 @@ def terminal(uri, name=None):
         None,
         -1,
         None,
-        None,
+        started,
         None,
     )
     return term

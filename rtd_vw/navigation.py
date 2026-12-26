@@ -18,6 +18,7 @@ ACTIONS = {
     "resume": "Resume",
     "pause": "Pause",
     "console": "Open Console",
+    "ssh": "SSH Terminal",
     "serial": "Serial Terminal",
     "shutdown": "Shut Down",
     "restart": "Restart",
@@ -38,7 +39,18 @@ def machine_menu(target, activate, toggle):
     menu = Gtk.Menu()
     buttons = {}
     for title, group in (
-        (None, ("console", "serial", "settings", "clone", "template-copy", "automate")),
+        (
+            None,
+            (
+                "console",
+                "ssh",
+                "serial",
+                "settings",
+                "clone",
+                "template-copy",
+                "automate",
+            ),
+        ),
         ("Snapshots", ("snapshot", "restore", "delete-snapshot")),
         ("Power", ("start", "resume", "pause", "shutdown", "restart", "off", "reset")),
         (None, ("undefine",)),
@@ -239,6 +251,9 @@ class Navigation:
         self.primary.hide()
         if pair:
             page = self.tabs.get(pair)
+            self.buttons["ssh"].set_label(
+                "Return to SSH" if page and page.ssh_session else "SSH Terminal…"
+            )
             title = vm["name"] if vm else "Machine Unavailable"
             subtitle = (
                 self.host_label(pair[0])
@@ -265,6 +280,14 @@ class Navigation:
                     and not page.detached
                     else ACTIONS[op]
                 )
+                if (
+                    op == "console"
+                    and page
+                    and page.prefer_ssh
+                    and page.view.get_visible_child_name() == "Overview"
+                    and services.permitted(vm, "ssh")
+                ):
+                    title = "Return to SSH" if page.ssh_session else "Open SSH"
                 self.primary.set_label(title)
                 self.primary.set_sensitive(pair not in self.busy)
                 describe(
@@ -286,6 +309,8 @@ class Navigation:
             return
         if self.primary.get_label() == "Full Screen":
             return self.fullscreen_toggle()
+        if self.primary.get_label() in ("Open SSH", "Return to SSH"):
+            return self.safe(lambda: self.guest_ssh(self.selected, quick=True))
         op = {"Stopped": "start", "Paused": "resume", "Running": "console"}.get(
             vm["state"]
         )
@@ -309,18 +334,16 @@ class Navigation:
     def sync_selection(self):
         selection = self.tree.get_selection()
         selection.unselect_all()
+        host = self.host if self.ssh_title else self.host_view
 
         def match(m, path, it):
             _, h, kind, uid = m[it]
             if (self.selected and kind == "vm" and (h, uid) == self.selected) or (
                 not self.selected
-                and (
-                    (kind == "host" and h == self.host_view)
-                    or (kind == "home" and not self.host_view)
-                )
+                and ((kind == "host" and h == host) or (kind == "home" and not host))
             ):
                 selection.select_iter(it)
-                return True
+                return selection.iter_is_selected(it)
 
         self.tree.get_model().foreach(match)
 
@@ -447,6 +470,8 @@ class Navigation:
             return True
         pair = (h, uid)
         menu, items = machine_menu(pair, self.dispatch, self.toggle)
+        if pair in self.tabs and self.tabs[pair].ssh_session:
+            items["ssh"].set_label("Return to SSH")
         for op, w in items.items():
             w.set_sensitive(
                 services.permitted(self.vm(*pair), op) and pair not in self.busy
@@ -499,7 +524,9 @@ class Navigation:
 
         active = self.pages.get_nth_page(self.pages.get_current_page())
         if hasattr(active, "pair"):
-            for name in ("Overview", "Console", "Snapshots"):
+            for name in ("Overview", "Console", "SSH", "Snapshots"):
+                if not active.view.get_child_by_name(name):
+                    continue
                 entry(name, lambda name=name: active.view.set_visible_child_name(name))
             menu.append(Gtk.SeparatorMenuItem())
         entry("All Hosts", lambda: self.show_host(None))
@@ -515,17 +542,30 @@ class Navigation:
                     self.pages.page_num(page)
                 ),
             )
+            if page is not active and getattr(page, "ssh_session", None):
+                entry("SSH · " + title, lambda page=page: self.return_to_ssh(page))
         if hasattr(active, "close_tab"):
             menu.append(Gtk.SeparatorMenuItem())
-            entry("Close View", active.close_tab)
+            closing_ssh = (
+                hasattr(active, "pair")
+                and active.view.get_visible_child_name() == "SSH"
+            )
+            entry("Close SSH" if closing_ssh else "Close View", active.close_tab)
         for child in menu.get_children():
             child.show()
+
+    def return_to_ssh(self, page):
+        if not page.disposed and page.ssh_session is not None:
+            self.pages.set_current_page(self.pages.page_num(page))
+            page.show_ssh()
 
     def switched(self, tabs, page, index):
         self.ssh_title = getattr(page, "ssh_title", None)
         self.selected = getattr(page, "pair", None)
         if self.selected:
             self.host = self.selected[0]
+        elif hasattr(page, "ssh_host"):
+            self.host = page.ssh_host
         elif index == 0 and self.host_view:
             self.host = self.host_view
         self.sync_selection()

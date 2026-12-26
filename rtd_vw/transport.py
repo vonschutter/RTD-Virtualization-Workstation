@@ -86,6 +86,42 @@ def ssh(uri):
     ]
 
 
+def guest_ssh(uri, uid, host, user="", port="", jump=False):
+    """Interactive guest login, separate from unattended hypervisor credentials."""
+    guest = address(ssh_uri(host, user, port, "system"))
+    remote = address(uri)
+    argv = [
+        "ssh",
+        "-S",
+        "none",
+        "-o",
+        "StrictHostKeyChecking=ask",
+        "-o",
+        "ForwardAgent=no",
+        "-o",
+        "ForwardX11=no",
+        "-o",
+        "ClearAllForwardings=yes",
+        "-o",
+        "ConnectTimeout=12",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=3",
+    ]
+    if jump:
+        if not remote:
+            raise ValueError("A jump connection requires an SSH virtualization host.")
+        # Separate guest keys even when several hosts use the same private subnet.
+        identity = hashlib.sha256(f"{uri}/{uid}".encode()).hexdigest()[:24]
+        argv.extend(["-J", remote.netloc, "-o", "HostKeyAlias=rtd-guest-" + identity])
+    if guest.username:
+        argv.extend(["-l", guest.username])
+    if guest.port:
+        argv.extend(["-p", str(guest.port)])
+    return [*argv, "--", guest.hostname]
+
+
 def python(uri, code, *args):
     if address(uri):
         # Isolated mode works on pre-3.11 hosts (e.g. Leap 15.6). It excludes

@@ -91,7 +91,7 @@ A dash means no reading, not zero usage. Workstation retries failed connections.
 2. Leave the port blank for your SSH default. Choose **system** for the host-wide libvirt inventory or **session** for machines owned by the SSH user. These inventories are separate.
 3. Leave **Override libvirt URI** blank unless you intend to replace those connection settings. For a second local connection to your personal inventory, use a new alias and `qemu:///session` as the override.
 4. Choose **Test and add**. Select the new host, check the URI and inspect its storage pools. If the inventory is unexpectedly empty, verify the scope and account.
-5. Use **Host Options → SSH Terminal** for a shell on the remote host. This is not a guest terminal. **Disconnect** closes workstation access without shutting down guests. Choose **Connect** to return.
+5. On the remote host page, choose **SSH Terminal** for a shell on the virtualization server. This is not a guest terminal. **Disconnect** closes workstation access without shutting down guests. Choose **Connect** to return.
 
 ### Edit a saved connection
 
@@ -381,6 +381,48 @@ Ubuntu GNOME and the default Ubuntu VDI from 24.04 onward use the official Deskt
 
 **Example:** A template with a 40 GiB disk deployed using the original M preset gets an 80 GiB virtual disk. Choosing the original XS preset instead leaves the disk at 40 GiB. Neither changes the template.
 
+## Open an SSH terminal
+
+For a text-only server, SSH sends terminal input and output instead of screen images. You get a resizable shell with scrollback. No graphical desktop, SPICE tools or serial login service is needed.
+
+### Connect to a guest
+
+1. Make sure the guest is running, its network is up and an SSH server is listening. On Linux, use the console to check `ip addr` and `systemctl status ssh` (Debian/Ubuntu) or `systemctl status sshd` (Fedora/SUSE). Permit the SSH port only from trusted sources.
+2. Select the VM and choose **Overview → SSH Terminal…**. You can also right-click the machine or use **SSH…** below its console. The overview shortcut does not open a display or take over another viewer.
+3. Check **Guest address**. Workstation looks up libvirt DHCP leases and then tries the QEMU guest agent if needed. If neither knows the address, type an IP, hostname or SSH alias. You can type while the lookup runs.
+4. Enter the **guest** username, not necessarily the account used to manage the host. Leave the username or port blank to use your OpenSSH defaults. The usual port is 22.
+5. For a remote host, **Connect through…** uses the saved virtualization host as an SSH jump host. It must allow TCP forwarding and reach the guest. Clear this option for a directly reachable address. A user-mode virtual network may need a port forward; no forwarding rules are created for you.
+6. To replace **Open Console** on this VM's overview with **Open SSH**, select **Use SSH as the main connection for this VM**. Choose **Connect**. Workstation saves the address, username, port and choices per host and VM, never the password. To change them later, close the SSH session and choose **SSH Terminal…** again.
+
+![Guest SSH login with a detected private address, jump host and preferred SSH connection](docs/guest-ssh.png)
+
+7. Verify the fingerprint before accepting a new key. For example, compare an ED25519 fingerprint with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` in the guest console. Jump connections identify guest keys separately so identical private addresses on different hosts do not collide. If a key changes unexpectedly, stop and check the guest identity and IP address.
+8. Use your SSH key or agent, or type the password in the terminal if the server allows it. **Ctrl+Shift+C** copies selected text and **Ctrl+Shift+V** pastes. Type `exit` to log out.
+
+### Return to an open SSH session
+
+The guest stays highlighted in the sidebar. Switch between **Console** and **SSH** above the display without starting another shell. The **SSH** tab appears only while you have a terminal open. Switching to another VM does not end your session.
+
+![The selected Debian VM and its SSH tab between Console and Snapshots](docs/ssh-session.png)
+
+- From the console, choose **Show SSH**. From the VM overview or machine menu, choose **Return to SSH**. From another VM, use **Views → SSH · machine · host**. These return to the same terminal, including its scrollback.
+- **Reconnect** is for a session that has ended. It opens a new connection to the same destination; it cannot recover a terminated shell.
+- **Close SSH** closes only the terminal. The VM stays open. Closing the entire VM view or disconnecting the virtualization host also ends its SSH session.
+
+### Connect to the virtualization server
+
+Select the connected remote **host**, not a VM, then choose **SSH Terminal** beside the storage and network actions. This uses the verified host connection and its non-interactive SSH authentication. The sidebar highlights the server. Choose **Return to SSH** on its host page to resume that same terminal. Closing a terminal ends that shell, not the VM.
+
+## Use RDP with an external client
+
+Workstation does not embed RDP. For a graphical desktop, start an RDP client such as Remmina with its RDP plugin. Connect to the guest's address, not the virtualization server's management address.
+
+- **Windows:** Enable Remote Desktop on a supported Pro, Enterprise, Education or Server edition. Grant the login account access and keep Network Level Authentication enabled. Windows Home cannot accept incoming Microsoft Remote Desktop sessions.
+- **Linux:** Use GNOME Remote Login for a remote login session, GNOME Desktop Sharing for an existing desktop, or xrdp with a compatible graphical session such as Xorg with xorgxrdp. A server with only a TTY has no desktop to share. Use SSH instead.
+- **Network:** Check the port configured on the target (normally TCP 3389). GNOME may use 3390 for Desktop Sharing if Remote Login already uses 3389. Use a trusted network, VPN or an SSH tunnel to reach a private VM. Do not expose RDP to the public internet.
+
+For example, if the SSH host can reach the guest, run `ssh -N -L 127.0.0.1:13389:192.168.122.58:3389 admin@lab.example` on your workstation with your own addresses. Leave it open, select **RDP** in Remmina, connect to `127.0.0.1:13389` and verify the guest certificate. Stop the tunnel with **Ctrl+C** when done. An RDP session may differ from the physical console. For firmware, installation or recovery before networking starts, use the VM console.
+
 ## Use the console and serial port
 
 1. Select a running or paused machine. Choose **Open Console** or **Machine Actions → Open Console**. A paused guest cannot process input until resumed.
@@ -410,7 +452,7 @@ Both RTD viewers must support takeover and use the same SSH account, libvirt sco
 
 ![Console controls together below the guest display](docs/console.png)
 
-**Which terminal?** Serial Terminal talks to the guest. The SSH terminal under Host Options talks to the virtualization server. Verify which system you are controlling before running commands.
+**Which terminal?** Serial Terminal reaches the guest without a network. **SSH…** below the console opens a network shell on the guest. **SSH Terminal** on the host page connects to the virtualization server.
 
 ## Share clipboard, USB and sound
 

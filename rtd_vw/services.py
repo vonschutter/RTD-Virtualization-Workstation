@@ -1,5 +1,6 @@
 """Share inventory and checked machine operations between the desktop and CLI."""
 
+import ipaddress
 import re
 import secrets
 import subprocess
@@ -310,6 +311,7 @@ ALLOWED_STATES = {
     "reset": {"Running", "Paused"},
     "console": {"Running", "Paused"},
     "serial": {"Running", "Paused"},
+    "ssh": {"Running"},
     "settings": {"Stopped"},
     "clone": {"Stopped"},
     "template-copy": {"Stopped"},
@@ -346,6 +348,56 @@ def domain(c, name, uuid=None, op=None):
     ):
         raise ValueError("Machine state or permissions changed. Refresh and try again.")
     return d
+
+
+def guest_addresses(uri, name, uid):
+    """Suggest addresses on demand, without probing ports or polling the guest."""
+    with closing(transport.connect(uri)) as conn:
+        guest = domain(conn, name, uid, "ssh")
+        for source in (
+            libvirt.VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_LEASE,
+            libvirt.VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_AGENT,
+        ):
+            try:
+                interfaces = guest.interfaceAddresses(source, 0)
+            except libvirt.libvirtError:
+                continue
+            # The guest agent may also report container bridges and VPNs.
+            # Prefer NICs backed by this domain rather than guessing by name.
+            macs = set()
+            if (
+                interfaces
+                and source == libvirt.VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_AGENT
+            ):
+                root = ET.fromstring(guest.XMLDesc(0))
+                macs = {
+                    node.get("address").lower()
+                    for node in root.findall("devices/interface/mac[@address]")
+                }
+            addresses = set()
+            for interface in interfaces.values():
+                if macs and (interface.get("hwaddr") or "").lower() not in macs:
+                    continue
+                for item in interface.get("addrs") or []:
+                    try:
+                        ip = ipaddress.ip_address(item.get("addr"))
+                    except ValueError:
+                        continue
+                    if not (
+                        ip.is_loopback
+                        or ip.is_link_local
+                        or ip.is_unspecified
+                        or ip.is_multicast
+                        or ip.is_reserved
+                        or "%" in str(ip)
+                    ):
+                        addresses.add(ip)
+            if addresses:
+                return [
+                    str(ip)
+                    for ip in sorted(addresses, key=lambda a: (a.version, int(a)))
+                ]
+    return []
 
 
 def details(uri, name, uuid=None):

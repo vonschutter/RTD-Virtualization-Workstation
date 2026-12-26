@@ -139,11 +139,17 @@ The same options apply to **New Virtual Machine** and **Create Template**.
 
 **Storage:** by default, profiles, guest script library, notes and SQLite history are under `$XDG_DATA_HOME/rtd-vw` (default `~/.local/share/rtd-vw`). Unless customized locally, official ISO downloads go to `~/Virtual-DVDs/Downloaded` on the target. Cache receipts and job events use `$XDG_STATE_HOME/rtd-vw` (default `~/.local/state/rtd-vw`). Target ISO paths are not desktop paths. Allow room for the original ISO, system-pool staging copy, VM disks and snapshots. After an interrupted or manual installation, use [Clean Up Staged Media](HELP.md#clean-up-installation-copies) on the original system connection.
 
+## SSH terminals and remote desktops
+
+For a running server VM, choose **Overview → [SSH Terminal…](docs/guest-ssh.png)** for a resizable shell without opening the graphical console. Confirm the guest address and account. A remote virtualization host can act as an SSH jump host for private VM networks. Select **Use SSH as the main connection for this VM** for one-click access next time. The [SSH tab](docs/ssh-session.png) stays beside **Console** while the session is open. Switch back to it without logging in again. To administer the hypervisor itself, select the remote host in the sidebar and click **SSH Terminal** instead. See [SSH setup and troubleshooting](HELP.md#open-an-ssh-terminal).
+
+**RDP** requires a running desktop service inside the target OS. It is not a libvirt console. Use an external client such as Remmina for [Windows or Linux remote desktops](HELP.md#use-rdp-with-an-external-client). Keep the graphical or serial console for boot and network recovery.
+
 ## Console Options
 
 Open a running machine’s **Console** and select **Console Options** below the display. Local and SSH connections use the same controls. No public graphics port is required.
 
-Reconnect, Serial Terminal, display controls and the Ctrl+Alt release hint share the bottom bar. The keyboard icon sends Ctrl+Alt+Delete.
+Reconnect, Serial Terminal, SSH, display controls and the Ctrl+Alt release hint share the bottom bar. The keyboard icon sends Ctrl+Alt+Delete.
 
 ![Debian installer over a loopback SSH SPICE connection](docs/console.png)
 

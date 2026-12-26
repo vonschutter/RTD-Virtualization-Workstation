@@ -14,7 +14,6 @@ import libvirt
 
 from . import (
     background,
-    console,
     defaults,
     icons,
     inventory,
@@ -25,6 +24,7 @@ from . import (
     resources,
     rtd,
     services,
+    ssh_terminal,
     store,
     transport,
     wizard,
@@ -889,6 +889,7 @@ class Window(Navigation, Gtk.Window):
         # Keep controls and sample streams alive across inventory refreshes.
         signature = (
             host,
+            bool(host and self.host_terminal(host)),
             tuple(
                 (h, v["uuid"], v["name"], v["state"], v["cpu"], v["memory"])
                 for h, v in machines
@@ -1001,22 +1002,25 @@ class Window(Navigation, Gtk.Window):
                         "Host Options",
                         "view-more-symbolic",
                         [
-                            ("SSH Terminal", self.ssh),
                             ("Diagnostics", lambda: self.resources("Resources")),
                             ("Disconnect", lambda: self.connection(False)),
                         ],
                     )
-                    pack(
-                        item,
+                    actions = box()
+                    if transport.address(uri):
                         pack(
-                            box(),
-                            *[
-                                button(k, lambda k=k: self.resources(k))
-                                for k in ("Storage pools", "Networks", "Templates")
-                            ],
-                            more,
-                        ),
-                    )
+                            actions,
+                            button(
+                                "Return to SSH"
+                                if self.host_terminal(h)
+                                else "SSH Terminal",
+                                lambda h=h: self.ssh(h),
+                                "utilities-terminal-symbolic",
+                            ),
+                        )
+                    for kind in ("Storage pools", "Networks", "Templates"):
+                        pack(actions, button(kind, lambda k=kind: self.resources(k)))
+                    pack(item, pack(actions, more))
             elif data or h in self.offline:
                 item = card(
                     label(
@@ -1209,6 +1213,18 @@ class Window(Navigation, Gtk.Window):
 
     def add_workspace(self, page):
         def close():
+            session = getattr(page, "ssh_session", None)
+            if session is not None:
+                if page.view.get_visible_child() is session:
+                    session.destroy()
+                    return
+                if not session.retry.get_sensitive() and not confirm(
+                    self,
+                    "Close this machine view?",
+                    "This also ends the SSH session for " + page.name_ + ".",
+                    "Close View",
+                ):
+                    return
             page.destroy()
 
         page.close_tab = close
@@ -1254,6 +1270,8 @@ class Window(Navigation, Gtk.Window):
         n = vm["name"]
         if op == "console":
             return self.open_vm(h, uid, True)
+        if op == "ssh":
+            return self.guest_ssh(pair)
         if op == "serial":
             self.open_vm(h, uid)
             return self.tabs[pair].open_serial()
@@ -1636,7 +1654,7 @@ class Window(Navigation, Gtk.Window):
         self.hosts[host] = uri
         if reset:
             for page in views:
-                page.close_tab()
+                page.destroy()  # Closing all of this host's views was confirmed above.
             for window in Gtk.Window.list_toplevels():
                 if (
                     isinstance(window, resources.Resources)
@@ -1666,7 +1684,10 @@ class Window(Navigation, Gtk.Window):
             ]
             pages = [page for (h, _), page in self.tabs.items() if h == host]
             if (
-                terminals or any(p.serial.get_children() for p in pages)
+                terminals
+                or any(
+                    p.ssh_session is not None or p.serial.get_children() for p in pages
+                )
             ) and not confirm(
                 self,
                 "Disconnect " + self.host_label(host) + "?",
@@ -1684,14 +1705,63 @@ class Window(Navigation, Gtk.Window):
         self.rebuild()
         self.refresh()
 
-    def ssh(self):
-        uri = self.hosts[self.host]
-        if not transport.address(uri):
-            return message(self, "Select an SSH host first.")
-        terminal = console.terminal(uri)
-        terminal.ssh_host = self.host
-        terminal.ssh_title = "SSH · " + self.host_label(self.host)
+    def host_terminal(self, host):
+        return next(
+            (
+                page
+                for page in self.pages.get_children()
+                if getattr(page, "ssh_host", None) == host
+            ),
+            None,
+        )
+
+    def ssh(self, host):
+        uri = self.hosts.get(host)
+        if not uri or host in self.offline or not transport.address(uri):
+            return message(self, "Connect to an SSH host first.")
+        existing = self.host_terminal(host)
+        if existing is not None:
+            self.pages.set_current_page(self.pages.page_num(existing))
+            return
+        terminal = ssh_terminal.SSHWorkspace(transport.ssh(uri))
+        terminal.ssh_host = host
+        terminal.ssh_title = "SSH · " + self.host_label(host)
         self.add_workspace(terminal)
+
+    def guest_ssh(self, pair, quick=False):
+        h, uid = pair
+        vm = self.vm(h, uid)
+        if pair in self.busy or not services.permitted(vm, "ssh"):
+            return
+        page = self.tabs.get(pair)
+        if page and page.ssh_session is not None:
+            return self.return_to_ssh(page)
+        uri, name = self.hosts[h], vm["name"]
+        key = ssh_terminal.preference_key(uri, uid)
+        saved = store.get(key, {})
+        if quick and saved.get("primary"):
+            options = saved
+        else:
+            options = ssh_terminal.GuestLogin(self, pair, name).choose()
+            if not options:
+                return
+        current = self.vm(h, uid)
+        if (
+            self.hosts.get(h) != uri
+            or not services.permitted(current, "ssh")
+            or current["name"] != name
+            or pair in self.busy
+        ):
+            return self.error("Guest or host changed. Refresh and retry.")
+        argv = transport.guest_ssh(
+            uri, uid, options["host"], options["user"], options["port"], options["jump"]
+        )
+        if options != saved:
+            store.put(key, options)
+            if pair in self.tabs:
+                self.tabs[pair].prefer_ssh = options["primary"]
+        self.open_vm(h, uid)
+        self.tabs[pair].show_ssh(argv)
 
     def profiles(self, target=None):
         names = sorted(p.name for p in store.profiles().glob("*.yaml"))

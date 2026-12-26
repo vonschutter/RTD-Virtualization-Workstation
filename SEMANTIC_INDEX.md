@@ -25,6 +25,7 @@ Each row adds the description on the left to the search context of the linked de
 | Refresh host inventory and virtual machine state on libvirt events | [HostSession.read](rtd_vw/inventory.py) → [sample](rtd_vw/services.py) |
 | Plot host CPU load, memory consumption and disk usage | [HostMonitor.panel](rtd_vw/metrics.py) → [HostMonitor.sample](rtd_vw/metrics.py) |
 | Open a VM display over SSH or local libvirt graphics sockets | [VMWorkspace.open_display](rtd_vw/workspace.py) → [stream](rtd_vw/console.py) → [_graphics_bridge](rtd_vw/console.py) |
+| Connect to a guest SSH shell directly or through the virtualization host | [Window.guest_ssh](rtd_vw/desktop.py) → [GuestLogin.choose](rtd_vw/ssh_terminal.py) → [guest_addresses](rtd_vw/services.py) → [guest_ssh](rtd_vw/transport.py) → [SSHWorkspace.start](rtd_vw/ssh_terminal.py) |
 | Stop a console reconnect loop after repeated disconnections | [Display.lost](rtd_vw/console.py) → [Display.pause_retries](rtd_vw/console.py) |
 | Take over a remote SPICE console left open on another computer | [Display.take_over](rtd_vw/console.py) → [Display.fd](rtd_vw/console.py) |
 | Resize guest screen resolution to fit the window | [Display.queue_resolution](rtd_vw/console.py) → [Display.send_resolution](rtd_vw/console.py) |

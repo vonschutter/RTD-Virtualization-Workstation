@@ -930,3 +930,85 @@ def test_media_worker_compatible_with_older_ssh_python(isolated, monkeypatch):
         target.checksum(Path(added), "sha512")
         == hashlib.sha512(media.read_bytes()).hexdigest()
     )
+
+
+def test_guest_ssh_interactive_route_and_identity():
+    uri = "qemu+ssh://admin@[2001:db8::1]:2201/system"
+    direct = transport.guest_ssh(uri, "uuid", "vm.example", "alice", "2222")
+    assert direct[0] == "ssh" and "-J" not in direct and "BatchMode=yes" not in direct
+    assert "StrictHostKeyChecking=ask" in direct and "ForwardAgent=no" in direct
+    assert direct[-6:] == ["-l", "alice", "-p", "2222", "--", "vm.example"]
+    jump = transport.guest_ssh(uri, "uuid", "2001:db8::20", jump=True)
+    assert jump[jump.index("-J") + 1] == "admin@[2001:db8::1]:2201"
+    assert jump[-2:] == ["--", "2001:db8::20"]
+    assert "-l" not in jump and "-p" not in jump
+    key = next(x for x in jump if x.startswith("HostKeyAlias="))
+    assert key not in transport.guest_ssh(uri, "another", "2001:db8::20", jump=True)
+    with pytest.raises(ValueError):
+        transport.guest_ssh("qemu:///system", "id", "example", jump=True)
+    for invalid in ("-oProxyCommand=x", "user@example", "host;echo", "a b", "a:22"):
+        with pytest.raises(ValueError):
+            transport.guest_ssh(uri, "id", invalid)
+
+
+def test_guest_addresses_try_leases_then_agent(monkeypatch):
+    from unittest.mock import Mock, call
+
+    conn = Mock()
+    guest = conn.lookupByUUIDString.return_value
+    guest.UUIDString.return_value = "guest-id"
+    guest.name.return_value = "server"
+    guest.info.return_value = (libvirt.VIR_DOMAIN_RUNNING,)
+    guest.XMLDesc.return_value = "<domain/>"
+    monkeypatch.setattr(transport, "connect", lambda _: conn)
+
+    def lookup():
+        return services.guest_addresses("qemu:///system", "server", "guest-id")
+
+    addresses = {
+        "eth0": {
+            "addrs": [
+                {"addr": addr}
+                for addr in [
+                    "127.0.0.1",
+                    "::1",
+                    "fe80::a",
+                    "0.0.0.0",
+                    "bad",
+                    "2001:db8::2",
+                    "192.0.2.1",
+                    "192.0.2.1",
+                ]
+            ]
+        }
+    }
+    guest.interfaceAddresses.side_effect = [
+        libvirt.libvirtError("no leases"),
+        addresses,
+    ]
+    assert lookup() == ["192.0.2.1", "2001:db8::2"]
+    assert guest.interfaceAddresses.call_args_list == [
+        call(libvirt.VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_LEASE, 0),
+        call(libvirt.VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_AGENT, 0),
+    ]
+    guest.interfaceAddresses.side_effect = [addresses]
+    assert lookup() == ["192.0.2.1", "2001:db8::2"]
+    guest.XMLDesc.return_value = """<domain><devices><interface>
+        <mac address="52:54:00:ab:cd:ef"/></interface></devices></domain>"""
+    guest.interfaceAddresses.side_effect = [
+        {},
+        {
+            "docker0": {
+                "hwaddr": "02:42:00:00:00:01",
+                "addrs": [{"addr": "172.17.0.1"}],
+            },
+            "ens3": {"hwaddr": "52:54:00:AB:CD:EF", "addrs": [{"addr": "192.0.2.5"}]},
+        },
+    ]
+    assert lookup() == ["192.0.2.5"]
+    guest.interfaceAddresses.side_effect = [{}, libvirt.libvirtError("no agent")]
+    assert lookup() == []
+    guest.UUIDString.return_value = "other"
+    with pytest.raises(ValueError, match="identity"):
+        lookup()
+    conn.close.assert_called()
