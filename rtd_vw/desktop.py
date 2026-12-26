@@ -21,6 +21,7 @@ from . import (
     presets,
     processors,
     profile,
+    rdp,
     resources,
     rtd,
     services,
@@ -1272,6 +1273,8 @@ class Window(Navigation, Gtk.Window):
             return self.open_vm(h, uid, True)
         if op == "ssh":
             return self.guest_ssh(pair)
+        if op == "rdp":
+            return rdp.RemoteDesktop(self, pair, n).present_connection()
         if op == "serial":
             self.open_vm(h, uid)
             return self.tabs[pair].open_serial()

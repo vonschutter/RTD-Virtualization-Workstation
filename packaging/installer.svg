@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="268" viewBox="0 0 160 268">
+  <title>RTD Workstation setup</title>
+  <desc>A beige CRT computer showing two virtual desktops, with a keyboard and an iridescent installation CD on a blue grid.</desc>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#081854"/><stop offset=".37" stop-color="#0145aa"/>
+      <stop offset=".62" stop-color="#009abd"/><stop offset=".8" stop-color="#073997"/>
+      <stop offset="1" stop-color="#081854"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".3" y2="1">
+      <stop stop-color="#0ec7d2"/><stop offset=".45" stop-color="#007b9e"/><stop offset="1" stop-color="#03396f"/>
+    </linearGradient>
+    <linearGradient id="disc" x2="1" y2=".6">
+      <stop stop-color="#67e0f6"/><stop offset=".22" stop-color="#cadbff"/>
+      <stop offset=".44" stop-color="#fff"/><stop offset=".57" stop-color="#afbed9"/>
+      <stop offset=".81" stop-color="#8ef4ef"/><stop offset="1" stop-color="#6275bc"/>
+    </linearGradient>
+    <pattern id="dots" width="4" height="4" patternUnits="userSpaceOnUse">
+      <path fill="#71deff" d="M0 0h1v1H0zM2 2h1v1H2z"/>
+    </pattern>
+    <pattern id="keys" width="6" height="4" patternUnits="userSpaceOnUse">
+      <path fill="#666883" d="M0 0h5v4H0z"/>
+      <path fill="#fffae5" d="M0 0h4v3H0z"/>
+    </pattern>
+    <g id="spark" fill="#c4fcff">
+      <path d="M-1-6h2V6h-2zM-5-1H5v2H-5z"/><path fill="white" d="M-2-2h4v4h-4z"/>
+    </g>
+    <g id="window">
+      <path fill="#041541" d="M1 1h38v27H1z"/>
+      <path fill="#fffce8" d="M0 0h37v26H0z"/>
+      <path fill="#a3aabd" d="M1 1h36v25H1z"/>
+      <path fill="#001e91" d="M2 2h33v5H2z"/>
+      <path fill="white" d="M3 3h3v3H3zM31 3h3v3h-3zM2 8h33v16H2z"/>
+    </g>
+  </defs>
+
+  <path fill="url(#sky)" d="M0 0h160v268H0z"/>
+  <g shape-rendering="crispEdges">
+    <path fill="url(#dots)" opacity=".55" d="M0 46h24v20h14v19h20v42H0zM114 0h46v89h-12V60h-11V42h-23zM0 234h30v10h25v11h14v13H0z"/>
+    <path fill="none" stroke="#52e1ff" opacity=".42" d="M0 154H160M0 160H160M0 170H160M0 185H160M0 205H160M0 235H160M80 154L-300 268M80 154L-116 268M80 154L-22 268M80 154L44 268M80 154L116 268M80 154L182 268M80 154L276 268M80 154L460 268"/>
+    <path fill="#72e6ff" d="M98 31h2v2h-2zM42 57h2v2h-2zM10 99h2v2h-2zM144 135h3v3h-3zM7 139h3v3H7zM20 246h2v2h-2zM134 252h2v2h-2z"/>
+    <use href="#spark" x="125" y="46"/><use href="#spark" x="70" y="65"/>
+    <use href="#spark" x="15" y="76"/><use href="#spark" x="148" y="107"/>
+    <path fill="#69daff" d="M118 74h5v5h-5zM131 65h7v7h-7zM142 54h4v4h-4zM99 62h4v4h-4z"/>
+  </g>
+
+  <!-- Slanted block lettering and speed lines. -->
+  <g transform="translate(22 20) skewX(-14)">
+    <path fill="#6cebff" d="M-23 0H-2v3h-21zM-23 6H-2v3h-21zM-23 12H-2v3h-21zM-23 18H-2v3h-21z"/>
+    <path fill="white" fill-rule="evenodd" d="M0 0h19l4 4v6l-4 4 5 7h-8l-5-7H7v7H0zM7 5v5h8l1-1V6l-1-1zM25 0h22v6h-8v15h-7V6h-7zM49 0h17l6 6v9l-6 6H49zM56 5v11h7l2-2V7l-2-2z"/>
+    <path fill="#6cebff" d="M0 24h72v2H0z"/>
+  </g>
+
+  <!-- Desktop chassis and monitor. -->
+  <g stroke="#071a4b" stroke-width="1.5" stroke-linejoin="round">
+    <path fill="#071848" opacity=".7" d="M10 191l50-24 96 14-50 30z"/>
+    <path fill="#8688a2" d="M16 169l42-20 87 13v21l-39 23-90-16z"/>
+    <path fill="#f3f1df" d="M16 169l42-20 87 13-39 22z"/>
+    <path fill="#6a708d" d="M106 184l39-22v21l-39 23z"/>
+    <path fill="#9495a1" d="M40 166v-12l55 9 13-6v15l-16 7-52-9z"/>
+    <path fill="#c4c6bf" d="M40 159l52 8v12l-52-9z"/>
+    <path fill="#868da6" d="M22 86l32-15 76 10 10 8v52l-29 34-89-14z"/>
+    <path fill="#faf6e5" d="M22 86l32-15 76 10 10 8-29 12z"/>
+    <path fill="#686f92" d="M111 101l29-12v52l-29 34z"/>
+  </g>
+  <path fill="#a2a3b0" d="M113 101l10-4v63l-10 12z"/>
+  <path fill="none" stroke="#27375b" stroke-width="2" d="M126 104l11-6m-11 10 11-6m-11 10 11-6m-11 10 11-6m-11 10 11-6m-11 10 11-6"/>
+  <path fill="none" stroke="#aaa99f" stroke-width="1.5" d="M63 76l33 5m-38-3 33 5m-38-3 33 5m-38-3 33 5"/>
+  <g transform="translate(22 86) skewY(9.4)">
+    <rect width="89" height="75" rx="3" fill="#d9d9cd" stroke="#071a4b" stroke-width="2"/>
+    <path fill="none" stroke="#fffdec" stroke-width="2" d="M2 72V2h84"/>
+    <path fill="none" stroke="#979ba2" stroke-width="2" d="M3 73h84V3"/>
+    <rect x="7" y="7" width="74" height="56" rx="6" fill="#fcfbea"/>
+    <rect x="7" y="6" width="73" height="55" rx="5" fill="#65677c"/>
+    <rect x="10" y="9" width="69" height="51" rx="6" fill="url(#glass)" stroke="#07183e" stroke-width="2"/>
+    <g transform="translate(16 14)">
+      <use href="#window"/>
+      <path fill="#2458ab" d="M4 10h29v12H4z"/>
+      <path fill="#8cecff" d="M6 12h16v1H6zM6 15h8v1H6zM6 18h13v1H6z"/>
+    </g>
+    <g transform="translate(35 27)">
+      <use href="#window"/>
+      <path fill="#0b325f" d="M4 9h29v14H4z"/>
+      <path stroke="#78ffce" fill="none" stroke-width="1.5" d="M7 12l4 3-4 3m6 0h6"/>
+    </g>
+    <path fill="#777989" d="M9 67h12v2H9zM66 66h6v4h-6zM75 65h6v6h-6z"/>
+    <path fill="#70ff40" d="M67 67h4v2h-4z"/>
+    <path fill="#fffbed" d="M75 65h5v5h-5z"/>
+  </g>
+  <g transform="translate(16 169) skewY(10)">
+    <path fill="#d0d0c8" stroke="#071a4b" stroke-width="1.5" d="M0 0h90v21H0z"/>
+    <path fill="none" stroke="#fffeef" d="M1 20V1h87"/>
+    <path fill="#343a57" d="M7 6h5v7H7zM22 7h12v2H22zM45 3h39v14H45z"/>
+    <path fill="#5feb35" d="M8 7h3v4H8z"/>
+    <path fill="#a5a9ae" d="M46 4h37v12H46z"/>
+    <path fill="#161c39" d="M49 7h30v3H49zM74 12h6v2h-6z"/>
+  </g>
+  <!-- Keyboard and installation media. -->
+  <g transform="translate(28 198) skewY(10) skewX(-42)">
+    <path fill="#757f98" stroke="#061849" stroke-width="2" d="M0 0h71v18H0z"/>
+    <path fill="#ebeedf" d="M0 0h70v15H0z"/>
+    <path fill="url(#keys)" d="M2 1h53v12H2zM58 1h10v12H58z"/>
+    <path fill="#fdfcef" stroke="#777b91" d="M12 10h29v3H12z"/>
+  </g>
+  <g transform="translate(119 211) rotate(-23)">
+    <circle r="30" fill="#051c60"/>
+    <circle cy="-2" r="28" fill="url(#disc)" stroke="#d4e5ff"/>
+    <path fill="#788bd4" d="M0-2l-12-25 16-2zM0-2l15 23-17 4z"/>
+    <path fill="#f3a5f8" d="M0-2l24-13 3 8zM0-2l-23 15-4-10z"/>
+    <path fill="#fff5a8" d="M0-2l24-13-5-6zM0-2l-23 15 5 5z"/>
+    <circle cy="-2" r="24" fill="none" stroke="#fff" opacity=".7"/>
+    <circle cy="-2" r="10" fill="#cddcef" stroke="#496393"/>
+    <circle cy="-2" r="5" fill="#083388" stroke="white" stroke-width="1.5"/>
+  </g>
+  <use href="#spark" x="141" y="190"/>
+</svg>

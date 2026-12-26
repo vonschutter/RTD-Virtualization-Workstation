@@ -9,7 +9,7 @@
 #:: Author(s):  RTD Team (vonschutter)
 #:: Version:    1.1
 #::
-#:: Purpose:     Install, remove or purge RTD Workstation while preserving guests and personal data.
+#:: Purpose:     Install, repair, remove or purge RTD Workstation while preserving guests and personal data.
 #::
 #:: Usage:       "sudo ./install.sh"  |  "./install.sh --check"  |  "curl -fsSL URL | bash"
 #::
@@ -55,14 +55,15 @@ tracked_install() {
     (
         export LC_ALL=C
         [[ ! -L $state && ! -L $state/$backend ]] || exit 1
-        install -d -m 700 "$state"
-        temp=$(mktemp -d "$state/run.XXXXXXXX")
+        # Optional transactions may be called in a conditional (no errexit).
+        install -d -m 700 "$state" || exit 1
+        temp=$(mktemp -d "$state/run.XXXXXXXX") || exit 1
         trap 'rm -r -- "$temp"' EXIT
-        package_inventory "$backend" > "$temp/before"
+        package_inventory "$backend" > "$temp/before" || exit 1
         # A failed lock acquisition may mean another installer was active.
         # Never claim changes observed during a failed transaction.
         "$@" || exit "$?"
-        package_inventory "$backend" > "$temp/after"
+        package_inventory "$backend" > "$temp/after" || exit 1
         comm -13 "$temp/before" "$temp/after" >> "$state/$backend"
     )
 }
@@ -111,10 +112,10 @@ refresh_menu() {
 legacy_files() {
     printf '%s\n' .gitignore install.sh rtd-workstation pyproject.toml profile.schema.json rtd-vw.desktop \
         {AGENTS,ARCHITECTURE,CONFIGURATION_SCHEMA,GNOME_UX_PLAN,HELP,IMPLEMENTATION_PLAN,README,REQUIREMENTS,RTD_INTEGRATION,SEMANTIC_INDEX,SUPPORTED_OPERATING_SYSTEMS,TESTING}.md \
-        packaging/{build-deb.sh,prerequisites.sh,progress.sh,ubuntu-cd.asc} tools/{index,semantic_index}.py image/README/1797540654759.png \
-        docs/{account,compact-classic,console,cpu-editor,cpu-settings,debian-graphical,deployment,desktop,edit-connection,guest-ssh,help,host-status,install-progress,installer-zenity,local-host,machine,media,new-machine,overview,preferences,remote-console,resources,review,sizes,ssh-session,templates,theme-comparison}.png \
-        examples/{debian-lab,interactive,server-template,ubuntu-dev}.yaml tests/test_{console,core,desktop,hardening,index,install,presets,processors,unattended}.py \
-        rtd_vw/{__init__,__main__,answers,background,cli,cloning,console,defaults,desktop,hardware,help_viewer,icons,inventory,legacy,media,metrics,navigation,presets,processors,profile,providers,resources,rtd,services,ssh_terminal,store,target,templates,transport,widgets,wizard,workspace}.py \
+        packaging/{build-deb.sh,installer.css,installer.svg,prerequisites.sh,progress.sh,ubuntu-cd.asc} tools/{index,semantic_index}.py image/README/1797540654759.png \
+        docs/{account,compact-classic,console,cpu-editor,cpu-settings,debian-graphical,deployment,desktop,edit-connection,guest-rdp,guest-ssh,help,host-status,install-progress,installer-zenity,local-host,machine,media,new-machine,overview,preferences,remote-console,resources,review,sizes,ssh-session,templates,theme-comparison}.png \
+        examples/{debian-lab,interactive,server-template,ubuntu-dev}.yaml tests/test_{console,core,desktop,hardening,index,install,presets,processors,rdp,unattended}.py \
+        rtd_vw/{__init__,__main__,answers,background,cli,cloning,console,defaults,desktop,guest_address,hardware,help_viewer,icons,inventory,legacy,media,metrics,navigation,presets,processors,profile,providers,rdp,resources,rtd,services,ssh_terminal,store,target,templates,transport,widgets,wizard,workspace}.py \
         rtd_vw/ssh-strict rtd_vw/workstation.css rtd_vw/classic.css
 }
 
@@ -288,16 +289,17 @@ bootstrap() {
             echo "       bash install.sh --development   Explicitly track the current master branch"
             echo "       Standalone default revision: $revision"
             echo "       ./install.sh --check           Check requirements (read only)"
+            echo "       sudo ./install.sh --repair     Install missing prerequisites, including RDP support"
             echo "       sudo ./install.sh --uninstall  Remove application files and the menu entry"
             echo "       sudo ./install.sh --purge      Also remove private runtime, signing key and tracked new packages"
             echo "Neither removal option deletes guest disks or user settings."
             exit 0 ;;
-        --check|--uninstall|--purge|'') ;;
+        --check|--repair|--uninstall|--purge|'') ;;
         *) echo "Unknown option: $1. See --help." >&2; exit 2 ;;
     esac
     if (( $# > 1 )); then echo "Too many arguments. See --help." >&2; exit 2; fi
-    if [[ -n $root && ${1:-} == --check ]]; then
-        echo "--check inspects the running system. Unset DESTDIR first." >&2
+    if [[ -n $root && ( ${1:-} == --check || ${1:-} == --repair ) ]]; then
+        echo "$1 targets the running system. Unset DESTDIR first." >&2
         exit 2
     fi
     if [[ -n $root && ( $root != /* || $(realpath -m -- "$root") == / ) ]]; then
@@ -326,7 +328,7 @@ bootstrap() {
     fi
 
     cd -- "$source_dir"
-    if [[ -L $app || ( $source_dir -ef $app && ${1:-} != --check ) ]]; then
+    if [[ -L $app || ( $source_dir -ef $app && ${1:-} != --check && ${1:-} != --repair ) ]]; then
         echo "Install from a separate checkout into a non-symlink directory." >&2
         exit 1
     fi
@@ -345,6 +347,10 @@ bootstrap() {
         ensure_prerequisites "${1:-install}"
         echo "Prerequisite checks passed."
         if [[ ${1:-} == --check ]]; then exit 0; fi
+        if [[ ${1:-} == --repair ]]; then
+            install_progress 3
+            exit 0
+        fi
     fi
 
     install_progress 3
@@ -355,7 +361,7 @@ bootstrap() {
     if [[ ! -e $app/.rtd-files && -f $app/rtd-workstation && -f $app/rtd_vw/__main__.py ]]; then
         legacy_files > "$app/.rtd-files"
     fi
-    for file in .gitignore ./*.md pyproject.toml profile.schema.json rtd-vw.desktop packaging/ubuntu-cd.asc \
+    for file in .gitignore ./*.md pyproject.toml profile.schema.json rtd-vw.desktop packaging/{ubuntu-cd.asc,installer.css,installer.svg} \
         rtd_vw/*.py rtd_vw/*.css docs/*.png image/README/*.png examples/*.yaml tests/*.py; do
         install -D -m 644 -- "$file" "$app/$file"
         printf '%s\n' "${file#./}" >> "$app/.rtd-files"

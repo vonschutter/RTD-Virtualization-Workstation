@@ -23,16 +23,20 @@ Use this guide alongside the workstation. Open **☰ → Help** or press **F1** 
 1. Open a terminal in the project directory on a supported x86-64 Debian, Fedora or SUSE family system. Run `./install.sh --check` to inspect the local runtime without installing anything.
 2. To install for all users, run `sudo ./install.sh`. The installer uses your distribution's package manager. Its progress bar counts phases, not elapsed time. Wait for the final menu entry path.
 3. Search the GNOME or KDE application menu for **RTD Virtualization Workstation**. Start it as your normal desktop user, never as root.
-4. If you prefer to run from the checkout, use `./rtd-workstation` instead. It checks the desktop runtime before opening a window. It does not install missing packages.
+4. If you prefer to run from the checkout, use `./rtd-workstation` instead. It checks the desktop runtime and local tools. If any are missing, the launcher can offer a repair. Review the installer location and approve only a trusted checkout. Declining leaves the system unchanged. Missing core bindings prevent startup.
 5. To update a checkout installation, close the application, update the checkout, then run the installer again from that checkout. Do not run the installation from inside its destination.
 
 ### Follow installation progress
 
 The installer uses Zenity when it can open a desktop window. Otherwise it tries **dialog** in the terminal, then falls back to a text progress bar and a list of remaining steps. No extra software is required for progress reporting.
 
-![Zenity showing two completed steps while RTD verifies the runtime](docs/installer-zenity.png)
+![Zenity installer with a retro workstation illustration and two of five steps complete](docs/installer-zenity.png)
 
-The heading shows the current step. Boxes are checked automatically when each step finishes. Keep the terminal open for package prompts and the final installation paths. Closing the progress window does not cancel the installation. If a step fails, the terminal shows the failed step and diagnostic output.
+The heading shows the current step. Boxes are checked automatically when each step finishes. The segmented bar shows overall progress: two of five completed steps means 40%, even if one step takes longer than the others. The illustration and colors apply only to this installer window. Keep the terminal open for package prompts and the final installation paths. Closing the progress window does not cancel the installation. If a step fails, the terminal shows the failed step and diagnostic output.
+
+### Repair dependencies
+
+Run `./install.sh --check` to diagnose missing components without changing the system. Run `sudo ./install.sh --repair` from the checkout or `sudo /opt/rtd-virtualization-workstation/install.sh --repair` for a script installation. This reruns dependency setup and verification without copying application code or replacing the menu entry. The installer also attempts to install Remmina and its RDP plugin. If your repositories lack the optional client, other features remain usable. For a Debian package installation, use the system package manager to repair its dependencies.
 
 ### Install from a standalone script
 
@@ -389,7 +393,7 @@ For a text-only server, SSH sends terminal input and output instead of screen im
 
 1. Make sure the guest is running, its network is up and an SSH server is listening. On Linux, use the console to check `ip addr` and `systemctl status ssh` (Debian/Ubuntu) or `systemctl status sshd` (Fedora/SUSE). Permit the SSH port only from trusted sources.
 2. Select the VM and choose **Overview → SSH Terminal…**. You can also right-click the machine or use **SSH…** below its console. The overview shortcut does not open a display or take over another viewer.
-3. Check **Guest address**. Workstation looks up libvirt DHCP leases and then tries the QEMU guest agent if needed. If neither knows the address, type an IP, hostname or SSH alias. You can type while the lookup runs.
+3. Check **Guest address**. Select a suggested IP or type an IP, hostname or SSH alias. The refresh button beside the field asks for updated addresses without overwriting a saved or manually entered value.
 4. Enter the **guest** username, not necessarily the account used to manage the host. Leave the username or port blank to use your OpenSSH defaults. The usual port is 22.
 5. For a remote host, **Connect through…** uses the saved virtualization host as an SSH jump host. It must allow TCP forwarding and reach the guest. Clear this option for a directly reachable address. A user-mode virtual network may need a port forward; no forwarding rules are created for you.
 6. To replace **Open Console** on this VM's overview with **Open SSH**, select **Use SSH as the main connection for this VM**. Choose **Connect**. Workstation saves the address, username, port and choices per host and VM, never the password. To change them later, close the SSH session and choose **SSH Terminal…** again.
@@ -409,13 +413,31 @@ The guest stays highlighted in the sidebar. Switch between **Console** and **SSH
 - **Reconnect** is for a session that has ended. It opens a new connection to the same destination; it cannot recover a terminated shell.
 - **Close SSH** closes only the terminal. The VM stays open. Closing the entire VM view or disconnecting the virtualization host also ends its SSH session.
 
+### Find a guest IP for SSH or RDP
+
+Both dialogs use the host's libvirt API (the same address sources as `virsh domifaddr`). They try DHCP leases, a configured QEMU guest agent and the host's ARP table. For a bridged or direct adapter, the workstation also checks its own IPv4 neighbor cache for the VM's exact MAC address. A bridge can carry guest traffic without the hypervisor learning its IP.
+
+- While the field is empty, the dialog retries up to three times at four-second intervals. Typing or closing the dialog stops retries. Use **Refresh guest IP addresses** beside the field to look again.
+- Choose another address from the list if the guest has multiple addresses. An old DHCP lease or ARP entry can outlive an address change. Verify the destination before trusting an SSH key or RDP certificate.
+- If the field stays empty, use `ip addr` on Linux or `ipconfig` on Windows in the console. For consistent discovery on bridged networks, configure the QEMU guest-agent channel and run the QEMU guest agent inside the guest. The address lookup does not scan the network.
+
 ### Connect to the virtualization server
 
 Select the connected remote **host**, not a VM, then choose **SSH Terminal** beside the storage and network actions. This uses the verified host connection and its non-interactive SSH authentication. The sidebar highlights the server. Choose **Return to SSH** on its host page to resume that same terminal. Closing a terminal ends that shell, not the VM.
 
-## Use RDP with an external client
+## Connect with Remote Desktop (RDP)
 
-Workstation does not embed RDP. For a graphical desktop, start an RDP client such as Remmina with its RDP plugin. Connect to the guest's address, not the virtualization server's management address.
+1. Select the running guest and choose **Overview → Remote Desktop (RDP)…**. You can also right-click the VM or choose **RDP…** below its console. The desktop opens in a separate Remmina window, not in the SPICE console.
+2. Confirm the guest address. Workstation suggests an address using the same lookup as SSH and checks one selected TCP port, initially **3389**. Use **Refresh guest IP addresses** beside the field to repeat discovery. If discovery fails, enter a routable guest IP address or hostname. For a different address or port, select **Check port** after editing.
+3. For remote hosts, **Use SSH tunnel** is selected by default. Workstation checks reachability from the virtualization host, then Remmina manages the SSH tunnel. The host needs Python 3 for the check and must allow TCP forwarding. Remmina must be able to authenticate to it with your SSH keys or agent. Clear the checkbox and check the port again if your workstation can reach the guest directly.
+4. If **Install RDP Support…** appears, the local client or plugin is missing. Review the packages, choose **Install** and authenticate with the system prompt. Close the package output when it finishes. Workstation rechecks availability. Installation affects this workstation, not your guest.
+
+![A reachable RDP port on a Windows guest behind an SSH virtualization host](docs/guest-rdp.png)
+
+5. **Connect** becomes available when the port responds and the client is installed. A TCP response does not verify the protocol or credentials. Verify the SSH host key if prompted, check the guest certificate and sign in through Remmina. Workstation remembers the address, port and route for this VM, not the password.
+6. If the check fails, verify the guest is running, the service is listening and the firewall permits the selected route. Check the address again after DHCP changes. A successful remote check followed by a failed connection can indicate an SSH forwarding restriction or different SSH key configuration in Remmina.
+
+### Configure the guest
 
 - **Windows:** Enable Remote Desktop on a supported Pro, Enterprise, Education or Server edition. Grant the login account access and keep Network Level Authentication enabled. Windows Home cannot accept incoming Microsoft Remote Desktop sessions.
 - **Linux:** Use GNOME Remote Login for a remote login session, GNOME Desktop Sharing for an existing desktop, or xrdp with a compatible graphical session such as Xorg with xorgxrdp. A server with only a TTY has no desktop to share. Use SSH instead.

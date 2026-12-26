@@ -1,0 +1,50 @@
+/* Private Zenity theme: GTK 3 uses a dialog box, GTK 4 an Adwaita message area. */
+window {
+    color: #141622;
+    background: #d6d3ce;
+    border-radius: 0;
+    box-shadow: none;
+    border: 2px solid;
+    border-color: #ffffff #343434 #343434 #ffffff;
+}
+.message-area, .heading-bin, .response-area {
+    margin: 0;
+    padding: 0;
+}
+.message-area { padding: 3px; }
+.heading-bin {
+    background: linear-gradient(to right, #000080, #1084d0);
+    color: white;
+    padding: 6px;
+}
+.heading-bin label {
+    color: white;
+    font-size: 1.12em;
+    font-weight: bold;
+}
+dialog > box, .message-area > .child {
+    margin: 0;
+    min-height: 220px;
+    padding: 26px 26px 22px 186px;
+    background-image: url("../sidebar.svg"), linear-gradient(to right, #081854 160px, #d6d3ce 160px);
+    background-size: 160px 268px, 100% 100%;
+    background-position: left center, left top;
+    background-repeat: no-repeat;
+}
+dialog > box > box { min-width: 332px; }
+dialog label, .message-area > .child label { color: #141622; }
+progressbar trough {
+    min-height: 16px;
+    border-radius: 0;
+    background: #c6c6c6;
+    border: 2px solid;
+    border-color: #727272 #ffffff #ffffff #727272;
+    padding: 2px;
+}
+progressbar progress {
+    min-height: 16px;
+    border-radius: 0;
+    border: none;
+    box-shadow: none;
+    background: repeating-linear-gradient(to right, #000080 0px, #000080 12px, #c6c6c6 12px, #c6c6c6 15px);
+}

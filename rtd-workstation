@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run this checkout from any directory without changing the caller's environment.
+# Start Workstation as the desktop user. Offer a separate, elevated dependency
+# repair if the desktop cannot start; never elevate the GUI or CLI itself.
 set -euo pipefail
 root="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
 if [[ -x "$root/.venv/bin/python" ]]; then
@@ -9,13 +10,54 @@ elif [[ $root == /opt/rtd-virtualization-workstation || $root == /usr/lib/rtd-vw
 else
     python=python3
 fi
+offer_runtime_repair() {
+    local question="Install missing Workstation dependencies with $root/install.sh --repair? This runs the installer as administrator. Only continue if you trust this installation."
+    local answer
+    local -a elevate=()
+    [[ -x $root/install.sh ]] || return 1
+    if [[ -t 0 && -t 2 ]]; then
+        read -r -p "$question [y/N] " answer || return 1
+        [[ $answer == [Yy] || $answer == [Yy][Ee][Ss] ]] || return 1
+    elif [[ -z ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then
+        return 1
+    elif command -v zenity >/dev/null; then
+        zenity --question --no-markup --title="RTD Workstation" --text="$question" \
+            --ok-label="Install Dependencies" --cancel-label="Cancel" || return 1
+    elif command -v kdialog >/dev/null; then
+        kdialog --title "RTD Workstation" --yesno "$question" || return 1
+    else
+        return 1
+    fi
+    if (( EUID != 0 )); then
+        if [[ -t 0 && -x /usr/bin/sudo ]]; then
+            elevate=(/usr/bin/sudo --)
+        elif [[ -x /usr/bin/pkexec ]]; then
+            elevate=(/usr/bin/pkexec)
+        else
+            return 1
+        fi
+    fi
+    "${elevate[@]}" "$root/install.sh" --repair
+}
+
 if (( $# == 0 )); then
     # shellcheck source=packaging/prerequisites.sh
-    if ! source "$root/packaging/prerequisites.sh" || ! check_console_runtime "$python"; then
+    runtime=0
+    if source "$root/packaging/prerequisites.sh"; then
+        check_console_runtime "$python" || runtime=$?
+        if (( runtime )) && offer_runtime_repair; then
+            if [[ -x $root/.venv/bin/python ]]; then python=$root/.venv/bin/python; fi
+            runtime=0
+            check_console_runtime "$python" || runtime=$?
+        fi
+    else
+        runtime=1
+    fi
+    if (( runtime == 1 )); then
         if [[ $root == /opt/rtd-virtualization-workstation ]]; then
-            hint="Run $root/install.sh --check for details. Rerun the installer from a checkout to repair."
+            hint="Run $root/install.sh --check for details or sudo $root/install.sh --repair."
         elif [[ -f $root/install.sh ]]; then
-            printf -v hint 'Run %q --check for details or sudo %q to repair.' "$root/install.sh" "$root/install.sh"
+            printf -v hint 'Run %q --check for details or sudo %q --repair.' "$root/install.sh" "$root/install.sh"
         else
             hint="Reinstall the rtd-vw package and its dependencies."
         fi

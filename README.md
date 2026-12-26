@@ -48,7 +48,7 @@ sudo ./install.sh
 
 The [installer](install.sh) detects the distribution and installs [prerequisites](packaging/prerequisites.sh) using APT, DNF or Zypper. This includes the desktop bindings, QEMU/libvirt, media and cloning tools, SPICE, UEFI and software TPM support. It needs accessible package repositories and a distribution providing Python 3.11+, PyGObject 3.42+ and libvirt 9+. Derivatives need equivalent packages in their enabled repositories. If the distribution’s Python libraries are too old, the installer uses PyPI wheels in a private virtual environment with access to the system GTK bindings.
 
-The installer shows a [progress bar and checklist](docs/installer-zenity.png) using **Zenity** on a graphical desktop or **dialog** in an interactive terminal. If neither is usable, it prints the existing text progress bar and remaining steps. Neither viewer is required. Progress measures completed phases, not download time.
+The installer shows a [progress bar and checklist](docs/installer-zenity.png) using **Zenity** on a graphical desktop or **dialog** in an interactive terminal. Zenity 3 and 4 get an illustrated, 1990s-style sidebar and a segmented progress bar without changing your desktop theme. If neither viewer is usable, the installer prints the text progress bar and remaining steps. Progress measures completed phases, not download time.
 
 Run `./install.sh --check` without sudo for a read-only runtime check. The installer does not change group membership, start services, configure storage or provision remote hosts. Local KVM requires hardware virtualization, access to the libvirt service and a configured pool and network. A nonempty `DESTDIR` stages files only and skips host changes.
 
@@ -71,7 +71,7 @@ From the project directory, run the Bash launcher as your regular desktop user:
 ./rtd-workstation
 ```
 
-The launcher checks the selected Python interpreter, GTK and console bindings before opening the desktop. It never installs packages at startup. CLI commands skip this check. Use `./install.sh --check` for the full local virtualization toolchain.
+The launcher checks Python, GTK, console bindings and local tools before opening the desktop. If components are missing it offers to run a trusted installer with administrator approval. CLI commands skip this check. Use `./install.sh --check` for read-only diagnostics or `sudo ./install.sh --repair` to repair dependencies without reinstalling the application.
 
 The launcher also works by absolute path or symlink. It uses the project virtual environment when present, otherwise the system Python 3.11+. The GTK, libvirt and Python dependencies listed in [the packaging script](packaging/build-deb.sh) must be installed. Unlock your system keyring before creating a guest.
 
@@ -141,9 +141,13 @@ The same options apply to **New Virtual Machine** and **Create Template**.
 
 ## SSH terminals and remote desktops
 
+SSH and RDP suggest [guest IP addresses](HELP.md#find-a-guest-ip-for-ssh-or-rdp) from libvirt DHCP leases, the guest agent or the host's ARP table. For bridged and direct networks, the workstation can also match cached IPv4 addresses to the guest's MAC. Use the refresh button beside **Guest address** if the VM has just started.
+
 For a running server VM, choose **Overview → [SSH Terminal…](docs/guest-ssh.png)** for a resizable shell without opening the graphical console. Confirm the guest address and account. A remote virtualization host can act as an SSH jump host for private VM networks. Select **Use SSH as the main connection for this VM** for one-click access next time. The [SSH tab](docs/ssh-session.png) stays beside **Console** while the session is open. Switch back to it without logging in again. To administer the hypervisor itself, select the remote host in the sidebar and click **SSH Terminal** instead. See [SSH setup and troubleshooting](HELP.md#open-an-ssh-terminal).
 
-**RDP** requires a running desktop service inside the target OS. It is not a libvirt console. Use an external client such as Remmina for [Windows or Linux remote desktops](HELP.md#use-rdp-with-an-external-client). Keep the graphical or serial console for boot and network recovery.
+Choose **Overview → [Remote Desktop (RDP)…](docs/guest-rdp.png)** on a running VM. Workstation checks the selected guest port (default TCP 3389) directly or from the SSH host. **Connect** opens Remmina only after a successful check. See [RDP setup and troubleshooting](HELP.md#connect-with-remote-desktop-rdp). The graphical and serial consoles remain available for boot and network recovery.
+
+The installer attempts to add Remmina and its RDP plugin. If either is missing, **Install RDP Support…** offers to install the local packages after confirmation: `remmina` and `remmina-plugin-rdp` on Debian/Ubuntu and SUSE, or `remmina` and `remmina-plugins-rdp` on Fedora. Package availability depends on enabled repositories. The installer does not enable remote access inside a guest.
 
 ## Console Options
 

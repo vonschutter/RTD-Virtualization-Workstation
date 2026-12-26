@@ -10,7 +10,7 @@ With system Python dependencies and pytest available, run `python3 -m pytest -q`
 
 Installer tests use temporary `DESTDIR` trees for current and legacy removal, standalone purge, repeat runs and preservation of unrelated files. Mock Debian and RPM tools verify package tracking and dependency refusal without removing host packages.
 
-The progress tests use substitute viewers and a pseudo-terminal to check selection order, checkboxes, percentages, fallback and error propagation. The [Zenity screenshot](docs/installer-zenity.png) shows the native viewer with simulated phase updates. A real terminal gauge was also exercised without installing packages.
+The progress tests use substitute viewers and a pseudo-terminal to check selection order, checkboxes, percentages, per-process theme isolation, cleanup, fallback and error propagation. The illustrated sidebar was rendered with Zenity 3.44 and 4.2 on an isolated X display. The [Zenity screenshot](docs/installer-zenity.png) shows the native GTK 4 viewer with simulated phase updates. A real terminal gauge was also exercised without installing packages.
 
 ## Compact appearance
 
@@ -81,7 +81,16 @@ Ubuntu 26.04, Python 3.14, libvirt 12, virt-install 5.1, KVM. Fresh HOME and XDG
 
 ## SSH terminal checks
 
-GTK tests cover guest and host selection, address suggestions, manual overrides, saved primary actions, stale dialogs, disconnect, child exit and reconnect. Switching among the VM console, SSH and other machines reuses the original terminal. A separate local PTY check retained keyboard focus, output and input across three round trips. The [SSH session screenshot](docs/ssh-session.png) uses sample inventory and simulated shell output. Transport tests cover IPv6, jump ports, host key separation and unavailable address sources. A separate local check opened an embedded VTE session directly and through an OpenSSH jump on two loopback ports with disposable keys and a restricted test server. Both returned the expected output and confirmed a remote TTY. RDP was investigated, not connected or enabled.
+GTK tests cover guest and host selection, address suggestions, manual overrides, saved primary actions, stale dialogs, disconnect, child exit and reconnect. Switching among the VM console, SSH and other machines reuses the original terminal. A separate local PTY check retained keyboard focus, output and input across three round trips. The [SSH session screenshot](docs/ssh-session.png) uses sample inventory and simulated shell output. Transport tests cover IPv6, jump ports, host key separation and unavailable address sources. A separate local check opened an embedded VTE session directly and through an OpenSSH jump on two loopback ports with disposable keys and a restricted test server. Both returned the expected output and confirmed a remote TTY.
+
+## Guest address discovery
+
+Tested a running Windows VM with a bridged NIC, no configured agent and no host DHCP lease. Initially neither the host ARP table nor `virsh domifaddr` reported IPv4. Both dialogs' lookup paths matched the workstation's cached entry by MAC. The selected RDP port responded from the host, whose ARP table then confirmed the same mapping. Automated checks cover stale results, cancellation, manual edits, refresh and rejection of incomplete or unrelated neighbor entries.
+
+## Remote Desktop checks
+
+- Used isolated X displays and a disposable, loopback-only FreeRDP server. The installed Remmina client opened the generated profile, showed the certificate and authenticated with a temporary account. Verified the test desktop both directly and through a private SSH server restricted to forwarding the test port. This does not qualify every Windows or Linux guest.
+- Checked a closed port, a responding listener, SSH failures and timeouts, profile permissions and cleanup, stale callbacks, changes to the address or route and installation consent. Package tests use simulated APT, DNF and Zypper commands. No host packages were changed. The [RDP dialog](docs/guest-rdp.png) uses sample inventory and a simulated successful check.
 
 ## Processor checks
 

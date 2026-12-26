@@ -73,6 +73,9 @@ class VMWorkspace(Gtk.Box):
         self.controls["ssh"] = button(
             "SSH Terminal…", self.open_ssh, "utilities-terminal-symbolic"
         )
+        self.controls["rdp"] = button(
+            "Remote Desktop (RDP)…", self.open_rdp, "computer-symbolic"
+        )
         self.notes_key = "notes:" + self.host + self.uuid
         self.notes = editor()
         self.notes.set_sensitive(False)
@@ -97,9 +100,10 @@ class VMWorkspace(Gtk.Box):
             pack(
                 box(True, 16, 20),
                 card(
-                    spread(self.heading, self.controls["ssh"], self.settings),
+                    spread(self.heading, self.settings),
                     self.summary,
                     detail(self.owner.host_label(self.host) + "   ·   " + self.uuid),
+                    pack(box(), self.controls["ssh"], self.controls["rdp"]),
                 ),
                 card(
                     spread(label("Processor Usage", "heading"), self.cpu_check),
@@ -146,6 +150,10 @@ class VMWorkspace(Gtk.Box):
         for operation, control in self.controls.items():
             control.set_sensitive(services.permitted(vm, operation))
         self.ssh_shortcut.set_sensitive(services.permitted(vm, "ssh"))
+        self.rdp_shortcut.set_sensitive(services.permitted(vm, "rdp"))
+
+    def open_rdp(self):
+        self.owner.dispatch("rdp", self.pair)
 
     def open_ssh(self):
         self.owner.dispatch("ssh", self.pair)
@@ -197,11 +205,15 @@ class VMWorkspace(Gtk.Box):
         self.ssh_shortcut = describe(
             button("SSH…", self.open_ssh, style="flat"), "SSH Terminal to Guest"
         )
+        self.rdp_shortcut = describe(
+            button("RDP…", self.open_rdp, style="flat"), "Remote Desktop to Guest"
+        )
         self.bar = pack(
             box(False, 3),
             self.controls["console"],
             self.controls["serial"],
             self.ssh_shortcut,
+            self.rdp_shortcut,
         )
         self.bar.pack_end(detail("Release: Ctrl+Alt"), False, False, 4)
         screen.pack_start(self.displays, True, True, 0)

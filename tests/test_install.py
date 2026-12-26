@@ -17,7 +17,7 @@ def headless_installer(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "frontend", ["zenity", "dialog", "rejected-zenity", "rejected-dialog"]
+    "frontend", ["zenity", "zenity3", "dialog", "rejected-zenity", "rejected-dialog"]
 )
 def test_installer_progress_frontends(tmp_path, frontend):
     # Give dialog a terminal even when the installer has no interactive stdin.
@@ -29,13 +29,24 @@ def test_installer_progress_frontends(tmp_path, frontend):
         TERM="xterm",
         TMPDIR=str(tmp_path),
         DESTDIR=str(tmp_path / "stage"),
+        XDG_CONFIG_HOME=str(tmp_path / "desktop"),
+        ZENITY_MAJOR="3" if frontend == "zenity3" else "4",
     )
-    if frontend in ("zenity", "rejected-zenity"):
+    if "zenity" in frontend:
         env["WAYLAND_DISPLAY"] = "mock-display"
+    original = tmp_path / "desktop" / f"gtk-{env['ZENITY_MAJOR']}.0" / "gtk.css"
+    original.parent.mkdir(parents=True)
+    original.write_text("/* desktop preferences */")
     for viewer in ("zenity", "dialog"):
         path = tmp_path / viewer
         path.write_text(
-            "#!/bin/bash\n"
+            """#!/bin/bash
+if [[ $1 == --version ]]; then echo "$ZENITY_MAJOR.0"; exit 0; fi
+if [[ $1 == --progress ]]; then
+    cp "$XDG_CONFIG_HOME/gtk-$ZENITY_MAJOR.0/gtk.css" "$TMPDIR/installer.css" || exit 1
+    cp "$XDG_CONFIG_HOME/sidebar.svg" "$TMPDIR/sidebar.svg" || exit 1
+fi
+"""
             f'echo "$*" >> "$TMPDIR/{viewer}.args"\n'
             + (
                 "exit 1\n"
@@ -60,7 +71,16 @@ def test_installer_progress_frontends(tmp_path, frontend):
     finally:
         os.close(terminal)
         os.close(master)
-    viewer = "zenity" if frontend == "zenity" else "dialog"
+    assert original.read_text() == "/* desktop preferences */"
+    assert not list(tmp_path.glob("rtd-zenity.*"))
+    if "zenity" in frontend:
+        assert (tmp_path / "sidebar.svg").read_bytes() == (
+            installer.parent / "packaging/installer.svg"
+        ).read_bytes()
+        css = (tmp_path / "installer.css").read_text()
+        assert "../sidebar.svg" in css
+        assert ("border-spacing: 0" in css) == (env["ZENITY_MAJOR"] == "4")
+    viewer = "zenity" if frontend.startswith("zenity") else "dialog"
     args = (tmp_path / f"{viewer}.args").read_text().splitlines()
     assert len(args) == 1
     if result.stdout is not None:
@@ -72,6 +92,8 @@ def test_installer_progress_frontends(tmp_path, frontend):
     if viewer == "zenity":
         assert "--progress" in args[0] and "--no-cancel" in args[0]
         assert not (tmp_path / "dialog.args").exists()
+        assert ("<b>" in frames) == (env["ZENITY_MAJOR"] == "4")
+        assert "Overall progress: 66%" in frames
         checked, pending = "☑", "☐"
     else:
         assert "--gauge" in args[0] and frames.count("XXX\n") == 8
@@ -87,7 +109,9 @@ def test_installer_progress_frontends(tmp_path, frontend):
 
 def test_closed_progress_window_preserves_failure(tmp_path):
     viewer = tmp_path / "zenity"
-    viewer.write_text('#!/bin/bash\nread -r line\necho "$line" > "$TMPDIR/first"\n')
+    viewer.write_text(
+        '#!/bin/bash\nif [[ $1 == --version ]]; then echo 4.2; exit; fi\nread -r line\necho "$line" > "$TMPDIR/first"\n'
+    )
     viewer.chmod(0o755)
     result = subprocess.run(
         [
@@ -116,6 +140,7 @@ def test_closed_progress_window_preserves_failure(tmp_path):
     )
     assert "Step 1 of 5" in (tmp_path / "first").read_text()
     assert result.returncode == 37
+    assert not list(tmp_path.glob("rtd-zenity.*"))
     assert "20%  Install packages" in result.stdout and "100%" not in result.stdout
     assert "Installation failed during: Install packages" in result.stderr
 
@@ -138,6 +163,10 @@ def test_staged_install_and_upgrade(tmp_path):
         )
         assert (app / "HELP.md").read_bytes() == (checkout / "HELP.md").read_bytes()
         assert (app / "docs/desktop.png").is_file()
+        for asset in ("installer.svg", "installer.css"):
+            assert (app / "packaging" / asset).read_bytes() == (
+                checkout / "packaging" / asset
+            ).read_bytes()
         assert (app / "rtd_vw/console.py").read_bytes() == (
             checkout / "rtd_vw/console.py"
         ).read_bytes()
@@ -564,3 +593,109 @@ test ! -e receipt
     assert len(calls) == 3
     assert all(line.endswith("newdep newpkg") for line in calls)
     assert calls[0] == calls[1] and calls[1] != calls[2]
+
+
+@pytest.mark.parametrize(
+    "distro,like,manager,plugin",
+    [
+        ("debian", "", "apt-get", "remmina-plugin-rdp"),
+        ("derivative", "ubuntu debian", "apt-get", "remmina-plugin-rdp"),
+        ("fedora", "", "dnf", "remmina-plugins-rdp"),
+        ("derivative", "rhel fedora", "dnf", "remmina-plugins-rdp"),
+        ("opensuse-tumbleweed", "", "zypper", "remmina-plugin-rdp"),
+        ("sles", "", "zypper", "remmina-plugin-rdp"),
+    ],
+)
+def test_installer_and_desktop_agree_on_rdp_packages(distro, like, manager, plugin):
+    from rtd_vw import rdp
+
+    result = run_helper(
+        """
+ID=$1
+ID_LIKE=$2
+select_packages "$(detect_family)"
+install_transaction() { echo "$@"; }
+rdp_available() { return 1; }
+install_rdp_client
+rdp_available() { return 0; }
+install_rdp_client
+""",
+        distro,
+        like,
+    )
+    assert result.returncode == 0
+    lines = result.stdout.splitlines()
+    assert len(lines) == 2
+    command = rdp.package_command({"ID": distro, "ID_LIKE": like})
+    assert command[0] == "/usr/bin/" + manager and command[-2:] == ["remmina", plugin]
+    assert lines[-1].split() == [manager, *command[1:]]
+
+
+def test_repair_mode_staging_is_read_only_and_progress_has_no_copy(tmp_path):
+    installer = Path(__file__).resolve().parents[1] / "install.sh"
+    result = subprocess.run(
+        [installer, "--repair"],
+        env=dict(os.environ, DESTDIR=str(tmp_path)),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2 and not list(tmp_path.iterdir())
+    progress = run_helper(
+        "set -- --repair; source packaging/progress.sh; install_progress 0; install_progress 3"
+    )
+    assert (
+        progress.returncode == 0
+        and "100%  Complete" in progress.stdout
+        and "Copy workstation" not in progress.stdout
+    )
+
+
+def test_launcher_repair_requires_consent_and_rechecks(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    (tmp_path / "packaging").mkdir()
+    (tmp_path / "packaging/prerequisites.sh").write_text(
+        "check_console_runtime() { echo check >> actions; test -f repaired; }\n"
+    )
+    launcher = tmp_path / "rtd-workstation"
+    launcher.write_text(
+        (root / "rtd-workstation")
+        .read_text()
+        .replace("/usr/bin/pkexec", str(tmp_path / "pkexec"))
+        .replace("/usr/bin/sudo", str(tmp_path / "sudo"))
+    )
+    launcher.chmod(0o755)
+    for name, script in {
+        "install.sh": 'echo "$1" >> actions; touch repaired',
+        "pkexec": 'exec "$@"',
+        "zenity": 'exit "$RESPONSE"',
+        "notify-send": "exit 0",
+        "python3": "echo desktop >> actions",
+    }.items():
+        tool = tmp_path / name
+        tool.write_text("#!/bin/bash\n" + script + "\n")
+        tool.chmod(0o755)
+
+    def launch(response):
+        return subprocess.run(
+            [launcher],
+            cwd=tmp_path,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            env=dict(
+                os.environ,
+                PATH=f"{tmp_path}:{os.environ['PATH']}",
+                DISPLAY=":test",
+                RESPONSE=str(response),
+            ),
+        )
+
+    assert launch(1).returncode == 1
+    assert (tmp_path / "actions").read_text().splitlines() == ["check"]
+    assert launch(0).returncode == 0
+    assert (tmp_path / "actions").read_text().splitlines() == [
+        "check",
+        "check",
+        "--repair",
+        "check",
+        "desktop",
+    ]

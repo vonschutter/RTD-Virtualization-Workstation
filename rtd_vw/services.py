@@ -7,6 +7,7 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 from contextlib import closing
+from pathlib import Path
 from uuid import uuid4
 
 import libvirt
@@ -312,6 +313,7 @@ ALLOWED_STATES = {
     "console": {"Running", "Paused"},
     "serial": {"Running", "Paused"},
     "ssh": {"Running"},
+    "rdp": {"Running"},
     "settings": {"Stopped"},
     "clone": {"Stopped"},
     "template-copy": {"Stopped"},
@@ -350,54 +352,87 @@ def domain(c, name, uuid=None, op=None):
     return d
 
 
-def guest_addresses(uri, name, uid):
-    """Suggest addresses on demand, without probing ports or polling the guest."""
-    with closing(transport.connect(uri)) as conn:
-        guest = domain(conn, name, uid, "ssh")
-        for source in (
-            libvirt.VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_LEASE,
-            libvirt.VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_AGENT,
+def _usable_addresses(values):
+    """Deduplicate unicast suggestions, preferring IPv4 for dual-stack guests."""
+    addresses = set()
+    for value in values:
+        try:
+            ip = ipaddress.ip_address(value)
+        except ValueError:
+            continue
+        if not (
+            ip.is_loopback
+            or ip.is_link_local
+            or ip.is_unspecified
+            or ip.is_multicast
+            or ip.is_reserved
+            or "%" in str(ip)
         ):
+            addresses.add(ip)
+    return [str(ip) for ip in sorted(addresses, key=lambda a: (a.version, int(a)))]
+
+
+def _workstation_arp(macs):
+    """Read only complete local ARP entries for the selected VM's bridged NICs."""
+    if not macs:
+        return []
+    try:
+        lines = Path("/proc/net/arp").read_text().splitlines()
+    except OSError:
+        return []
+    matches = []
+    for line in lines:
+        fields = line.split()
+        if len(fields) != 6 or fields[3].lower() not in macs:
+            continue
+        try:
+            if int(fields[2], 0) & 2:  # Linux ATF_COM: hardware address resolved
+                matches.append(fields[0])
+        except ValueError:
+            continue
+    return _usable_addresses(matches)
+
+
+def guest_addresses(uri, name, uid, op="ssh"):
+    """Use the host's domifaddr APIs before consulting the workstation's LAN cache."""
+    with closing(transport.connect(uri)) as conn:
+        guest = domain(conn, name, uid, op)
+        root = ET.fromstring(guest.XMLDesc(0))
+        nics = {
+            mac.get("address").lower(): nic.get("type")
+            for nic in root.findall("devices/interface")
+            if (mac := nic.find("mac[@address]")) is not None
+        }
+        sources = [libvirt.VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_LEASE]
+        agent = root.find("devices/channel/target[@name='org.qemu.guest_agent.0']")
+        if agent is not None and agent.get("state") != "disconnected":
+            sources.append(libvirt.VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_AGENT)
+        if nics:
+            sources.append(libvirt.VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_ARP)
+        for source in sources:
             try:
                 interfaces = guest.interfaceAddresses(source, 0)
             except libvirt.libvirtError:
                 continue
-            # The guest agent may also report container bridges and VPNs.
-            # Prefer NICs backed by this domain rather than guessing by name.
-            macs = set()
-            if (
-                interfaces
-                and source == libvirt.VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_AGENT
-            ):
-                root = ET.fromstring(guest.XMLDesc(0))
-                macs = {
-                    node.get("address").lower()
-                    for node in root.findall("devices/interface/mac[@address]")
-                }
-            addresses = set()
-            for interface in interfaces.values():
-                if macs and (interface.get("hwaddr") or "").lower() not in macs:
-                    continue
-                for item in interface.get("addrs") or []:
-                    try:
-                        ip = ipaddress.ip_address(item.get("addr"))
-                    except ValueError:
-                        continue
-                    if not (
-                        ip.is_loopback
-                        or ip.is_link_local
-                        or ip.is_unspecified
-                        or ip.is_multicast
-                        or ip.is_reserved
-                        or "%" in str(ip)
-                    ):
-                        addresses.add(ip)
+            # Exclude container bridges, VPNs and unrelated neighbor records.
+            addresses = _usable_addresses(
+                item.get("addr")
+                for interface in interfaces.values()
+                if not nics
+                or (interface.get("hwaddr") or "").lower() in nics
+                or (
+                    source == libvirt.VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_LEASE
+                    and not interface.get("hwaddr")
+                )
+                for item in interface.get("addrs") or []
+            )
             if addresses:
-                return [
-                    str(ip)
-                    for ip in sorted(addresses, key=lambda a: (a.version, int(a)))
-                ]
-    return []
+                return addresses
+    # A bridge forwards Ethernet frames without necessarily populating the
+    # hypervisor's IPv4 neighbor table. The desktop may share that LAN.
+    return _workstation_arp(
+        {mac for mac, kind in nics.items() if kind in ("bridge", "direct")}
+    )
 
 
 def details(uri, name, uuid=None):

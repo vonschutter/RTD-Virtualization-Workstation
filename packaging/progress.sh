@@ -4,13 +4,36 @@
 
 progress_title='RTD Virtualization Workstation · Installer'
 progress_steps=('Check system' 'Install packages' 'Verify runtime' 'Copy workstation' 'Register desktop menu')
-if [[ -n ${DESTDIR:-} ]]; then
+if [[ ${1:-} == --repair ]]; then
+    progress_steps=('Check system' 'Install packages' 'Verify runtime')
+elif [[ -n ${DESTDIR:-} ]]; then
     progress_steps=('Check staging path' 'Copy workstation' 'Register desktop menu')
 fi
 progress_ui=
 progress_pid=
 progress_phase=
 progress_log=
+progress_theme=
+progress_markup=false
+
+# Give this one Zenity process a private GTK stylesheet. Neither the user's
+# GTK settings nor the installer's environment should be changed.
+prepare_zenity_theme() {
+    local assets=${BASH_SOURCE[0]%/*} gtk=$1
+    [[ -r $assets/installer.css && -r $assets/installer.svg ]] || return 1
+    progress_theme=$(mktemp -d -- "${TMPDIR:-/tmp}/rtd-zenity.XXXXXXXX") || return 1
+    install -m 644 "$assets/installer.svg" "$progress_theme/sidebar.svg" || return 1
+    install -Dm 644 "$assets/installer.css" "$progress_theme/$gtk/gtk.css" || return 1
+    if [[ $gtk == gtk-4.0 ]]; then
+        # GTK 3 doesn't understand Adwaita's border-spacing property.
+        printf '\n.message-area { border-spacing: 0; }\n' >> "$progress_theme/$gtk/gtk.css" || return 1
+    fi
+    if (( EUID == 0 )) && [[ ${SUDO_UID:-0} != 0 ]]; then
+        # Only the two public assets are here. The desktop user needs read
+        # access, but must not be able to replace files in a root-owned tree.
+        chmod 755 "$progress_theme" "$progress_theme/$gtk" || return 1
+    fi
+}
 
 # A stale display, rejected GTK connection or invalid terminal can fail just
 # after exec. Check before starting the potentially long package transaction.
@@ -25,7 +48,8 @@ viewer_started() {
 
 # Don't run GTK as root against the invoking user's display under sudo.
 start_zenity_progress() {
-    local -a desktop=()
+    local -a desktop=() theme=()
+    local version gtk width=420
     [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]] && command -v zenity >/dev/null || return 1
     if (( EUID == 0 )) && [[ ${SUDO_UID:-0} != 0 ]]; then
         [[ $SUDO_UID =~ ^[0-9]+$ && ${SUDO_GID:-} =~ ^[0-9]+$ ]] || return 1
@@ -35,8 +59,18 @@ start_zenity_progress() {
             ${DISPLAY+"DISPLAY=$DISPLAY"} ${WAYLAND_DISPLAY+"WAYLAND_DISPLAY=$WAYLAND_DISPLAY"}
             ${XAUTHORITY+"XAUTHORITY=$XAUTHORITY"})
     fi
-    exec {progress_fd}> >(exec "${desktop[@]}" zenity --progress --title="$progress_title" \
-        --width=420 --no-cancel --auto-close --percentage=0 --text="Preparing installation…" \
+    version=$(timeout 3 "${desktop[@]}" zenity --version </dev/null 2>/dev/null) || version=
+    case $version in
+        3.*) gtk="gtk-3.0" ;;
+        4.*) gtk="gtk-4.0"; progress_markup=true ;;
+        *) gtk= ;;
+    esac
+    if [[ -n $gtk ]] && prepare_zenity_theme "$gtk"; then
+        theme=(env "XDG_CONFIG_HOME=$progress_theme")
+        width=360
+    fi
+    exec {progress_fd}> >(exec "${desktop[@]}" "${theme[@]}" zenity --progress --title="$progress_title" \
+        --width="$width" --no-cancel --auto-close --percentage=0 --text="Preparing installation…" \
         >/dev/null 2>&1)
     viewer_started || return 1
     progress_ui=zenity
@@ -68,6 +102,10 @@ stop_viewer() {
         wait "$progress_pid" || :
         progress_pid=
     fi
+    if [[ -n $progress_theme ]]; then
+        rm -r -- "$progress_theme" || :
+        progress_theme=
+    fi
     if [[ -n $progress_log ]]; then
         cat -- "$progress_log" >&2 || :
         rm -f -- "$progress_log" || :
@@ -94,7 +132,8 @@ progress_frame() {
         checklist+="\\n$mark  ${progress_steps[n]}"
     done
     if [[ $progress_ui == zenity ]]; then
-        printf '# <b>%s</b>\\n%s\n%d\n' "$heading" "$checklist" "$percent"
+        if [[ $progress_markup == true ]]; then heading="<b>$heading</b>"; fi
+        printf '# %s\\n%s\\n\\nOverall progress: %d%%\n%d\n' "$heading" "$checklist" "$percent" "$percent"
     else
         printf 'XXX\n%d\n%s\\n%s\nXXX\n' "$percent" "$heading" "$checklist"
     fi

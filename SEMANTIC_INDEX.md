@@ -25,6 +25,8 @@ Each row adds the description on the left to the search context of the linked de
 | Refresh host inventory and virtual machine state on libvirt events | [HostSession.read](rtd_vw/inventory.py) → [sample](rtd_vw/services.py) |
 | Plot host CPU load, memory consumption and disk usage | [HostMonitor.panel](rtd_vw/metrics.py) → [HostMonitor.sample](rtd_vw/metrics.py) |
 | Open a VM display over SSH or local libvirt graphics sockets | [VMWorkspace.open_display](rtd_vw/workspace.py) → [stream](rtd_vw/console.py) → [_graphics_bridge](rtd_vw/console.py) |
+| Connect to an RDP desktop, check a guest port and offer missing Remmina packages | [RemoteDesktop.check](rtd_vw/rdp.py) → [check_port](rtd_vw/rdp.py) → [install_client](rtd_vw/rdp.py) → [launch](rtd_vw/rdp.py) |
+| Suggest and refresh SSH or RDP guest IPs from DHCP, guest agent or ARP | [GuestAddress.lookup](rtd_vw/guest_address.py) → [guest_addresses](rtd_vw/services.py) → [_workstation_arp](rtd_vw/services.py) |
 | Connect to a guest SSH shell directly or through the virtualization host | [Window.guest_ssh](rtd_vw/desktop.py) → [GuestLogin.choose](rtd_vw/ssh_terminal.py) → [guest_addresses](rtd_vw/services.py) → [guest_ssh](rtd_vw/transport.py) → [SSHWorkspace.start](rtd_vw/ssh_terminal.py) |
 | Stop a console reconnect loop after repeated disconnections | [Display.lost](rtd_vw/console.py) → [Display.pause_retries](rtd_vw/console.py) |
 | Take over a remote SPICE console left open on another computer | [Display.take_over](rtd_vw/console.py) → [Display.fd](rtd_vw/console.py) |
@@ -55,5 +57,5 @@ Each row adds the description on the left to the search context of the linked de
 | Track deployment progress, recover interrupted tasks and show Activity | [Window.poll](rtd_vw/desktop.py) → [JournalPoller.schedule](rtd_vw/store.py) → [read_journals](rtd_vw/transport.py) |
 | Install dependencies for Debian, Fedora and SUSE hosts | [select_packages](packaging/prerequisites.sh) → [ensure_prerequisites](packaging/prerequisites.sh) |
 | Verify the downloaded installer revision before elevation | [bootstrap](install.sh) |
-| Show installation steps in Zenity, dialog or text | [install_progress](packaging/progress.sh) → [progress_frame](packaging/progress.sh) |
+| Show the retro installer sidebar, Zenity checklist, dialog or text | [install_progress](packaging/progress.sh) → [progress_frame](packaging/progress.sh) → [prepare_zenity_theme](packaging/progress.sh) |
 | Uninstall the workstation or purge tracked packages | [remove_workstation](install.sh) → [purge_packages](install.sh) |

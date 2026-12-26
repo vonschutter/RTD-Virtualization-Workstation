@@ -1061,9 +1061,10 @@ def test_repeated_disconnect_releases_viewers_and_controls(workstation, monkeypa
         retained.append(weakref.ref(page.viewer))
         bar = page.controls["console"].get_parent()
         assert page.ssh_shortcut in bar.get_children()
-        assert len(bar.get_children()) == 5
+        assert page.rdp_shortcut in bar.get_children()
+        assert len(bar.get_children()) == 6
         w.connection(False)
-        assert len(bar.get_children()) == 4
+        assert len(bar.get_children()) == 5
         w.connection(True)
     # Let queued native teardown complete before checking weak references.
     loop = console.GLib.MainLoop()
@@ -1174,7 +1175,7 @@ def test_workspace_disposes_detached_display(workstation, monkeypatch):
     assert not window.get_visible() and viewer.closed and not page.connected
     assert page.console_controls is None and page.detached is None
     page.open_display()
-    assert page.viewer is not viewer and len(page.bar.get_children()) == 5
+    assert page.viewer is not viewer and len(page.bar.get_children()) == 6
     page.close_tab()
     assert page.disposed and not page.viewer
 
@@ -1627,3 +1628,233 @@ def test_host_ssh_shortcut_targets_the_server(workstation, monkeypatch):
     assert len(calls) == 2 and len(page.screen.get_children()) == 1
     page.close_tab()
     assert page.term is None
+
+
+def test_rdp_checks_before_launch_and_rejects_stale_results(workstation, monkeypatch):
+    from rtd_vw import rdp, store
+
+    monkeypatch.setattr(rdp, "client_ready", lambda: True)
+    w = workstation
+    pair = ("lab", "lab-id")
+    w.open_vm(*pair)
+    page = w.tabs[pair]
+    assert (
+        not page.controls["rdp"].get_sensitive()
+        and not page.rdp_shortcut.get_sensitive()
+    )
+    w.vm(*pair)["state"] = "Running"
+    w.rebuild()
+    assert w.buttons["rdp"].get_sensitive() and page.rdp_shortcut.get_sensitive()
+    callbacks = []
+    monkeypatch.setattr(
+        w, "async_call", lambda work, done, fail: callbacks.append((done, fail))
+    )
+    d = rdp.RemoteDesktop(w, pair, "ubuntu-dev")
+    assert not d.accept.get_sensitive()
+    callbacks.pop()[0](["192.0.2.4"])
+    assert d.pending and not d.accept.get_sensitive() and d.jump.get_active()
+    callbacks.pop()[1]("Port closed")
+    assert d.status.get_text() == "Port closed" and not d.accept.get_sensitive()
+    d.retry.clicked()
+    callbacks.pop()[0](None)
+    assert d.accept.get_sensitive()
+    d.jump.set_active(False)
+    assert not d.accept.get_sensitive()
+    d.port.set_text("3390")
+    d.retry.clicked()
+    callbacks.pop()[0](None)
+    assert d.accept.get_sensitive()
+    d.address.set_text("vm.example")
+    assert not d.accept.get_sensitive()
+    d.retry.clicked()
+    w.hosts["lab"] = "qemu+ssh://changed/system"
+    callbacks.pop()[0](None)
+    assert not d.accept.get_sensitive() and "changed" in d.status.get_text()
+    assert store.get(d.key) is None
+    d.destroy()
+
+
+def test_rdp_dialog_dispatch_no_graphical_console(workstation, monkeypatch):
+    from unittest.mock import Mock
+    from rtd_vw import rdp, store, console
+
+    monkeypatch.setattr(rdp, "client_ready", lambda: True)
+    w = workstation
+    pair = ("local", "local-id")
+    w.open_vm(*pair)
+    page = w.tabs[pair]
+    launch = Mock()
+    check = Mock()
+    monkeypatch.setattr(
+        console, "graphics", lambda *_: pytest.fail("Unexpected console")
+    )
+    monkeypatch.setattr(rdp.services, "guest_addresses", lambda *_: ["192.0.2.8"])
+    monkeypatch.setattr(rdp.transport, "connect", lambda _: Mock())
+    monkeypatch.setattr(rdp.services, "domain", lambda *_: None)
+    monkeypatch.setattr(rdp, "check_port", check)
+    monkeypatch.setattr(rdp, "launch", launch)
+    monkeypatch.setattr(w, "async_call", lambda work, done, fail: done(work()))
+
+    def choose(dialog):
+        assert dialog.accept.get_sensitive() and not dialog.jump.get_visible()
+        return rdp.Gtk.ResponseType.OK
+
+    monkeypatch.setattr(rdp.RemoteDesktop, "run", choose)
+    page.controls["rdp"].clicked()
+    check.assert_called_once_with("qemu:///system", "192.0.2.8", 3389, False)
+    launch.assert_called_once_with(w, "qemu:///system", "192.0.2.8", 3389, False)
+    assert store.get("rdp:qemu:///system/local-id") == {
+        "host": "192.0.2.8",
+        "port": 3389,
+        "tunnel": False,
+    }
+    assert not page.connected and not page.connecting
+
+
+def test_rdp_cancel_drops_late_lookup(workstation, monkeypatch):
+    from rtd_vw import rdp
+
+    w = workstation
+    callbacks = []
+    monkeypatch.setattr(
+        w, "async_call", lambda work, done, fail: callbacks.append(done)
+    )
+    d = rdp.RemoteDesktop(w, ("local", "local-id"), "ubuntu-dev")
+    d.destroy()
+    callbacks.pop()(["192.0.2.20"])
+    assert not callbacks
+
+
+def test_rdp_missing_client_offers_install_and_rechecks(workstation, monkeypatch):
+    from rtd_vw import rdp
+
+    w = workstation
+    pending = []
+    ready = False
+
+    def install(parent):
+        nonlocal ready
+        ready = True
+        return True
+
+    monkeypatch.setattr(rdp, "client_ready", lambda: ready)
+    monkeypatch.setattr(w, "async_call", lambda work, done, fail: pending.append(done))
+    d = rdp.RemoteDesktop(w, ("local", "local-id"), "ubuntu-dev")
+    pending.pop()(["192.0.2.1"])
+    pending.pop()(None)
+    assert d.install.get_visible() and not d.accept.get_sensitive()
+    monkeypatch.setattr(rdp, "install_client", lambda parent: False)
+    d.install.clicked()
+    assert not pending and not d.accept.get_sensitive()
+    monkeypatch.setattr(rdp, "install_client", install)
+    d.install.clicked()
+    assert d.pending and not d.accept.get_sensitive()
+    pending.pop()(None)
+    assert d.accept.get_sensitive() and not d.install.get_visible()
+    d.destroy()
+
+
+def test_rdp_package_prompt_requires_consent(workstation, monkeypatch):
+    from rtd_vw import rdp
+
+    calls = []
+    monkeypatch.setattr(
+        rdp.platform, "freedesktop_os_release", lambda: {"ID": "ubuntu"}
+    )
+    monkeypatch.setattr(rdp.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(rdp.os, "access", lambda path, mode: path == "/usr/bin/pkexec")
+    monkeypatch.setattr(rdp, "confirm", lambda *_: False)
+    monkeypatch.setattr(rdp.console, "terminal", lambda **kw: calls.append(kw["argv"]))
+    assert not rdp.install_client(workstation) and not calls
+    monkeypatch.setattr(rdp, "confirm", lambda *_: True)
+    monkeypatch.setattr(rdp, "client_ready", lambda: True)
+
+    def terminal(*, argv, started):
+        calls.append(argv)
+        term = rdp.console.Vte.Terminal()
+
+        def finish():
+            term.emit("child-exited", 0)
+            term.get_toplevel().response(rdp.Gtk.ResponseType.CLOSE)
+
+        rdp.GLib.idle_add(finish)
+        return term
+
+    monkeypatch.setattr(rdp.console, "terminal", terminal)
+    assert rdp.install_client(workstation)
+    assert calls == [
+        [
+            "/usr/bin/pkexec",
+            "/usr/bin/apt-get",
+            "install",
+            "-y",
+            "--no-remove",
+            "remmina",
+            "remmina-plugin-rdp",
+        ]
+    ]
+
+
+def test_guest_address_polling_and_refresh(workstation, monkeypatch):
+    from rtd_vw import guest_address, ssh_terminal
+
+    w = workstation
+    pending = []
+    timers = {}
+
+    def later(seconds, cb):
+        assert seconds == 4
+        timers[99] = cb
+        return 99
+
+    monkeypatch.setattr(guest_address.GLib, "timeout_add_seconds", later)
+    monkeypatch.setattr(
+        guest_address.GLib, "source_remove", lambda token: timers.pop(token)
+    )
+    monkeypatch.setattr(w, "async_call", lambda work, done, fail: pending.append(done))
+    d = ssh_terminal.GuestLogin(w, ("local", "local-id"), "ubuntu-dev")
+    d.picker.lookup()
+    assert len(pending) == 1
+    pending.pop()([])
+    assert not timers.pop(99)()
+    pending.pop()(["192.0.2.1"])
+    assert not timers and d.address.get_text() == "192.0.2.1"
+    d.picker.refresh.clicked()
+    pending.pop()(["192.0.2.2"])
+    assert d.address.get_text() == "192.0.2.2" and len(d.picker.combo.get_model()) == 1
+    d.address.set_text("custom")
+    d.picker.refresh.clicked()
+    pending.pop()(["192.0.2.3"])
+    assert d.address.get_text() == "custom"
+    d.address.set_text("")
+    d.picker.refresh.clicked()
+    pending.pop()([])
+    assert timers
+    d.destroy()
+    assert not timers
+
+
+def test_rdp_new_address_rechecks_port_and_preserves_manual_input(
+    workstation, monkeypatch
+):
+    from rtd_vw import rdp
+
+    w = workstation
+    pending = []
+    monkeypatch.setattr(w, "async_call", lambda work, done, fail: pending.append(done))
+    monkeypatch.setattr(rdp, "client_ready", lambda: True)
+    d = rdp.RemoteDesktop(w, ("local", "local-id"), "ubuntu-dev")
+    pending.pop()(["192.0.2.1"])
+    pending.pop()(None)
+    assert d.accept.get_sensitive()
+    d.picker.refresh.clicked()
+    pending.pop()(["192.0.2.2"])
+    assert d.pending and not d.accept.get_sensitive()
+    pending.pop()(None)
+    assert d.checked[0] == ("192.0.2.2", 3389, False)
+    d.picker.refresh.clicked()
+    d.address.set_text("manual.example")
+    pending.pop()(["192.0.2.3"])
+    assert not pending and not d.accept.get_sensitive()
+    assert d.address.get_text() == "manual.example"
+    d.destroy()

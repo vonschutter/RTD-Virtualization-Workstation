@@ -959,7 +959,10 @@ def test_guest_addresses_try_leases_then_agent(monkeypatch):
     guest.UUIDString.return_value = "guest-id"
     guest.name.return_value = "server"
     guest.info.return_value = (libvirt.VIR_DOMAIN_RUNNING,)
-    guest.XMLDesc.return_value = "<domain/>"
+    channel = (
+        "<channel><target name='org.qemu.guest_agent.0' state='connected'/></channel>"
+    )
+    guest.XMLDesc.return_value = f"<domain><devices>{channel}</devices></domain>"
     monkeypatch.setattr(transport, "connect", lambda _: conn)
 
     def lookup():
@@ -993,7 +996,7 @@ def test_guest_addresses_try_leases_then_agent(monkeypatch):
     ]
     guest.interfaceAddresses.side_effect = [addresses]
     assert lookup() == ["192.0.2.1", "2001:db8::2"]
-    guest.XMLDesc.return_value = """<domain><devices><interface>
+    guest.XMLDesc.return_value = f"""<domain><devices>{channel}<interface>
         <mac address="52:54:00:ab:cd:ef"/></interface></devices></domain>"""
     guest.interfaceAddresses.side_effect = [
         {},
@@ -1006,9 +1009,62 @@ def test_guest_addresses_try_leases_then_agent(monkeypatch):
         },
     ]
     assert lookup() == ["192.0.2.5"]
-    guest.interfaceAddresses.side_effect = [{}, libvirt.libvirtError("no agent")]
+    guest.interfaceAddresses.side_effect = [{}, libvirt.libvirtError("no agent"), {}]
     assert lookup() == []
     guest.UUIDString.return_value = "other"
     with pytest.raises(ValueError, match="identity"):
         lookup()
     conn.close.assert_called()
+
+
+def test_bridged_guest_address_sources_are_mac_scoped(monkeypatch):
+    from unittest.mock import Mock, call
+
+    conn = Mock()
+    guest = conn.lookupByUUIDString.return_value
+    guest.UUIDString.return_value = "guest-id"
+    guest.name.return_value = "windows11"
+    guest.info.return_value = (libvirt.VIR_DOMAIN_RUNNING,)
+    mac = "52:54:00:ab:cd:ef"
+    xml = f"""<domain><devices><interface type="bridge"><mac address="{mac}"/>
+        <source bridge="br0"/></interface></devices></domain>"""
+    guest.XMLDesc.return_value = xml
+    monkeypatch.setattr(transport, "connect", lambda _: conn)
+
+    def lookup():
+        return services.guest_addresses(
+            "qemu+ssh://lab/system", "windows11", "guest-id", "rdp"
+        )
+
+    arp = Mock(
+        return_value=f"""IP address HWtype Flags MAC Mask Device
+192.0.2.3 0x1 0x2 52:54:00:11:22:33 * eno1
+192.0.2.8 0x1 0x0 {mac} * eno1
+192.0.2.9 0x1 0x2 {mac.upper()} * eno1
+127.0.0.1 0x1 0x2 {mac} * eno1
+bad row"""
+    )
+    monkeypatch.setattr(services.Path, "read_text", arp)
+    guest.interfaceAddresses.side_effect = [
+        {},
+        {
+            "vnet2": {"hwaddr": mac.upper(), "addrs": [{"addr": "192.0.2.18"}]},
+            "other": {"hwaddr": "52:54:00:ab:cd:02", "addrs": [{"addr": "192.0.2.12"}]},
+        },
+    ]
+    assert lookup() == ["192.0.2.18"]
+    assert guest.interfaceAddresses.call_args_list == [
+        call(libvirt.VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_LEASE, 0),
+        call(libvirt.VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_ARP, 0),
+    ]
+    arp.assert_not_called()
+    guest.interfaceAddresses.side_effect = [{}, libvirt.libvirtError("unsupported")]
+    assert lookup() == ["192.0.2.9"]
+    arp.side_effect = PermissionError()
+    guest.interfaceAddresses.side_effect = [{}, {}]
+    assert lookup() == []
+    guest.XMLDesc.return_value = xml.replace('type="bridge"', 'type="network"')
+    arp.reset_mock()
+    guest.interfaceAddresses.side_effect = [{}, {}]
+    assert lookup() == []
+    arp.assert_not_called()

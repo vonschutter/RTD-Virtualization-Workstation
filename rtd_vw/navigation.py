@@ -19,6 +19,7 @@ ACTIONS = {
     "pause": "Pause",
     "console": "Open Console",
     "ssh": "SSH Terminal",
+    "rdp": "Remote Desktop (RDP)",
     "serial": "Serial Terminal",
     "shutdown": "Shut Down",
     "restart": "Restart",
@@ -44,6 +45,7 @@ def machine_menu(target, activate, toggle):
             (
                 "console",
                 "ssh",
+                "rdp",
                 "serial",
                 "settings",
                 "clone",

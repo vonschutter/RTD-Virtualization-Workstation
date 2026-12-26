@@ -2,7 +2,8 @@
 
 import os
 
-from . import console, defaults, services, store, transport
+from . import console, defaults, store, transport
+from .guest_address import GuestAddress
 from .widgets import Gdk, Gtk, button, detail, label, pack, spread
 
 
@@ -20,8 +21,6 @@ class GuestLogin(Gtk.Dialog):
         super().__init__(
             title=title, transient_for=owner, modal=True, destroy_with_parent=True
         )
-        self.closed = False
-        self.connect("destroy", self._closed)
         self.add_button("Cancel", Gtk.ResponseType.CANCEL)
         accept = self.add_button("Connect", Gtk.ResponseType.OK)
         accept.get_style_context().add_class("suggested-action")
@@ -31,11 +30,9 @@ class GuestLogin(Gtk.Dialog):
         area.set_border_width(18)
         area.set_spacing(12)
         grid = Gtk.Grid(column_spacing=16, row_spacing=10)
-        self.addresses = Gtk.ComboBoxText.new_with_entry()
-        self.addresses.set_hexpand(True)
-        self.address = self.addresses.get_child()
+        self.picker = GuestAddress(owner, pair, name, "ssh", saved.get("host", ""))
+        self.address = self.picker.entry
         self.address.set_placeholder_text("Guest IP, hostname or SSH alias")
-        self.address.set_text(saved.get("host", ""))
         self.user = Gtk.Entry(
             text=saved["user"]
             if "user" in saved
@@ -47,7 +44,7 @@ class GuestLogin(Gtk.Dialog):
         )
         for i, (caption, field, entry) in enumerate(
             (
-                ("Guest address", self.addresses, self.address),
+                ("Guest address", self.picker, self.address),
                 ("Guest username", self.user, self.user),
                 ("SSH port", self.port, self.port),
             )
@@ -57,7 +54,7 @@ class GuestLogin(Gtk.Dialog):
             entry.set_width_chars(32)
             entry.set_activates_default(True)
             entry.get_accessible().set_name(caption)
-        self.hint = detail("Looking up guest addresses… You can also type one now.")
+        self.hint = self.picker.hint
         pack(
             area,
             detail(f"Guest: {name}  ·  Host: {owner.host_label(host)}"),
@@ -93,34 +90,7 @@ class GuestLogin(Gtk.Dialog):
         self.show_all()
         self.error.hide()
         self.address.grab_focus()
-        uri, uid = self.uri, self.uid
-        owner.async_call(
-            lambda: services.guest_addresses(uri, name, uid),
-            self.suggest,
-            lambda _: self.suggest([]),
-        )
-
-    def _closed(self, *_):
-        self.closed = True
-
-    def suggest(self, addresses):
-        if self.closed:
-            return
-        for address in addresses:
-            self.addresses.append_text(address)
-        if not addresses:
-            self.hint.set_text(
-                "No address found. Enter the guest hostname or check its IP with “ip addr” in the console."
-            )
-        elif not self.address.get_text():
-            self.addresses.set_active(0)
-            self.hint.set_text("Check the suggested address or type another one.")
-        elif self.address.get_text() not in addresses:
-            self.hint.set_text(
-                "The entered address differs from the detected addresses. Check the list before connecting."
-            )
-        else:
-            self.hint.set_text("Guest address detected.")
+        self.picker.lookup()
 
     def choose(self):
         try:
