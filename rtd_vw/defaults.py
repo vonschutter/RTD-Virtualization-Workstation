@@ -3,7 +3,7 @@
 import tempfile
 from pathlib import Path
 
-from . import legacy, profile, store
+from . import legacy, profile, store, terminal_fonts
 from .widgets import (
     Gtk,
     box,
@@ -402,8 +402,9 @@ def preferences(parent):
     theme = combo(THEMES, saved_theme)
     theme.get_accessible().set_name("Theme")
     theme.connect("changed", lambda selector: parent.theme(read(selector)))
+    appearance = page("Appearance")
     pack(
-        page("Appearance"),
+        appearance,
         spread(label("Theme"), theme),
         detail(
             "Windows Classic uses a blue title bar, square buttons and tighter spacing for smaller screens. No additional theme is required."
@@ -412,6 +413,7 @@ def preferences(parent):
             "Changes are previewed in Workstation only. Save to keep the new look or Cancel to restore the previous theme."
         ),
     )
+    font = terminal_fonts.settings(appearance)
     dialog.show_all()
     try:
         while dialog.run() == 1:
@@ -453,7 +455,9 @@ def preferences(parent):
                     **scripts,
                 )
                 updates["theme"] = read(theme)
+                updates["terminal-font"] = font.get_active_id()
                 store.put_many(updates)
+                terminal_fonts.apply_to_open(updates["terminal-font"])
                 saved_theme = updates["theme"]
                 break
             except Exception as exc:

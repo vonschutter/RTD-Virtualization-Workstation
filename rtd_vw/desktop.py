@@ -801,6 +801,8 @@ class Window(Navigation, Gtk.Window):
         return data
 
     def refresh(self):
+        if self.selected in self.tabs:
+            self.tabs[self.selected].check_services()
         self.journal_poller.retry()
         self.poll()
         return self.inventory_tick(force=True)

@@ -130,6 +130,41 @@ def python(uri, code, *args):
     return [sys.executable, "-P", "-c", code, *args]
 
 
+# One short-lived helper per route, not one SSH connection per service. The
+# guest receives a TCP handshake only. No login, banner or protocol data.
+CHECK_GUEST_PORTS = """
+import json, socket, sys
+from concurrent.futures import ThreadPoolExecutor
+
+timeout, endpoints = json.load(sys.stdin)
+def reachable(item):
+    key, (host, port) = item
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return key
+    except OSError:
+        return None
+
+with ThreadPoolExecutor(max_workers=2) as pool:
+    print(json.dumps([key for key in pool.map(reachable, endpoints.items()) if key]))
+"""
+
+
+def check_guest_ports(uri, endpoints, *, quick=False):
+    """Check SSH/RDP for a selected VM. Bound DNS and SSH setup as well as TCP."""
+    if not endpoints or not endpoints.keys() <= {"ssh", "rdp"}:
+        raise ValueError("Expected guest SSH or RDP settings")
+    remote = address(uri)
+    result = subprocess.run(
+        python(uri, CHECK_GUEST_PORTS),
+        input=json.dumps([1 if quick else 3, endpoints]).encode(),
+        capture_output=True,
+        check=True,
+        timeout=(4 if remote else 2) if quick else (16 if remote else 5),
+    )
+    return endpoints.keys() & set(json.loads(result.stdout))
+
+
 # Fork on the target only after receiving the complete request. Close all SSH
 # descriptors so a disconnected client cannot kill the installer via SIGPIPE.
 BOOTSTRAP = """

@@ -286,6 +286,7 @@ class Navigation:
                     op == "console"
                     and page
                     and page.prefer_ssh
+                    and (page.ssh_session or "ssh" in page.reachable)
                     and page.view.get_visible_child_name() == "Overview"
                     and services.permitted(vm, "ssh")
                 ):
@@ -499,6 +500,8 @@ class Navigation:
     def activate(self, tree, path, column):
         _, h, kind, uid = tree.get_model()[path]
         if kind == "vm":
+            if self.selected == (h, uid) and self.selected in self.tabs:
+                self.tabs[self.selected].check_services()
             self.open_vm(h, uid)
         elif kind == "templates":
             self.deploy_template()
@@ -562,10 +565,14 @@ class Navigation:
             page.show_ssh()
 
     def switched(self, tabs, page, index):
+        previous = self.tabs.get(self.selected)
+        if previous is not None and previous is not page:
+            previous.cancel_service_check()
         self.ssh_title = getattr(page, "ssh_title", None)
         self.selected = getattr(page, "pair", None)
         if self.selected:
             self.host = self.selected[0]
+            page.check_services()
         elif hasattr(page, "ssh_host"):
             self.host = page.ssh_host
         elif index == 0 and self.host_view:

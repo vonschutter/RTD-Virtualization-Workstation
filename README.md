@@ -12,7 +12,7 @@ For development, see the [semantic index and code map](SEMANTIC_INDEX.md) to fin
 
 Open **☰ → Help** or press **F1** outside a guest display or terminal. The [illustrated user guide](HELP.md) works offline and stays open alongside the workstation. Press **Ctrl+F** to search across topics, then select a result. Click a screenshot to inspect it at full size. **Escape** clears the search or closes the guide.
 
-[Preview the Help window](docs/help.png) · [Install Ubuntu](HELP.md#install-ubuntu-automatically) · [Deploy a template](HELP.md#deploy-a-template-or-clone) · [Troubleshooting](HELP.md#troubleshoot-common-problems)
+[Preview the Help window](docs/help.png) · [Build your first lab](HELP.md#build-your-first-lab-from-start-to-finish) · [Deploy a template](HELP.md#deploy-a-template-or-clone) · [Restore a checkpoint](HELP.md#practise-a-snapshot-rollback) · [Troubleshooting](HELP.md#troubleshoot-common-problems)
 
 ## Install for GNOME or KDE
 
@@ -139,9 +139,13 @@ The same options apply to **New Virtual Machine** and **Create Template**.
 
 ## SSH terminals and remote desktops
 
+Select a running guest in the sidebar. The [VM overview](docs/machine.png) and console toolbar show **SSH** and **RDP** shortcuts only for reachable ports. The check uses each connection’s saved address, port and route, defaulting to the first detected address and TCP ports 22 and 3389. Select the guest again or press **F5** to recheck. If a shortcut is missing, right-click the guest or open **Machine Actions** to enter settings manually.
+
 SSH and RDP suggest [guest IP addresses](HELP.md#find-a-guest-ip-for-ssh-or-rdp) from libvirt DHCP leases, the guest agent or the host's ARP table. For bridged and direct networks, the workstation can also match cached IPv4 addresses to the guest's MAC. Use the refresh button beside **Guest address** if the VM has just started.
 
 For a running server VM, choose **Overview → [SSH Terminal…](docs/guest-ssh.png)** for a resizable shell without opening the graphical console. Confirm the guest address and account. A remote virtualization host can act as an SSH jump host for private VM networks. Select **Use SSH as the main connection for this VM** for one-click access next time. The [SSH tab](docs/ssh-session.png) stays beside **Console** while the session is open. Switch back to it without logging in again. To administer the hypervisor itself, select the remote host in the sidebar and click **SSH Terminal** instead. See [SSH setup and troubleshooting](HELP.md#open-an-ssh-terminal).
+
+For Powerline or Starship prompts, **Preferences → Appearance → [Terminal font](docs/terminal-font.png)** automatically selects a compatible local Nerd Font when available. Change it without reconnecting. See [prompt and login banner troubleshooting](HELP.md#fix-missing-prompt-icons-or-a-login-script-printed-as-text).
 
 Choose **Overview → [Remote Desktop (RDP)…](docs/guest-rdp.png)** on a running VM. Workstation checks the selected guest port (default TCP 3389) directly or from the SSH host. **Connect** opens Remmina only after a successful check. See [RDP setup and troubleshooting](HELP.md#connect-with-remote-desktop-rdp). The graphical and serial consoles remain available for boot and network recovery.
 
@@ -151,7 +155,7 @@ The installer attempts to add Remmina and its RDP plugin. If either is missing, 
 
 Open a running machine’s **Console** and select **Console Options** below the display. Local and SSH connections use the same controls. No public graphics port is required.
 
-Reconnect, Serial Terminal, SSH, display controls and the Ctrl+Alt release hint share the bottom bar. The keyboard icon sends Ctrl+Alt+Delete.
+Reconnect, Serial Terminal, available SSH and RDP shortcuts, display controls and the Ctrl+Alt release hint share the bottom bar. The keyboard icon sends Ctrl+Alt+Delete.
 
 ![Debian installer over a loopback SSH SPICE connection](docs/console.png)
 

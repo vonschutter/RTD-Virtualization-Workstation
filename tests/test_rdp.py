@@ -1,5 +1,6 @@
 """Check the RDP handoff without contacting real guests or starting desktop clients."""
 
+import json
 import socket
 import subprocess
 from pathlib import Path
@@ -26,14 +27,16 @@ def test_port_gate_uses_one_connection_without_credentials():
 
 def test_remote_port_gate_uses_the_selected_ssh_host(monkeypatch):
     uri = "qemu+ssh://alex@lab:2202/system"
-    run = Mock(return_value=subprocess.CompletedProcess([], 0, b"RTD_PORT_OPEN\n"))
+    run = Mock(return_value=subprocess.CompletedProcess([], 0, b'["rdp"]\n'))
     monkeypatch.setattr(subprocess, "run", run)
     rdp.check_port(uri, "192.0.2.7", 3390, True)
-    assert run.call_args.args[0] == transport.python(
-        uri, rdp.CHECK_PORT, "192.0.2.7", "3390"
-    )
+    assert run.call_args.args[0] == transport.python(uri, transport.CHECK_GUEST_PORTS)
+    assert json.loads(run.call_args.kwargs["input"]) == [
+        3,
+        {"rdp": ["192.0.2.7", 3390]},
+    ]
     assert run.call_args.kwargs["timeout"] > 0
-    run.return_value = subprocess.CompletedProcess([], 255, b"")
+    run.side_effect = subprocess.CalledProcessError(255, "ssh")
     with pytest.raises(ValueError, match="SSH access"):
         rdp.check_port(uri, "192.0.2.7", 3390, True)
     run.side_effect = subprocess.TimeoutExpired("ssh", 5)

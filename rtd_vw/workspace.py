@@ -1,11 +1,13 @@
 """Own the views, pending requests and display lifetime of one host/guest pair."""
 
+import threading
 import time
 
-from . import console, processors, services, ssh_terminal, store
+from . import console, processors, rdp, services, ssh_terminal, store
 from .metrics import Usage
 from .navigation import ACTIONS
 from .widgets import (
+    GLib,
     Gtk,
     box,
     button,
@@ -35,6 +37,9 @@ class VMWorkspace(Gtk.Box):
         ).get("primary", False)
         self.name_ = vm["name"]
         self.ssh_session = None
+        self.reachable = set()
+        self.service_timer = self.service_request = None
+        self.service_ready = None
         self.disposed = False
         self.connected = False
         self.connecting = self.snapshot_request = None
@@ -51,6 +56,17 @@ class VMWorkspace(Gtk.Box):
         self.view.add_titled(self._overview(), "Overview", "Overview")
         self.view.add_titled(self._screen(), "Console", "Console")
         self.view.add_titled(self._snapshots(), "Snapshots", "Snapshots")
+        # Notebook and display reattachment both call show_all(). Only a
+        # completed check or an existing SSH session should reveal shortcuts.
+        for control in (
+            self.controls["ssh"],
+            self.controls["rdp"],
+            self.ssh_shortcut,
+            self.rdp_shortcut,
+            self.remote_actions,
+        ):
+            control.show_all()
+            control.set_no_show_all(True)
         self.set_density(owner.classic)
         self.refresh_vm(vm)
         self.view.connect("notify::visible-child-name", self._changed)
@@ -76,6 +92,7 @@ class VMWorkspace(Gtk.Box):
         self.controls["rdp"] = button(
             "Remote Desktop (RDP)…", self.open_rdp, "computer-symbolic"
         )
+        self.remote_actions = pack(box(), self.controls["ssh"], self.controls["rdp"])
         self.notes_key = "notes:" + self.host + self.uuid
         self.notes = editor()
         self.notes.set_sensitive(False)
@@ -103,7 +120,7 @@ class VMWorkspace(Gtk.Box):
                     spread(self.heading, self.settings),
                     self.summary,
                     detail(self.owner.host_label(self.host) + "   ·   " + self.uuid),
-                    pack(box(), self.controls["ssh"], self.controls["rdp"]),
+                    self.remote_actions,
                 ),
                 card(
                     spread(label("Processor Usage", "heading"), self.cpu_check),
@@ -124,7 +141,8 @@ class VMWorkspace(Gtk.Box):
         table_density(self.snapshots, classic, 6)
 
     def refresh_vm(self, vm):
-        if vm and vm["name"] != self.name_:
+        renamed = vm and vm["name"] != self.name_
+        if renamed:
             self.name_ = vm["name"]
             self.heading.set_text(self.name_)
         self.summary.set_text(
@@ -151,6 +169,70 @@ class VMWorkspace(Gtk.Box):
             control.set_sensitive(services.permitted(vm, operation))
         self.ssh_shortcut.set_sensitive(services.permitted(vm, "ssh"))
         self.rdp_shortcut.set_sensitive(services.permitted(vm, "rdp"))
+        ready = services.permitted(vm, "ssh")
+        if renamed or ready != self.service_ready:
+            self.service_ready = ready
+            self.check_services()
+
+    def _show_services(self):
+        ssh = self.service_ready and (
+            self.ssh_session is not None or "ssh" in self.reachable
+        )
+        desktop = "rdp" in self.reachable
+        self.remote_actions.set_visible(ssh or desktop)
+        self.controls["ssh"].set_visible(ssh)
+        self.ssh_shortcut.set_visible(ssh)
+        self.controls["rdp"].set_visible(desktop)
+        self.rdp_shortcut.set_visible(desktop)
+
+    def cancel_service_check(self):
+        if self.service_timer is not None:
+            GLib.source_remove(self.service_timer)
+            self.service_timer = None
+        if self.service_request is not None:
+            self.service_request.set()
+            self.service_request = None
+
+    def check_services(self):
+        self.cancel_service_check()
+        reset_primary = self.prefer_ssh and "ssh" in self.reachable
+        self.reachable = set()
+        self._show_services()
+        if reset_primary and self.owner.selected == self.pair:
+            self.owner.enable()
+        if self.owner.selected != self.pair or not self._allowed("ssh"):
+            return
+        # Coalesce rapid selection changes, including workspace restoration.
+        self.service_timer = GLib.timeout_add(180, self._check_selected)
+
+    def _check_selected(self):
+        self.service_timer = None
+        if self.owner.selected != self.pair or not self._allowed("ssh"):
+            return False
+        cancelled = self.service_request = threading.Event()
+        uri, name, uid = self.uri, self.name_, self.uuid
+        ssh = store.get(ssh_terminal.preference_key(uri, uid), {})
+        desktop = store.get(rdp.preference_key(uri, uid), {})
+
+        def done(available):
+            if cancelled.is_set():
+                return
+            self.service_request = None
+            if (
+                self.owner.selected == self.pair
+                and self._allowed("ssh")
+                and self.owner.vm(*self.pair)["name"] == name
+            ):
+                self.reachable = available
+                self._show_services()
+                self.owner.enable()
+
+        self.owner.async_call(
+            lambda: services.guest_services(uri, name, uid, ssh, desktop, cancelled),
+            done,
+            lambda _: done(set()),
+        )
+        return False
 
     def open_rdp(self):
         self.owner.dispatch("rdp", self.pair)
@@ -167,6 +249,7 @@ class VMWorkspace(Gtk.Box):
                 return
             session = ssh_terminal.SSHWorkspace(argv)
             self.ssh_session = session
+            self._show_services()
             session.connect("destroy", self._ssh_closed)
             self.view.add_titled(session, "SSH", "SSH")
             self.view.child_set_property(session, "position", 2)
@@ -185,6 +268,7 @@ class VMWorkspace(Gtk.Box):
         if self.view.get_visible_child() is session:
             self.view.set_visible_child_name("Overview")
         self.controls["ssh"].set_label("SSH Terminal…")
+        self._show_services()
         self.ssh_shortcut.set_label("SSH…")
         describe(self.ssh_shortcut, "SSH Terminal to Guest")
         self.owner.enable()
@@ -349,6 +433,8 @@ class VMWorkspace(Gtk.Box):
 
     def close_console(self):
         """Cancel stale callbacks and release the owned widgets in either layout."""
+        self.cancel_service_check()
+        self.reachable.clear()
         self.connecting = self.snapshot_request = None
         self.connected = False
         if self.viewer:
@@ -366,6 +452,7 @@ class VMWorkspace(Gtk.Box):
         if self.ssh_session is not None:
             self.ssh_session.destroy()
         if not self.disposed:
+            self._show_services()
             self.controls["console"].set_label("Connect Display")
             self.displays.set_visible_child_name("Display")
 

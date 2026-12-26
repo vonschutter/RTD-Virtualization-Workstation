@@ -1068,3 +1068,74 @@ bad row"""
     guest.interfaceAddresses.side_effect = [{}, {}]
     assert lookup() == []
     arp.assert_not_called()
+
+
+def test_selected_guest_services_use_one_address_and_group_routes(monkeypatch):
+    from unittest.mock import Mock
+
+    uri = "qemu+ssh://admin@lab:2202/system"
+    addresses = Mock(return_value=["192.0.2.18", "2001:db8::18"])
+    probe = Mock(side_effect=lambda route, targets, quick: set(targets))
+    monkeypatch.setattr(services, "guest_addresses", addresses)
+    monkeypatch.setattr(transport, "check_guest_ports", probe)
+
+    def check(ssh=None, rdp=None):
+        return services.guest_services(uri, "test", "uid", ssh or {}, rdp or {})
+
+    assert check() == {"ssh", "rdp"}
+    addresses.assert_called_once_with(uri, "test", "uid")
+    probe.assert_called_once_with(
+        uri, {"ssh": ("192.0.2.18", 22), "rdp": ("192.0.2.18", 3389)}, quick=True
+    )
+    probe.reset_mock()
+    probe.side_effect = [OSError("no route"), {"rdp"}]
+    assert check(
+        {"host": "vm.example", "port": "2200", "jump": False}, {"port": 3390}
+    ) == {"rdp"}
+    assert probe.call_args_list[0].args == (
+        "qemu:///system",
+        {"ssh": ("vm.example", 2200)},
+    )
+    assert probe.call_args_list[1].args == (uri, {"rdp": ("192.0.2.18", 3390)})
+    probe.reset_mock()
+    addresses.return_value = []
+    assert not check()
+    probe.assert_not_called()
+
+
+def test_guest_service_check_sends_no_login_data():
+    import socket
+
+    with socket.socket() as up, socket.socket() as down:
+        for port in (up, down):
+            port.bind(("127.0.0.1", 0))
+        up.listen()
+        up.settimeout(2)
+        assert transport.check_guest_ports(
+            "qemu:///system",
+            {"ssh": up.getsockname(), "rdp": down.getsockname()},
+            quick=True,
+        ) == {"ssh"}
+        with up.accept()[0] as peer:
+            peer.settimeout(1)
+            assert peer.recv(1) == b""
+
+
+def test_deselection_during_address_lookup_skips_guest_connections(monkeypatch):
+    from threading import Event
+
+    cancelled = Event()
+
+    def lookup(*args):
+        cancelled.set()
+        return ["192.0.2.18"]
+
+    monkeypatch.setattr(services, "guest_addresses", lookup)
+    monkeypatch.setattr(
+        transport,
+        "check_guest_ports",
+        lambda *_args, **_kwargs: pytest.fail("stale check"),
+    )
+    assert not services.guest_services(
+        "qemu:///system", "lab", "uid", {}, {}, cancelled
+    )

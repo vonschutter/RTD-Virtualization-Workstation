@@ -6,7 +6,18 @@ from pathlib import Path
 
 from gi.repository import GdkPixbuf, Pango
 
-from .widgets import Gdk, GLib, Gtk, box, button, label, pack, scroll
+from .widgets import (
+    Gdk,
+    GLib,
+    Gtk,
+    box,
+    button,
+    fit_window,
+    icon_button,
+    label,
+    pack,
+    scroll,
+)
 
 
 def handbook():
@@ -31,16 +42,24 @@ def chapters(markdown):
     return list(zip(parts[1::2], parts[2::2]))
 
 
+def anchor(title):
+    return re.sub(r"[^a-z0-9 -]", "", title.lower()).replace(" ", "-")
+
+
 def inline(line):
-    """Only our bold and inline-code delimiters can introduce Pango markup."""
-    return "".join(
-        "<b>" + GLib.markup_escape_text(token[2:-2]) + "</b>"
-        if token.startswith("**") and len(token) > 4
-        else "<tt>" + GLib.markup_escape_text(token[1:-1]) + "</tt>"
-        if token.startswith("`") and len(token) > 2
-        else GLib.markup_escape_text(token)
-        for token in re.split(r"(\*\*[^*]+\*\*|`[^`]+`)", line)
-    )
+    """Render a small Markdown subset, accepting links only to local chapters."""
+    parts = []
+    for token in re.split(r"(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(#[a-z0-9-]+\))", line):
+        link = re.fullmatch(r"\[([^\]]+)\]\(#([a-z0-9-]+)\)", token)
+        if link:
+            parts.append(f'<a href="#{link[2]}">{GLib.markup_escape_text(link[1])}</a>')
+        elif token.startswith("**") and token.endswith("**") and len(token) > 4:
+            parts.append("<b>" + GLib.markup_escape_text(token[2:-2]) + "</b>")
+        elif token.startswith("`") and token.endswith("`") and len(token) > 2:
+            parts.append("<tt>" + GLib.markup_escape_text(token[1:-1]) + "</tt>")
+        else:
+            parts.append(GLib.markup_escape_text(token))
+    return "".join(parts)
 
 
 class Guide(Gtk.Window):
@@ -52,11 +71,18 @@ class Guide(Gtk.Window):
             transient_for=parent, destroy_with_parent=True, title="RTD Workstation Help"
         )
         self.get_style_context().add_class("rtd")
-        self.set_default_size(1000, 710)
+        fit_window(self, 1000, 710)
         header = Gtk.HeaderBar(title="Workstation Help", show_close_button=True)
         self.set_titlebar(header)
         self.search = Gtk.SearchEntry(placeholder_text="Search help…", width_chars=23)
         self.search.get_accessible().set_name("Search all help topics")
+        header.pack_start(
+            icon_button(
+                "go-home-symbolic",
+                "Start here (Ctrl+Home)",
+                lambda: self.jump("#start-here"),
+            )
+        )
         header.pack_start(self.search)
         self.counter = label("", "muted")
         header.pack_end(self.counter)
@@ -82,6 +108,8 @@ class Guide(Gtk.Window):
 
     def key_pressed(self, widget, event):
         if event.state & Gdk.ModifierType.CONTROL_MASK:
+            if event.keyval == Gdk.KEY_Home:
+                return self.jump("#start-here")
             if event.keyval == Gdk.KEY_f:
                 self.search.grab_focus()
                 self.search.select_region(0, -1)
@@ -133,9 +161,20 @@ class Guide(Gtk.Window):
         if row:
             self.render(*row.topic)
 
+    def jump(self, target):
+        self.search.set_text("")
+        for row in self.index.get_children():
+            if "#" + anchor(row.topic[0]) == target:
+                self.index.select_row(row)
+                row.grab_focus()
+                self.reader.get_vadjustment().set_value(0)
+                break
+        return True  # Never hand a help link to a browser.
+
     def paragraph(self, text, style=None):
         w = label("", style)
         w.set_markup(inline(text))
+        w.connect("activate-link", lambda _, target: self.jump(target))
         w.set_line_wrap(True)
         w.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
         w.set_max_width_chars(68)
@@ -168,7 +207,7 @@ class Guide(Gtk.Window):
 
         def enlarge():
             dialog = Gtk.Dialog(title=caption, transient_for=self, modal=True)
-            dialog.set_default_size(930, 650)
+            fit_window(dialog, 930, 650)
             dialog.add_button("Close", Gtk.ResponseType.CLOSE)
             dialog.get_content_area().pack_start(
                 scroll(Gtk.Image.new_from_pixbuf(pix)), True, True, 0

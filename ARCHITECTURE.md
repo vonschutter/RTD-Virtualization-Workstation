@@ -10,6 +10,8 @@ Deployment is a separate target process. The client transmits a validated plan o
 
 ## Components and trust
 
+Selecting a running VM schedules a short, cancellable [service check](rtd_vw/workspace.py) after the selection settles. [Services](rtd_vw/services.py) resolves the guest address once and groups the two endpoints by route. A [bounded TCP check](rtd_vw/transport.py) tests both ports concurrently when they share a route, using one helper locally or through verified SSH. Selection changes, guest state changes and disposal invalidate outstanding results. Routine inventory ticks do not repeat connection attempts.
+
 [Remote Desktop](rtd_vw/rdp.py) checks one selected TCP endpoint off the GTK thread, locally or through verified SSH. It rechecks the domain UUID, name and state and invalidates results on endpoint changes. Remmina owns the external RDP session and optional SSH tunnel. A private, temporary profile contains routing information but no passwords. The interactive package prompt runs a fixed local package command, never arguments supplied by the guest.
 
 [Processor inspection](rtd_vw/processors.py) combines cached libvirt capabilities with the CPU name and common Linux flags from the existing [metadata request](rtd_vw/rtd.py). VM comparisons query the guest machine type and CPU on demand, not on each resource sample. The comparison never initiates migration. Windows family screening is advisory and independent of KVM model usability. The target checks custom model support before acquiring media. Offline edits use the same definition backup and apply path as other hardware changes.

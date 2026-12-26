@@ -493,11 +493,16 @@ if [[ $1 == -I ]]; then exit "$PROBE_STATUS"; fi
 
 def test_guide_topics_and_local_screenshots():
     import re
+    from rtd_vw.help_viewer import anchor
 
     root = Path(__file__).resolve().parents[1]
     source = (root / "HELP.md").read_text()
     topics = re.findall(r"^## (.+)$", source, re.MULTILINE)
     assert len(topics) == len(set(topics)) and "Start here" in topics
+    targets = {anchor(title) for title in topics}
+    assert len(targets) == len(topics)
+    links = set(re.findall(r"\]\(#([^)]+)\)", source))
+    assert links and links <= targets, links - targets
     images = re.findall(r"^!\[[^]]+\]\((.+)\)$", source, re.MULTILINE)
     assert images
     for name in images:

@@ -12,6 +12,10 @@ Installer tests use temporary `DESTDIR` trees for current and legacy removal, st
 
 The progress tests use substitute viewers and a pseudo-terminal to check selection order, checkboxes, percentages, per-process theme isolation, cleanup, fallback and error propagation. The illustrated sidebar was rendered with Zenity 3.44 and 4.2 on an isolated X display. The [Zenity screenshot](docs/installer-zenity.png) shows the native GTK 4 viewer with simulated phase updates. A real terminal gauge was also exercised without installing packages.
 
+## Illustrated offline help
+
+Help topics and in-guide links come from the same Markdown handbook. Tests resolve internal chapter links, validate local PNG paths, open a linked walkthrough, return home, search and enlarge a screenshot. The new hardware, storage, network, Windows media, credentials, snapshots and Activity examples use native GTK windows with isolated sample data. They do not represent operations on a production host.
+
 ## Compact appearance
 
 The GTK appearance tests preview and cancel the classic theme, save it, reopen with the saved choice, check new and existing machine pages and restore the desktop theme. The [compact screenshot](docs/compact-classic.png) and [theme comparison](docs/theme-comparison.png) use a simulated inventory and counters. Each comparison panel shows the top 1024 × 555 pixels of a native GTK dashboard using the same sample data and font. System shows Yaru; Light and Dark use Adwaita. On this workstation the sample header went from 47 to 34 pixels and inventory rows from 34 to 24 pixels with the desktop font unchanged. Exact sizes depend on the GTK font and display settings.
@@ -83,7 +87,11 @@ Ubuntu 26.04, Python 3.14, libvirt 12, virt-install 5.1, KVM. Fresh HOME and XDG
 
 GTK tests cover guest and host selection, address suggestions, manual overrides, saved primary actions, stale dialogs, disconnect, child exit and reconnect. Switching among the VM console, SSH and other machines reuses the original terminal. A separate local PTY check retained keyboard focus, output and input across three round trips. The [SSH session screenshot](docs/ssh-session.png) uses sample inventory and simulated shell output. Transport tests cover IPv6, jump ports, host key separation and unavailable address sources. A separate local check opened an embedded VTE session directly and through an OpenSSH jump on two loopback ports with disposable keys and a restricted test server. Both returned the expected output and confirmed a remote TTY.
 
+Verified client-side VTE font selection with installed SauceCodePro Nerd Font and the original monospace fallback. The [comparison](docs/prompt-fonts.png) feeds both terminals the same sample ANSI prompt. Tests simulate missing glyphs, check fallback and font size, and confirm preference save, cancel and cleanup without opening a network connection.
+
 ## Guest address discovery
+
+The GTK sidebar tests cover SSH only, RDP only, both, neither, stopped guests, late results and session reuse. A separate GTK run with a sample inventory and real loopback listeners confirmed that reselection updates both sets of buttons. Tests also cover saved port and route overrides, sharing a helper for both services and cancellation during address discovery.
 
 Tested a running Windows VM with a bridged NIC, no configured agent and no host DHCP lease. Initially neither the host ARP table nor `virsh domifaddr` reported IPv4. Both dialogs' lookup paths matched the workstation's cached entry by MAC. The selected RDP port responded from the host, whose ARP table then confirmed the same mapping. Automated checks cover stale results, cancellation, manual edits, refresh and rejection of incomplete or unrelated neighbor entries.
 

@@ -27,17 +27,9 @@ from .widgets import (
     spread,
 )
 
-# A successful TCP handshake is not proof of RDP, authentication or identity.
-# Use the same short check locally and from the SSH host, with a hard deadline
-# around DNS and SSH setup as well. Never send credentials or protocol data.
-CHECK_PORT = """
-import socket, sys
-try:
-    with socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=3):
-        print("RTD_PORT_OPEN")
-except OSError:
-    sys.exit(42)
-"""
+
+def preference_key(uri, uid):
+    return f"rdp:{uri}/{uid}"
 
 
 def client_ready():
@@ -178,26 +170,20 @@ def check_port(uri, host, port, tunnel):
     route = uri if tunnel else "qemu:///system"
     source = "the virtualization host" if tunnel else "this workstation"
     try:
-        result = subprocess.run(
-            transport.python(route, CHECK_PORT, host, str(port)),
-            stdin=subprocess.DEVNULL,
-            check=False,
-            capture_output=True,
-            timeout=16 if tunnel else 5,
-        )
+        available = transport.check_guest_ports(route, {"rdp": (host, port)})
     except subprocess.TimeoutExpired as exc:
         raise ValueError(
             f"Timed out checking {host} from {source}. Check the address and network route."
         ) from exc
-    if result.returncode == 42:
-        raise ValueError(
-            f"Cannot reach {host} on TCP port {port} from {source}. Check Remote Desktop, the port and the guest firewall."
-        )
-    if result.returncode or b"RTD_PORT_OPEN" not in result.stdout.splitlines():
+    except (subprocess.CalledProcessError, ValueError, OSError) as exc:
         raise ValueError(
             f"Could not run the port check from {source}. Check SSH access and Python 3."
             if tunnel
             else "Could not run the local port check."
+        ) from exc
+    if "rdp" not in available:
+        raise ValueError(
+            f"Cannot reach {host} on TCP port {port} from {source}. Check Remote Desktop, the port and the guest firewall."
         )
 
 
@@ -272,7 +258,7 @@ class RemoteDesktop(Gtk.Dialog):
         )
         self.owner, self.pair, self.name_ = owner, pair, name
         self.uri = owner.hosts[h]
-        self.key = f"rdp:{self.uri}/{uid}"
+        self.key = preference_key(self.uri, uid)
         saved = store.get(self.key, {})
         self.closed = False
         self.pending = False

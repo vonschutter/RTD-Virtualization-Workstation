@@ -29,7 +29,7 @@ from gi.repository import (
     Vte,
 )
 
-from . import background, services, transport
+from . import background, services, terminal_fonts, transport
 
 
 def _graphics_bridge():
@@ -935,6 +935,7 @@ class Display(Gtk.Box):
 
 def terminal(uri=None, name=None, *, argv=None, started=None):
     term = Vte.Terminal()
+    terminal_fonts.configure(term)
     term.set_size(80, 20)
     if argv is None:
         argv = (

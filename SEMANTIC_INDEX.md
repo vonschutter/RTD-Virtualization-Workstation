@@ -25,8 +25,10 @@ Each row adds the description on the left to the search context of the linked de
 | Refresh host inventory and virtual machine state on libvirt events | [HostSession.read](rtd_vw/inventory.py) → [sample](rtd_vw/services.py) |
 | Plot host CPU load, memory consumption and disk usage | [HostMonitor.panel](rtd_vw/metrics.py) → [HostMonitor.sample](rtd_vw/metrics.py) |
 | Open a VM display over SSH or local libvirt graphics sockets | [VMWorkspace.open_display](rtd_vw/workspace.py) → [stream](rtd_vw/console.py) → [_graphics_bridge](rtd_vw/console.py) |
+| Show SSH and RDP buttons only for reachable services on the selected VM | [VMWorkspace.check_services](rtd_vw/workspace.py) → [guest_services](rtd_vw/services.py) → [check_guest_ports](rtd_vw/transport.py) |
 | Connect to an RDP desktop, check a guest port and offer missing Remmina packages | [RemoteDesktop.check](rtd_vw/rdp.py) → [check_port](rtd_vw/rdp.py) → [install_client](rtd_vw/rdp.py) → [launch](rtd_vw/rdp.py) |
 | Suggest and refresh SSH or RDP guest IPs from DHCP, guest agent or ARP | [GuestAddress.lookup](rtd_vw/guest_address.py) → [guest_addresses](rtd_vw/services.py) → [_workstation_arp](rtd_vw/services.py) |
+| Resolve terminal fonts and preview Starship or Powerline prompt glyphs | [terminal](rtd_vw/console.py) → [resolve](rtd_vw/terminal_fonts.py) → [settings](rtd_vw/terminal_fonts.py) |
 | Connect to a guest SSH shell directly or through the virtualization host | [Window.guest_ssh](rtd_vw/desktop.py) → [GuestLogin.choose](rtd_vw/ssh_terminal.py) → [guest_addresses](rtd_vw/services.py) → [guest_ssh](rtd_vw/transport.py) → [SSHWorkspace.start](rtd_vw/ssh_terminal.py) |
 | Stop a console reconnect loop after repeated disconnections | [Display.lost](rtd_vw/console.py) → [Display.pause_retries](rtd_vw/console.py) |
 | Take over a remote SPICE console left open on another computer | [Display.take_over](rtd_vw/console.py) → [Display.fd](rtd_vw/console.py) |

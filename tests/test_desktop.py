@@ -83,6 +83,7 @@ def workstation(tmp_path, monkeypatch):
     monkeypatch.setattr(desktop.Window, "inventory_tick", lambda *_, **kw: False)
     monkeypatch.setattr(desktop.Window, "refresh", lambda *_: False)
     monkeypatch.setattr(desktop.Window, "poll", lambda *_: False)
+    monkeypatch.setattr(desktop.services, "guest_services", lambda *_: {"ssh", "rdp"})
     w = desktop.Window()
     w.hosts = {"local": "qemu:///system", "lab": "qemu+ssh://lab/system"}
     for host, state in (("local", "Running"), ("lab", "Stopped")):
@@ -379,6 +380,24 @@ def test_offline_help_and_search(workstation, monkeypatch):
     assert window.key_pressed(window, SimpleNamespace(keyval=Gdk.KEY_F1, state=0))
     assert window.guide is guide
     assert guide.index.get_selected_row().topic[0] == "Start here"
+    link = next(
+        w
+        for w in guide.page.get_children()
+        if isinstance(w, Gtk.Label) and "Make a first test VM" in w.get_text()
+    )
+    assert link.emit("activate-link", "#build-your-first-lab-from-start-to-finish")
+    assert (
+        guide.index.get_selected_row().topic[0]
+        == "Build your first lab from start to finish"
+    )
+    guide.search.set_text("attach a data disk")
+    assert guide.key_pressed(
+        guide, SimpleNamespace(keyval=Gdk.KEY_Home, state=Gdk.ModifierType.CONTROL_MASK)
+    )
+    assert (
+        not guide.search.get_text()
+        and guide.index.get_selected_row().topic[0] == "Start here"
+    )
     guide.search.set_text("DEPLOY template")
     assert guide.index.get_selected_row().topic[0] == "Deploy a template or clone"
     preview = next(w for w in guide.page.get_children() if isinstance(w, Gtk.Button))
@@ -392,6 +411,8 @@ def test_offline_help_and_search(workstation, monkeypatch):
     assert guide.key_pressed(guide, SimpleNamespace(keyval=Gdk.KEY_Escape, state=0))
     assert len(guide.index.get_children()) == len(guide.topics)
     assert help_viewer.inline("**A & B** <tag>") == "<b>A &amp; B</b> &lt;tag&gt;"
+    assert help_viewer.inline("[A & B](#local)") == '<a href="#local">A &amp; B</a>'
+    assert "<a " not in help_viewer.inline("[Outside](https://example.com)")
     guide.destroy()
     assert window.guide is None
 
@@ -1437,6 +1458,8 @@ def test_guest_ssh_opens_without_display_and_remembers_route(workstation, monkey
     )
     monkeypatch.setattr(desktop.services, "guest_addresses", lambda *_: ["192.0.2.4"])
     monkeypatch.setattr(w, "async_call", lambda work, done, fail: done(work()))
+    page.cancel_service_check()
+    page._check_selected()
     calls = []
 
     def login(d):
@@ -1858,3 +1881,155 @@ def test_rdp_new_address_rechecks_port_and_preserves_manual_input(
     assert not pending and not d.accept.get_sensitive()
     assert d.address.get_text() == "manual.example"
     d.destroy()
+
+
+@pytest.mark.parametrize("available", [set(), {"ssh"}, {"rdp"}, {"ssh", "rdp"}])
+def test_sidebar_only_shows_reachable_guest_services(
+    workstation, monkeypatch, available
+):
+    from rtd_vw import desktop, store, ssh_terminal
+
+    w = workstation
+    pair = ("local", "local-id")
+    store.put(ssh_terminal.preference_key(w.hosts["local"], pair[1]), {"primary": True})
+    checks = []
+
+    def probe(uri, name, uid, ssh, rdp, cancelled):
+        checks.append((name, uid))
+        return available.copy()
+
+    monkeypatch.setattr(desktop.services, "guest_services", probe)
+    monkeypatch.setattr(w, "async_call", lambda work, done, fail: done(work()))
+    w.tree.row_activated(
+        desktop.Gtk.TreePath.new_from_string("1:0"), w.tree.get_column(0)
+    )
+    page = w.tabs[pair]
+    assert page.service_timer and not page.remote_actions.get_visible()
+    page.cancel_service_check()
+    page._check_selected()
+    page.show_all()
+    for service, shortcut in (("ssh", page.ssh_shortcut), ("rdp", page.rdp_shortcut)):
+        assert (
+            page.controls[service].get_visible()
+            == shortcut.get_visible()
+            == (service in available)
+        )
+        assert w.buttons[
+            service
+        ].get_sensitive()  # manual configuration remains available
+    assert page.remote_actions.get_visible() == bool(available)
+    assert w.primary.get_label() == (
+        "Open SSH" if "ssh" in available else "Open Console"
+    )
+    w.rebuild()
+    assert checks == [("ubuntu-dev", "local-id")] and not page.service_timer
+    w.vm(*pair)["state"] = "Stopped"
+    w.rebuild()
+    assert not page.remote_actions.get_visible() and not page.service_timer
+    w.vm(*pair)["state"] = "Running"
+    w.rebuild()
+    assert page.service_timer
+
+
+def test_late_service_result_does_not_follow_selection(workstation, monkeypatch):
+    w = workstation
+    w.open_vm("local", "local-id")
+    first = w.tabs[w.selected]
+    w.open_vm("lab", "lab-id")
+    second = w.tabs[w.selected]
+    assert not first.service_timer and not second.service_timer
+    pending = []
+    monkeypatch.setattr(w, "async_call", lambda fn, done, fail: pending.append(done))
+    w.open_vm("local", "local-id")
+    first.cancel_service_check()
+    first._check_selected()
+    w.open_vm("lab", "lab-id")
+    pending.pop()({"ssh", "rdp"})
+    assert (
+        not first.remote_actions.get_visible()
+        and not second.remote_actions.get_visible()
+    )
+    w.open_vm("local", "local-id")
+    first.cancel_service_check()
+    first._check_selected()
+    first.close_tab()
+    pending.pop()({"ssh"})
+    assert first.disposed and not first.reachable
+
+
+def test_terminal_font_auto_checks_glyphs_and_preserves_size():
+    from unittest.mock import Mock
+    from rtd_vw import terminal_fonts as fonts
+
+    context = Mock()
+
+    def family(name, mono=True):
+        f = Mock()
+        f.get_name.return_value = name
+        f.is_monospace.return_value = mono
+        return f
+
+    context.list_families.return_value = [
+        family("Hack Nerd Font"),
+        family("SauceCodePro Nerd Font"),
+        family("JetBrainsMono Nerd Font", False),
+        family("Symbols Nerd Font Mono"),
+    ]
+
+    def load(desc):
+        f = Mock()
+        f.has_char.side_effect = lambda char: (
+            char != "\ue0b0" or desc.get_family() == "Hack Nerd Font"
+        )
+        return f
+
+    context.load_font.side_effect = load
+    base = fonts.Pango.FontDescription.from_string("Monospace 13")
+    assert fonts.candidates(context) == ["SauceCodePro Nerd Font", "Hack Nerd Font"]
+    selected = fonts.resolve(context, "auto", base)
+    assert (
+        selected.get_family() == "Hack Nerd Font"
+        and selected.get_size() == base.get_size()
+    )
+    assert fonts.resolve(context, "system", base).get_family() == "Monospace"
+    context.list_families.return_value = []
+    assert fonts.resolve(context, "Missing Nerd Font", base) is base
+
+
+def test_terminal_font_preferences_apply_without_reconnecting(workstation, monkeypatch):
+    from rtd_vw import console, store, terminal_fonts as fonts
+    from rtd_vw.widgets import Gtk
+
+    terminal = console.Vte.Terminal()
+    fonts.configure(terminal)
+    original = terminal.get_font().to_string()
+    answer = 0
+
+    def select(dialog):
+        tabs = dialog.get_content_area().get_children()[0]
+        area = tabs.get_nth_page(-1).get_child().get_child()
+        selector = next(
+            child
+            for row in area.get_children()
+            if isinstance(row, Gtk.Box)
+            for child in row.get_children()
+            if child.get_accessible().get_name() == "Terminal font"
+            and isinstance(child, Gtk.ComboBoxText)
+        )
+        assert selector.set_active_id("system")
+        assert terminal.get_font().to_string() == original
+        return answer
+
+    monkeypatch.setattr(Gtk.Dialog, "run", select)
+    try:
+        workstation.preferences()
+        assert terminal.get_font().to_string() == original and not store.get(
+            "terminal-font"
+        )
+        answer = 1
+        workstation.preferences()
+        assert store.get("terminal-font") == "system"
+        assert terminal.get_font().to_string() == terminal.rtd_base_font.to_string()
+    finally:
+        terminal.destroy()
+    assert terminal not in fonts._terminals

@@ -435,6 +435,40 @@ def guest_addresses(uri, name, uid, op="ssh"):
     )
 
 
+def guest_services(uri, name, uid, ssh, rdp, cancelled=None):
+    """Check only the selected guest's two connection targets, using dialog defaults."""
+    if cancelled is not None and cancelled.is_set():
+        return set()
+    addresses = guest_addresses(uri, name, uid)
+    remote = bool(transport.address(uri))
+    routes = {}
+    for service, saved, default, via in (
+        ("ssh", ssh, 22, "jump"),
+        ("rdp", rdp, 3389, "tunnel"),
+    ):
+        host = saved.get("host") or (addresses[0] if addresses else None)
+        if not host:
+            continue
+        try:
+            port = str(saved.get("port") or default)
+            endpoint = transport.address(transport.ssh_uri(host, "", port, "system"))
+        except ValueError:
+            continue
+        route = uri if remote and saved.get(via, True) else "qemu:///system"
+        routes.setdefault(route, {})[service] = (endpoint.hostname, endpoint.port)
+
+    available = set()
+    for route, targets in routes.items():
+        if cancelled is not None and cancelled.is_set():
+            break
+        try:
+            available.update(transport.check_guest_ports(route, targets, quick=True))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            # One failed route must not hide a reachable service on the other.
+            continue
+    return available
+
+
 def details(uri, name, uuid=None):
     with closing(transport.connect(uri)) as c:
         d = domain(c, name, uuid)
