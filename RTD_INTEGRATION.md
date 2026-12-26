@@ -15,9 +15,17 @@ Reviewed [RTD-Setup](https://github.com/vonschutter/RTD-Setup/tree/8c2b20a0ff496
 
 The desktop discovers RTD v1 metadata by VM name, legacy template names and local template marks. Template Manager uses the RTD Server and VDI catalogs, with a manual ISO option. New names follow `Template_OS_Server_Workload` or `Template_OS_VDI_Desktop`. The clone dialog strips RTD prefixes, timestamps and internal suffixes before numbering the guest. New server/VDI templates carry a libvirt title of the form `RTD:server:ubuntu:building`, changing to `ready` after verification and shutdown. Interactive builds use `manual` and require operator confirmation. Full clones remove the template title. The CLI accepts `vm clone SOURCE --name NAME --tshirt-size M --guest-identity`; the same XS–XL settings drive desktop deployment. No RTD-Setup metadata is overwritten.
 
+## RTD Admin Tools and macOS KVM
+
+Use **Main Menu → Create macOS VM…** on the local system connection. Install RTD Core Admin Tools first. The launcher opens the existing GTK assistant as the desktop user and refreshes the inventory when it closes. It cannot target a remote or session libvirt connection. Defining a VM does not complete macOS Recovery.
+
+New Linux presets in the wizard select **Guest admin tools → RTD · match preset**. Review the chosen profile before launching. This downloads a checksum-verified RTD installer from GitHub and runs it as root in the guest. Choose **No RTD suite** to skip it. Existing profiles default to off. Minecraft presets retain their manager-only install when the suite is off. Custom answers, manual boot and Windows do not run the Linux installer.
+
+Core only is for servers. Desktop and VDI include Core, Desktop and Themes. Workstation owns verification, snapshots and shutdown; no second OEM reseal is scheduled. Agama requires guest execution after the OS boots. Other built-in Linux renderers stage the tools in their native installation hooks. A missing or mismatched guest receipt blocks verification. Network access is required for the selected repositories.
+
 ## Installation recipes and account migration
 
-[Presets](rtd_vw/presets.py) map all 14 server and 28 desktop entries from vm-tool.mod, plus Debian KVM, Minecraft and Ansible variants. [Providers](rtd_vw/providers.py) render guest-native answers without importing shell functions. Fedora desktop and Ansible recipes add the Everything repository. Minecraft installs the RTD manager from the pinned RTD-Setup revision after SHA-256 verification; it does not run it automatically.
+[Presets](rtd_vw/presets.py) map all 14 server and 28 desktop entries from vm-tool.mod, plus Debian KVM, Minecraft and Ansible variants. [Providers](rtd_vw/providers.py) render guest-native answers without importing shell functions. Fedora desktop and Ansible recipes add the Everything repository. Minecraft installs the RTD manager from the pinned RTD-Core-Admin-Tools revision after SHA-256 verification; it does not run it automatically.
 
 The [reader](rtd_vw/legacy.py) uses `$XDG_CONFIG_HOME/rtd/build_defaults.inf` (default `~/.config/rtd/build_defaults.inf`), or `_OEM_USER_VM_PREFERENCES`. Saved Preference_InitialUser, InitialUserFullName, InitialUserGroup, InitialUserPassword, InitialKeyboardLayout, InitialLanguage, InitialLanguageEncoding, InitialTimeZone and CopySSHKey fields take precedence over their OEM environment defaults. The parser does not source the file or import disk and wireless secrets. A time zone misplaced in the encoding column by an older form is recovered. A stored workstation account wins until explicitly reloaded.
 

@@ -2033,3 +2033,34 @@ def test_terminal_font_preferences_apply_without_reconnecting(workstation, monke
     finally:
         terminal.destroy()
     assert terminal not in fonts._terminals
+
+
+def test_macos_launcher_only_on_system_connection(workstation, monkeypatch):
+    from rtd_vw import navigation
+    from unittest.mock import Mock
+
+    w = workstation
+    w.selected = None
+    monkeypatch.setattr(navigation, "message", lambda *_args, **_kw: True)
+    monkeypatch.setattr(
+        navigation.shutil, "which", lambda _: "/usr/local/bin/rtd-macos-kvm-gui"
+    )
+    process = Mock()
+    start = Mock(return_value=process)
+    monkeypatch.setattr(navigation.Gio.Subprocess, "new", start)
+    w.hosts["session"] = "qemu:///session"
+    for host in ("lab", "session"):
+        w.host = host
+        w.enable()
+        assert not w.macos_entry.get_sensitive()
+        w.create_macos()
+    start.assert_not_called()
+    w.host = "local"
+    w.enable()
+    assert w.macos_entry.get_sensitive()
+    w.create_macos()
+    assert start.call_args.args[0] == ["/usr/local/bin/rtd-macos-kvm-gui"]
+    assert not w.macos_entry.get_sensitive()
+    callback = process.wait_check_async.call_args.args[1]
+    callback(process, object())
+    assert w.macos_entry.get_sensitive()

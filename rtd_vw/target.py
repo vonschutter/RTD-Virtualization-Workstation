@@ -1101,6 +1101,22 @@ def wait_for_install(dom, p, report):
 def verify(dom, p, report, *, ready=False):
     if not ready:
         wait_for_install(dom, p, report)
+    if p.get("tools_profile"):
+        report("Checking RTD guest tools: " + p["tools_profile"])
+        if p.get("tools_install"):
+            if execute(dom, "/bin/bash", ["-ec", p["tools_install"]], 1800) != 0:
+                raise RuntimeError("RTD installation failed on the installed guest")
+        # Even guests without guest-exec can report readiness via guest-file.
+        handle = agent(dom, "file-open", path="/var/lib/rtd/components-ready", mode="r")
+        try:
+            result = agent(dom, "file-read", handle=handle, count=64)
+            if (
+                base64.b64decode(result["buf-b64"]).strip()
+                != p["tools_profile"].encode()
+            ):
+                raise RuntimeError("RTD guest profile does not match the deployment")
+        finally:
+            agent(dom, "file-close", handle=handle)
     if p["post_install"] and builtin_autoyast(p):
         commands = agent(dom, "info")["supported_commands"]
         if not any(c["name"] == "guest-exec" and c["enabled"] for c in commands):

@@ -100,6 +100,14 @@ New drafts use available RTD account settings and one local SSH public key by de
 - New drafts suggest current Ubuntu, Debian, Fedora and openSUSE releases. Use **Release** to choose a different version, including Ubuntu 26.04 LTS. Saved profiles retain their release.
 - **☰ → Storage Locations** sets per-host defaults for VMs and templates. Choose an active pool or create a [home directory pool](HELP.md#store-machines-and-templates-in-your-home-folder). Override it under **Resources** or choose the destination when cloning.
 
+## RTD Admin Tools and macOS KVM
+
+Use **Main Menu → Create macOS VM…** on the local system connection. Install RTD Core Admin Tools first. The launcher opens the existing GTK assistant as the desktop user and refreshes the inventory when it closes. It cannot target a remote or session libvirt connection. Defining a VM does not complete macOS Recovery.
+
+New Linux presets in the wizard select **Guest admin tools → RTD · match preset**. Review the chosen profile before launching. This downloads a checksum-verified RTD installer from GitHub and runs it as root in the guest. Choose **No RTD suite** to skip it. Existing profiles default to off. Minecraft presets retain their manager-only install when the suite is off. Custom answers, manual boot and Windows do not run the Linux installer.
+
+Core only is for servers. Desktop and VDI include Core, Desktop and Themes. Workstation owns verification, snapshots and shutdown; no second OEM reseal is scheduled. Agama requires guest execution after the OS boots. Other built-in Linux renderers stage the tools in their native installation hooks. A missing or mismatched guest receipt blocks verification. Network access is required for the selected repositories.
+
 ## Create and deploy templates
 
 **Overview** and each [host status page](docs/host-status.png) show one minute of CPU, memory and disk usage, updated every two seconds. Disk usage is for the filesystem holding the default VM disk folder. No additional monitoring software is required.

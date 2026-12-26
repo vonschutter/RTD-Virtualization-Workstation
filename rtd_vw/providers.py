@@ -48,6 +48,7 @@ def packages(p):
                 if not p.recipe and p.vdi and p.distribution == "debian"
                 else []
             )
+            + (["curl", "ca-certificates"] if p.rtd_tools != "off" else [])
             + (["spice-vdagent"] if p.display == "spice" else [])
             + (
                 ["ansible"]
@@ -60,12 +61,29 @@ def packages(p):
 
 # Install the pinned RTD manager, not an unattended server or license acceptance.
 MINECRAFT_MANAGER = (
-    "curl -fsSL --proto '=https' https://raw.githubusercontent.com/vonschutter/RTD-Setup/"
-    "8c2b20a0ff4963698ff8940407ada40a1b5b9bc7/modules/minecraft-server-manager.mod/rtd-minecraft-server "
+    "curl -fsSL --proto '=https' https://raw.githubusercontent.com/vonschutter/RTD-Core-Admin-Tools/"
+    "45a78b52b5343999c048d061d7a6e8dd6432a9dd/modules/minecraft-server-manager.mod/rtd-minecraft-server "
     "-o /tmp/rtd-minecraft-server && "
     "echo 5f1d8d895029bcec8acc2b1291a525792660d57b426d95ba475dd1b826637a27'  '/tmp/rtd-minecraft-server "
     "| sha256sum -c - && install -m 755 /tmp/rtd-minecraft-server /usr/local/bin/rtd-minecraft-server"
 )
+
+
+def tools_install(p):
+    """Fetch the release installer, never the developer's host checkout."""
+    profile = p.tools_profile
+    if profile == "off":
+        return ""
+    return (
+        'set -e; dir=$(mktemp -d); cd "$dir"; '
+        'curl --retry 4 -fsSL --proto "=https" '
+        "https://raw.githubusercontent.com/vonschutter/RTD-Setup/rtd-split-v1/rtd-me.sh.cmd "
+        "-o rtd-me.sh.cmd; "
+        'echo "c247b908e150ae54d47ff9e7d3b21991a8e1d7111bdd350e3d7cee8aaa44618e  rtd-me.sh.cmd" | sha256sum -c -; '
+        f"bash rtd-me.sh.cmd --noninteractive --handoff tools-only --profile {profile}; "
+        f'test "$(cat /var/lib/rtd/components-ready)" = {profile}; '
+        'test -x /usr/local/bin/rtd-self-update; cd /; rm -rf -- "$dir"'
+    )
 
 
 def ubuntu(p, secret=None):
@@ -92,7 +110,19 @@ def ubuntu(p, secret=None):
             ]
         },
     )
-    if p.preset == "ubuntu-minecraft":
+    if p.rtd_tools != "off":
+        install["late-commands"].append(
+            [
+                "curtin",
+                "in-target",
+                "--target=/target",
+                "--",
+                "bash",
+                "-ec",
+                tools_install(p),
+            ]
+        )
+    elif p.preset == "ubuntu-minecraft":
         install["late-commands"].append(
             [
                 "curtin",
@@ -161,6 +191,8 @@ def plan(
     if commands.strip() and not override:
         jobs.insert(0, command_job(p, commands))
     if override is not None:
+        if p.rtd_tools != "off":
+            raise ValueError("Disable RTD tools for custom answers")
         if not override.strip() or len(override.encode()) > 1024 * 1024:
             raise ValueError("Provide a nonempty answer file up to 1 MiB")
         document = override
@@ -186,6 +218,11 @@ def plan(
         else:
             document = RENDERERS[p.distribution](p, secret)
     data["answer_name"] = answers.filename(p)
+    if p.rtd_tools != "off":
+        data["tools_profile"] = p.tools_profile
+        if data["answer_name"] == "agama.json":
+            # Use installed-system networking, never the offline Agama installer.
+            data["tools_install"] = tools_install(p)
     data["seed" if p.distribution == "ubuntu" else "answer"] = document
     return data
 
@@ -210,7 +247,9 @@ def debian(p, secret=None):
     late = "touch /target/etc/rtd-installed"
     if p.user_group:
         late += f"; in-target groupadd -f {p.group}; in-target usermod -aG {p.group} {p.username}"
-    if p.preset == "debian-minecraft":
+    if p.rtd_tools != "off":
+        late += f"; in-target /bin/bash -ec '{tools_install(p)}' || exit 1"
+    elif p.preset == "debian-minecraft":
         late += f'; in-target sh -c "{MINECRAFT_MANAGER}"'
     # Kali's installer normally loads these from /simple-cdd/kali.preseed.
     # Direct kernel boot bypasses the DVD menu and its profile selection.
@@ -333,13 +372,14 @@ openssh-server
 {chr(10).join(packages(p))}
 %end
 %post --erroronfail
+{tools_install(p)}
 touch /etc/rtd-installed
 %end
 """
 
 
 def suse(p, secret=None):
-    return answers.suse(p, password_hash(secret), packages(p))
+    return answers.suse(p, password_hash(secret), packages(p), tools_install(p))
 
 
 def zorin(p, secret=None):

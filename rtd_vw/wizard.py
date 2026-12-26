@@ -63,6 +63,7 @@ VERSIONS = dict(
 TESTED = {("ubuntu", "24.04"), ("debian", "13")}
 LABELS = dict(
     preset="RTD auto-install preset",
+    rtd_tools="Guest admin tools",
     full_name="Full name",
     user_group="Linux group",
     install_mode="Installation",
@@ -95,6 +96,13 @@ LABELS = dict(
     timezone="Time zone",
 )
 OPTIONS = {
+    "rtd_tools": {
+        "off": "No RTD suite",
+        "auto": "RTD · match preset",
+        "headless": "RTD · Core only",
+        "desktop": "RTD · Desktop + Themes",
+        "vdi": "RTD · VDI + Themes",
+    },
     "cpu": processors.MODES,
     "preset": {
         "": "Standard installation",
@@ -129,6 +137,7 @@ STEPS = [
             "distribution",
             "version",
             "install_mode",
+            "rtd_tools",
             "media",
             "sha256",
         ],
@@ -403,6 +412,9 @@ class Wizard(Gtk.Dialog):
             changing_os = recipe.distribution != self.value("distribution")
             self.set_value("distribution", recipe.distribution)
             self.set_value("install_mode", "auto")
+            self.set_value(
+                "rtd_tools", "auto" if recipe.distribution != "windows" else "off"
+            )
             if (
                 changing_os
                 or recipe.version
@@ -650,6 +662,9 @@ class Wizard(Gtk.Dialog):
 
     def update_summary(self):
         val = self.value
+        self.rows["rtd_tools"].set_visible(
+            not self.skip_setup() and val("distribution") != "windows"
+        )
         self.rows["preset"].set_visible(val("install_mode") == "auto")
         self.answer_bar.set_visible(val("install_mode") == "auto")
         self.automatic.set_sensitive(
@@ -1007,6 +1022,8 @@ class Wizard(Gtk.Dialog):
             if data["distribution"] != "windows"
             else []
         )
+        if self.skip_setup() or data["distribution"] == "windows":
+            data["rtd_tools"] = "off"
         if self.skip_setup():
             data.update(
                 defaults.ACCOUNT, packages=[], baseline_snapshot=False, preset=""
@@ -1254,6 +1271,8 @@ class Wizard(Gtk.Dialog):
                 mode += " · Graphical installer"
             elif p.distribution == "ubuntu" and p.media == "official":
                 mode += " · Server installer with desktop packages"
+        if p.tools_profile != "off":
+            mode += f"\nRTD {p.tools_profile} · installs from GitHub as guest root before verification"
         rows[0] = (role, rows[0][1] + "\n" + mode)
         if p.devices:
             rows[1] = (

@@ -70,6 +70,7 @@ class Profile(Model):
         default="", max_length=80, pattern=r"^[\p{L}\p{M}0-9 ._'-]*$"
     )
     user_group: str = Field(default="", pattern=r"^([a-z][a-z0-9_-]{0,30})?$")
+    rtd_tools: Literal["off", "auto", "headless", "desktop", "vdi"] = "off"
     template_role: Literal["none", "server", "vdi"] = "none"
     install_mode: Literal["auto", "manual"] = "auto"
     ssh_keys: list[
@@ -153,6 +154,16 @@ class Profile(Model):
             and self.media == "official"
             and self.preset in ("", "ubuntu-gnome")
         )
+
+    @property
+    def tools_profile(self):
+        if self.rtd_tools != "auto":
+            return self.rtd_tools
+        if self.vdi:
+            return "vdi"
+        if self.preset == "ubuntu-graphical" or self.distribution == "zorin":
+            return "desktop"
+        return "headless"
 
     @property
     def hostname(self):
@@ -250,6 +261,10 @@ class Profile(Model):
             step.type == "powershell" for step in self.post_install
         ):
             raise ValueError("PowerShell requires Windows")
+        if self.rtd_tools != "off" and (
+            self.install_mode == "manual" or self.distribution == "windows"
+        ):
+            raise ValueError("RTD tools require an automatic Linux install")
         if self.install_mode == "manual" and (
             self.post_install or self.baseline_snapshot
         ):

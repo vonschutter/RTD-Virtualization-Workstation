@@ -205,3 +205,48 @@ def test_yast_does_not_skip_jobs_when_agent_disables_exec(monkeypatch):
     monkeypatch.setattr(target, "agent", info)
     with pytest.raises(RuntimeError, match="Post-install scripts were not run"):
         target.verify(None, p, lambda _: None, ready=True)
+
+
+@pytest.mark.parametrize(
+    "dist,version,preset,expected",
+    [
+        ("ubuntu", "24.04", "ubuntu-graphical", "desktop"),
+        ("ubuntu", "24.04", "ubuntu-minecraft", "headless"),
+        ("debian", "13", "debian-minimal", "headless"),
+        ("fedora", "44", "fedora-kde", "vdi"),
+        ("opensuse", "tumbleweed", "opensuse-kde", "vdi"),
+        ("opensuse", "16.0", "opensuse-kde", "vdi"),
+        ("zorin", "18.1", "zorin-core", "vdi"),
+    ],
+)
+def test_guest_tools_before_template_verification(
+    dist, version, preset, expected, tmp_path, monkeypatch
+):
+    from unittest.mock import Mock
+    import base64
+    import subprocess
+
+    monkeypatch.setattr(providers, "password", lambda _: "example")
+    p = guest(dist, version, preset=preset, rtd_tools="auto")
+    plan = providers.plan(p, tmp_path)
+    assert plan["tools_profile"] == expected
+    command = providers.tools_install(p)
+    subprocess.run(["bash", "-n"], input=command, text=True, check=True)
+    artifact = plan.get("tools_install") or plan.get("answer") or plan.get("seed")
+    if dist == "ubuntu":
+        import yaml
+
+        commands = yaml.safe_load(artifact)["autoinstall"]["late-commands"]
+        artifact = next(item[-1] for item in commands if isinstance(item, list) and "rtd-me.sh.cmd" in item[-1])
+        assert artifact == command
+    assert "--profile " + expected in artifact
+    assert "--handoff tools-only" in artifact
+    assert "sha256sum" in artifact
+    monkeypatch.setattr(target, "execute", lambda *_args: 0)
+    monkeypatch.setattr(
+        target,
+        "agent",
+        Mock(side_effect=[1, {"buf-b64": base64.b64encode(b"incorrect")}, None]),
+    )
+    with pytest.raises(RuntimeError, match="profile"):
+        target.verify(None, plan, lambda *_: None, ready=True)

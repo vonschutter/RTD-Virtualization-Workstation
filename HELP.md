@@ -55,6 +55,14 @@ Choose the home button or press **Ctrl+Home** in this window to return to this l
 
 **Stopping here?** Leave the test VM stopped. Removing its definition does not free the disk. See [Power, snapshots and removal](#power-snapshots-and-removal).
 
+## RTD Admin Tools and macOS KVM
+
+Use **Main Menu → Create macOS VM…** on the local system connection. Install RTD Core Admin Tools first. The launcher opens the existing GTK assistant as the desktop user and refreshes the inventory when it closes. It cannot target a remote or session libvirt connection. Defining a VM does not complete macOS Recovery.
+
+New Linux presets in the wizard select **Guest admin tools → RTD · match preset**. Review the chosen profile before launching. This downloads a checksum-verified RTD installer from GitHub and runs it as root in the guest. Choose **No RTD suite** to skip it. Existing profiles default to off. Minecraft presets retain their manager-only install when the suite is off. Custom answers, manual boot and Windows do not run the Linux installer.
+
+Core only is for servers. Desktop and VDI include Core, Desktop and Themes. Workstation owns verification, snapshots and shutdown; no second OEM reseal is scheduled. Agama requires guest execution after the OS boots. Other built-in Linux renderers stage the tools in their native installation hooks. A missing or mismatched guest receipt blocks verification. Network access is required for the selected repositories.
+
 ## Install, launch and update
 
 ### Install from a checkout

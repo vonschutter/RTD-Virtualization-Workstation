@@ -160,6 +160,18 @@
       "title": "User Group",
       "type": "string"
     },
+    "rtd_tools": {
+      "default": "off",
+      "enum": [
+        "off",
+        "auto",
+        "headless",
+        "desktop",
+        "vdi"
+      ],
+      "title": "Rtd Tools",
+      "type": "string"
+    },
     "template_role": {
       "default": "none",
       "enum": [

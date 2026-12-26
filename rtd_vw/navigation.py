@@ -1,5 +1,9 @@
 """Inventory navigation and contextual commands. Only an active workspace owns global VM actions."""
 
+import shutil
+
+from gi.repository import Gio
+
 from . import services, store, wizard
 from .widgets import (
     Gdk,
@@ -117,6 +121,7 @@ class Navigation:
             "open-menu-symbolic",
             [
                 ("New Virtual Machine…", self.new),
+                ("Create macOS VM…", self.create_macos),
                 ("Template Manager…", self.new_template),
                 ("Deploy Template…", self.deploy_template),
                 ("Add Host…", self.add_host),
@@ -144,6 +149,8 @@ class Navigation:
                 ("Quit", self.close),
             ],
         )
+        self.macos_entry = self.app_menu.get_popup().get_children()[1]
+        self.macos_process = None
         self.header.pack_end(self.app_menu)
         self.activity_button = describe(
             button("Activity", self.toggle_activity, "view-list-symbolic"),
@@ -239,7 +246,44 @@ class Navigation:
         if isinstance(data, dict) and h not in self.offline:
             return next((v for v in data["vms"] if v["uuid"] == uuid), None)
 
+    def macos_available(self):
+        host = self.selected[0] if self.selected else self.host
+        return self.hosts.get(host) == "qemu:///system" and self.macos_process is None
+
+    def create_macos(self):
+        if not self.macos_available():
+            return message(self, "Select a local qemu:///system connection first.")
+        executable = shutil.which("rtd-macos-kvm-gui")
+        if not executable:
+            return message(
+                self, "Install RTD Core Admin Tools on this computer to use macOS KVM."
+            )
+        if not message(
+            self, "Open macOS KVM on this computer (qemu:///system)?", confirm=True
+        ):
+            return
+
+        def finished(process, result):
+            self.macos_process = None
+            self.refresh()
+            self.enable()
+            try:
+                process.wait_check_finish(result)
+            except GLib.Error as exc:
+                message(self, f"macOS KVM stopped: {exc.message}")
+
+        def launch():
+            self.macos_process = Gio.Subprocess.new(
+                [executable], Gio.SubprocessFlags.NONE
+            )
+            self.macos_process.wait_check_async(None, finished)
+            self.enable()
+
+        self.safe(launch)
+
     def enable(self):
+        self.macos_entry.set_sensitive(self.macos_available())
+        self.macos_entry.set_tooltip_text("Requires a local qemu:///system connection")
         pair = self.selected
         vm = self.vm(*pair) if pair else None
         self.machine_actions.set_visible(bool(pair))

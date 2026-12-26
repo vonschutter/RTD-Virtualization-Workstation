@@ -22,7 +22,7 @@ def filename(p):
     }[p.distribution]
 
 
-def suse(p, hashed, packages):
+def suse(p, hashed, packages, tools=""):
     if filename(p) == "agama.json":
         user = dict(
             userName=p.username,
@@ -97,6 +97,7 @@ chmod 0440 /etc/sudoers.d/rtd-user
 <source><![CDATA[#!/bin/sh
 set -eu
 id {p.username} >/dev/null
+{tools}
 touch /etc/rtd-installed
 ]]></source></script></post-scripts></scripts>
 <services-manager><default_target>{"graphical" if p.vdi else "multi-user"}</default_target><services><enable config:type="list"><service>sshd</service><service>qemu-guest-agent</service></enable></services></services-manager>
