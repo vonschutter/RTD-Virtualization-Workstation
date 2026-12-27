@@ -352,6 +352,46 @@ def domain(c, name, uuid=None, op=None):
     return d
 
 
+def fit_gnome(uri, uuid, size, cancelled):
+    """Run only the fixed, user-approved temporary GNOME display adjustment."""
+    if cancelled.is_set():
+        return
+    with closing(transport.connect(uri)) as conn:
+        dom = conn.lookupByUUIDString(uuid)
+        root = ET.fromstring(dom.XMLDesc(0))
+        vm = attributes(root, dom.name()) | {"state": STATES[dom.info()[0]]}
+        model = root.find("./devices/video/model")
+        if (
+            dom.UUIDString() != uuid
+            or not permitted(vm, "automate")
+            or vm.get("os") in ("windows", "freebsd", "macos")
+            or root.find("./devices/graphics[@type='spice']") is None
+            or len(root.findall("./devices/video")) != 1
+            or model is None
+            or model.get("heads", "1") != "1"
+        ):
+            raise ValueError("Select a running single-display SPICE guest.")
+        channel = root.find("./devices/channel/target[@name='org.qemu.guest_agent.0']")
+        if channel is None or channel.get("state") == "disconnected":
+            raise ValueError("GNOME Auto-Fit needs a connected QEMU guest agent.")
+        script = Path(__file__).with_name("guest_display.py").read_text()
+        if cancelled.is_set():
+            return
+        result = target.execute(
+            dom, "/usr/bin/python3", ["-I", "-c", script, *map(str, size)], 20
+        )
+        if result == 2:
+            raise ValueError("Unlock the active GNOME Wayland desktop and try again.")
+        if result == 3:
+            raise ValueError(
+                "GNOME has no matching preferred mode for a single virtual monitor."
+            )
+        if result:
+            raise ValueError(
+                "Check GNOME, Python GObject and the guest display settings."
+            )
+
+
 def _usable_addresses(values):
     """Deduplicate unicast suggestions, preferring IPv4 for dual-stack guests."""
     addresses = set()

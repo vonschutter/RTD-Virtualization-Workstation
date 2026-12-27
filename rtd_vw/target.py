@@ -910,8 +910,11 @@ def command(p, iso, seed=None, pw=None):
             "--redirdev",
             "usb,type=spicevmc",
         ]
-        if p.get("monitors", 1) > 1:
-            args += ["--video", "virtio,heads=" + str(p["monitors"])]
+        # Do not let an unknown/new Linux osinfo ID select legacy QXL.
+        # Virtio 2D requires neither host GL nor a render device.
+        heads = p.get("monitors", 1)
+        if heads > 1 or (p["distribution"] != "windows" and p.get("install_mode") != "manual"):
+            args += ["--video", "virtio,heads=" + str(heads)]
     if p["autostart"]:
         args += ["--autostart"]
     if p["firmware"] != "bios":
@@ -1098,6 +1101,38 @@ def wait_for_install(dom, p, report):
         raise RuntimeError("Cannot verify installed OS: check guest agent and console")
 
 
+def guest_receipt(dom, name):
+    # Even guests without guest-exec can report readiness via guest-file.
+    handle = agent(dom, "file-open", path="/var/lib/rtd/" + name, mode="r")
+    try:
+        result = agent(dom, "file-read", handle=handle, count=64)
+        return base64.b64decode(result["buf-b64"]).strip()
+    finally:
+        agent(dom, "file-close", handle=handle)
+
+
+def verify_desktop(dom, p, report):
+    template = p.get("template_role", "none") != "none"
+    report(
+        "Checking first login for clones"
+        if template
+        else "Waiting for RTD desktop and Software Bundles"
+    )
+    expected = ("staged:" if template else "started:") + p["username"]
+    # Allow for the greeter, wallpaper setup and OEM package checks.
+    for _ in range(180):
+        try:
+            if guest_receipt(dom, "workstation-desktop-ready") == expected.encode():
+                return
+            break
+        except libvirt.libvirtError:
+            time.sleep(2)
+    raise RuntimeError(
+        "RTD desktop setup not confirmed. Check the console and "
+        "journalctl -b -u rtd-first-login.service -u rtd-first-bundles.service inside the guest."
+    )
+
+
 def verify(dom, p, report, *, ready=False):
     if not ready:
         wait_for_install(dom, p, report)
@@ -1106,17 +1141,10 @@ def verify(dom, p, report, *, ready=False):
         if p.get("tools_install"):
             if execute(dom, "/bin/bash", ["-ec", p["tools_install"]], 1800) != 0:
                 raise RuntimeError("RTD installation failed on the installed guest")
-        # Even guests without guest-exec can report readiness via guest-file.
-        handle = agent(dom, "file-open", path="/var/lib/rtd/components-ready", mode="r")
-        try:
-            result = agent(dom, "file-read", handle=handle, count=64)
-            if (
-                base64.b64decode(result["buf-b64"]).strip()
-                != p["tools_profile"].encode()
-            ):
-                raise RuntimeError("RTD guest profile does not match the deployment")
-        finally:
-            agent(dom, "file-close", handle=handle)
+        if guest_receipt(dom, "components-ready") != p["tools_profile"].encode():
+            raise RuntimeError("RTD guest profile does not match the deployment")
+        if p.get("desktop_setup"):
+            verify_desktop(dom, p, report)
     if p["post_install"] and builtin_autoyast(p):
         commands = agent(dom, "info")["supported_commands"]
         if not any(c["name"] == "guest-exec" and c["enabled"] for c in commands):
@@ -1670,6 +1698,10 @@ def personalize(p, report):
         if link is None:
             link = ET.SubElement(nic, "link")
         link.set("state", "down")
+    # Do not consume a template's one-shot login while resetting identity.
+    # This marker is only in the isolated boot XML; the original is restored.
+    channel = ET.SubElement(root.find("devices"), "channel", type="null")
+    ET.SubElement(channel, "target", type="virtio", name="org.rtd.personalizing.0")
     report("Starting clone with network links down")
     conn.defineXML(ET.tostring(root, encoding="unicode"))
     d.create()

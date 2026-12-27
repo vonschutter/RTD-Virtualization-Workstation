@@ -8,6 +8,7 @@ No release is production-certified. Tests used x86-64 KVM, BIOS, one VirtIO disk
 |Ubuntu Desktop 24.04 amd64|Official GNOME VDI media, cloud-config|Signed catalog selection checked; desktop installation not verified.|
 |Ubuntu Desktop 26.04 LTS amd64|GNOME, CIDATA Subiquity|Installed unattended, including security updates. After disk boot the guest agent confirmed the user, Swedish keyboard, Ubuntu desktop session, installation marker and cloud-init completion.|
 |Debian 13.8.0 amd64 netinst|Signed SHA256SUMS, injected preseed.cfg|Server installed locally. Guest reported Debian 13, configured account, installer marker and active SSH.|
+|Debian 13.8.0 amd64 netinst|GTK Preseed, GNOME, RTD VDI tools|Fresh KVM install completed with Git and Python installed by pkgsel. Verified SSH key, disabled APT CD source, one automatic graphical login, wallpaper, privileged bundle dashboard and normal sign-in on reboot.|
 |Debian 13.4.0 amd64 netinst|GTK Preseed, Cinnamon|Unattended install and disk boot. Guest agent confirmed the user, Swedish keyboard, Cinnamon session and installation marker.|
 |Kali 2026.3 amd64 installer|GTK Preseed, Xfce|Unattended install and disk boot. Verified user, Swedish keyboard, Xfce session and installation marker via guest agent.|
 |Zorin OS 18.1 Core|Ubiquity, injected Preseed|Unattended install and disk boot. Verified user, Swedish keyboard, Zorin desktop and installation marker via guest agent.|

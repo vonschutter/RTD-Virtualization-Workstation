@@ -109,7 +109,9 @@ def test_scaling_independent_of_guest_resolution(monkeypatch, protocol):
         if protocol == "spice":
             d.session = console.SpiceClientGLib.Session.new()
             d.view = d.make_view((0, 0))
-            assert d.view.props.resize_guest
+            # Single-head geometry belongs to Workstation. The widget's built-in
+            # resize mode also unplugs a monitor on loss of its primary surface.
+            assert d.auto_resize.get_active() and not d.view.props.resize_guest
             scaled = lambda: d.view.props.scaling
         else:
             d.view = console.GtkVnc.Display.new()
@@ -124,7 +126,7 @@ def test_scaling_independent_of_guest_resolution(monkeypatch, protocol):
         d.scale_modes["Never"].set_active(True)
         assert not scaled()
         if protocol == "spice":
-            assert d.view.props.resize_guest
+            assert d.auto_resize.get_active() and not d.view.props.resize_guest
             d.auto_resize.set_active(False)
             d.scale_modes["Always"].set_active(True)
             assert scaled() and not d.view.props.resize_guest
@@ -513,3 +515,209 @@ def test_remote_missing_runtime_pauses_retries(monkeypatch, protocol, status, ex
         viewer.destroy()
         viewer.options.destroy()
         viewer.status.destroy()
+
+
+def test_single_linux_spice_video_does_not_depend_on_osinfo():
+    p = profile.Profile(
+        schema_version=1,
+        name="desk",
+        distribution="ubuntu",
+        version="26.10",
+        preset="ubuntu-gnome",
+    )
+
+    def command(**values):
+        return target.command(
+            p.model_dump() | {"uri": "qemu:///session"} | values, "/media.iso", "seed"
+        )
+
+    assert "virtio,heads=1" in command()
+    assert "--video" not in command(display="vnc")
+    assert "--video" not in command(distribution="windows")
+    assert "--video" not in command(install_mode="manual")
+
+
+def test_change_qxl_to_virtio_preserves_address_and_heads(monkeypatch):
+    from rtd_vw import hardware
+
+    node = ET.fromstring(
+        """<video><model type="qxl" ram="65536" vram="65536" vram64="128" vgamem="16384" heads="1" primary="yes"/><address type="pci" slot="0x02"/></video>"""
+    )
+    monkeypatch.setattr(hardware, "form", lambda *args: ["virtio"])
+    assert hardware.configure(None, node)
+    assert node.find("model").attrib == {
+        "type": "virtio",
+        "heads": "1",
+        "primary": "yes",
+    }
+    assert node.find("address").get("slot") == "0x02"
+
+
+def test_wayland_fit_only_accepts_current_single_virtual_hint():
+    from rtd_vw.guest_display import temporary_layout
+
+    spec = ("Virtual-1", "unknown", "unknown", "unknown")
+    preferred = (
+        "2232x1239@59.973",
+        2232,
+        1239,
+        59.973,
+        1.0,
+        [1.0, 1.5],
+        {"is-preferred": True},
+    )
+    current = ("1024x768@60", 1024, 768, 60, 1, [1], {"is-current": True})
+    monitors = [(spec, [preferred, current], {})]
+    logical = [(0, 0, 1.5, 0, True, [spec], {})]
+    state = (4, monitors, logical, {})
+    assert temporary_layout(state, 2232, 1239) == (
+        4,
+        [(0, 0, 1.5, 0, True, [("Virtual-1", preferred[0], {})])],
+        {},
+    )
+    assert temporary_layout(state, 1024, 768) is None
+    assert temporary_layout((4, monitors * 2, logical, {}), 2232, 1239) is None
+    assert temporary_layout((4, monitors, [], {}), 2232, 1239) is None
+    for scale, rotation in [(2.0, 0), (1.0, 1)]:
+        assert (
+            temporary_layout(
+                (4, monitors, [(0, 0, scale, rotation, True, [spec], {})], {}),
+                2232,
+                1239,
+            )
+            is None
+        )
+    preferred[-1]["is-current"] = True
+    assert temporary_layout(state, 2232, 1239) == ()
+    physical = ("HDMI-1", *spec[1:])
+    assert (
+        temporary_layout(
+            (
+                4,
+                [(physical, [preferred], {})],
+                [(0, 0, 1, 0, True, [physical], {})],
+                {},
+            ),
+            2232,
+            1239,
+        )
+        is None
+    )
+
+
+def test_fit_rejects_locked_remote_and_greeter_sessions(monkeypatch):
+    from rtd_vw import guest_display
+
+    state = "User=1000\nClass=user\nActive=yes\nRemote=no\nLockedHint=no\nType=wayland\nSeat=seat0"
+    for old, new in (
+        ("LockedHint=no", "LockedHint=yes"),
+        ("Class=user", "Class=greeter"),
+        ("Remote=no", "Remote=yes"),
+        ("Type=wayland", "Type=x11"),
+        ("Active=yes", "Active=no"),
+    ):
+        results = iter(["c1", state.replace(old, new)])
+        monkeypatch.setattr(
+            guest_display.subprocess, "check_output", lambda *a, **kw: next(results)
+        )
+        assert guest_display.session_uid() is None
+
+
+def test_gnome_fit_validates_guest_and_cancellation(monkeypatch):
+    import threading
+    from unittest.mock import Mock
+    from rtd_vw import services
+
+    connection, vm = Mock(), Mock()
+    connection.lookupByUUIDString.return_value = vm
+    vm.name.return_value = "desktop"
+    vm.info.return_value = (1,)
+    vm.UUIDString.return_value = "id"
+    xml = """<domain><devices><graphics type="spice"/><video><model type="qxl" heads="1"/></video>
+    <channel><target name="org.qemu.guest_agent.0" state="connected"/></channel></devices></domain>"""
+    vm.XMLDesc.return_value = xml
+    monkeypatch.setattr(services.transport, "connect", lambda uri: connection)
+    execute = Mock(return_value=0)
+    monkeypatch.setattr(target, "execute", execute)
+    cancel = threading.Event()
+
+    def fit():
+        services.fit_gnome("qemu:///system", "id", (1280, 768), cancel)
+
+    fit()
+    assert execute.call_args.args[1] == "/usr/bin/python3"
+    assert execute.call_args.args[2][-2:] == ["1280", "768"]
+    for change in (
+        xml.replace('heads="1"', 'heads="2"'),
+        xml.replace("connected", "disconnected"),
+        xml.replace("spice", "vnc"),
+    ):
+        vm.XMLDesc.return_value = change
+        with pytest.raises(ValueError):
+            fit()
+    vm.XMLDesc.return_value = xml
+    vm.UUIDString.return_value = "other"
+    with pytest.raises(ValueError):
+        fit()
+    cancel.set()
+    fit()
+    execute.assert_called_once()
+
+
+@pytest.mark.skipif(
+    not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")),
+    reason="GTK display needed",
+)
+def test_blank_surface_wakes_without_reconnect_and_fit_requires_approval(monkeypatch):
+    from unittest.mock import Mock
+    from types import SimpleNamespace
+    from rtd_vw import console, widgets
+
+    monkeypatch.setattr(console.Display, "start", lambda self: None)
+    d = console.Display("qemu:///session", "id", "spice")
+    queue = Mock(return_value=True)
+    monkeypatch.setattr(console.background.operations, "submit", queue)
+    try:
+        d.main = Mock()
+        d.main.props.agent_connected = True
+        d.session = object()
+        d.view = Mock()
+        d.view.props.ready = False
+        d.view.get_mapped.return_value = True
+        monitor = SimpleNamespace(width=1376, height=823)
+        d.channels[0] = SimpleNamespace(
+            props=SimpleNamespace(width=1408, height=832, monitors=[monitor])
+        )
+        d.timed_out()
+        assert "Wake Display" in d.status.get_text() and not d.timer
+        d.view.send_keys.assert_not_called()
+        d.wake_display()
+        d.main.update_display_enabled.assert_called_once_with(0, True, True)
+        d.view.send_keys.assert_called_once_with(
+            [console.Gdk.KEY_Shift_L], console.SpiceClientGtk.DisplayKeyEvent.CLICK
+        )
+        d.view.props.ready = True
+        d.resize_hint()
+        assert d.frame_size() == (1376, 823)
+        d.last_size = (1200, 731)
+        d.check_fit(d.last_size)
+        queue.assert_not_called()
+        monkeypatch.setattr(widgets, "confirm", lambda *a: False)
+        d.gnome_fit.set_active(True)
+        assert not d.gnome_fit.get_active()
+        queue.assert_not_called()
+        monkeypatch.setattr(widgets, "confirm", lambda *a: True)
+        d.gnome_fit.set_active(True)
+        d.last_size = d.frame_size()
+        d.check_fit(d.last_size)
+        queue.assert_not_called()
+        d.last_size = (1200, 731)
+        d.check_fit(d.last_size)
+        queue.assert_called_once()
+        job = d.fit_request
+        d.auto_resize.set_active(False)
+        assert job.is_set() and not d.gnome_fit.get_active()
+        assert d.fit_session is None
+    finally:
+        d.view = d.session = None
+        d.destroy()

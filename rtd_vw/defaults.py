@@ -43,10 +43,28 @@ def settings():
         ACCOUNT | saved["account"] if "account" in saved else legacy.account(ACCOUNT)
     )
     return (
-        dict(sizes=profile.SIZES, commands="", windows_commands="")
+        dict(sizes=profile.SIZES, commands="", windows_commands="", unattend={})
         | saved
         | dict(account=account)
     )
+
+
+def os_options(prefs, system, preset=""):
+    """Match the editor, preset sizing and the initial state of a new machine."""
+    win = system == "windows"
+    recipe = profile.CATALOG.get(preset)
+    disk = 80 if win else 40
+    if recipe and recipe.size in prefs["sizes"]:
+        disk = prefs["sizes"][recipe.size][2]
+    return {
+        "disk_gib": disk,
+        "format": "qcow2",
+        "bus": "sata" if win else "virtio",
+        "disk_layout": "default",
+        "firmware": "secure" if win else "bios",
+        "packages": [],
+        "rtd_tools": "auto" if recipe and not win else "off",
+    } | prefs["unattend"].get(system, {})
 
 
 def choices():
@@ -449,7 +467,7 @@ def preferences(parent):
                     updates["credentials"] = sorted(
                         set(store.get("credentials", []) + [ref])
                     )
-                updates["installation"] = dict(
+                updates["installation"] = values | dict(
                     account=data,
                     sizes={k: [read(w) for w in row] for k, row in spins.items()},
                     **scripts,

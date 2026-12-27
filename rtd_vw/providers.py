@@ -1,13 +1,15 @@
 """Build installer inputs at submission time so secrets stay out of profiles."""
 
 import base64
+import gzip
 import secrets
 import subprocess
+from pathlib import Path
 
 import keyring
 import yaml
 
-from . import answers, legacy
+from . import answers, guest_setup, legacy
 
 
 def password(ref):
@@ -34,10 +36,48 @@ def password_hash(secret):
     return hashed
 
 
+def desktop_setup(p):
+    # A tools selection on a text server must not turn it into a desktop.
+    return p.tools_profile in ("desktop", "vdi") and (
+        p.vdi or p.preset == "ubuntu-graphical" or p.distribution == "zorin"
+    )
+
+
 def packages(p):
+    desktop = []
+    if desktop_setup(p):
+        # The current picker needs YAD. Enterprise media may only ship Zenity,
+        # supported by the companion RTD bundle manager.
+        desktop = ["zenity", "jq"]
+        if p.distribution in ("ubuntu", "debian", "zorin", "kali", "fedora"):
+            desktop.append("yad")
+        # The pinned Theme Manager needs GTK 3 and a libarchive reader.
+        # Let pkgsel/Anaconda supply them while the install sources are active.
+        # SUSE's offline media omit bsdtar; resolve it on the target instead.
+        if p.distribution in ("debian", "ubuntu", "kali", "zorin"):
+            desktop.extend(
+                ("libarchive-tools", "python3-gi", "gir1.2-gtk-3.0", "libglib2.0-bin")
+            )
+        elif p.distribution in ("fedora", "rhel"):
+            desktop.extend(
+                (
+                    "python3-gobject",
+                    "gtk3",
+                    "bsdtar" if p.distribution == "fedora" else "gnome-autoar",
+                )
+            )
+        if p.preset == "fedora-i3":
+            desktop.append("feh")
+    if p.vdi and not p.recipe and p.distribution == "kali":
+        desktop.append("kali-desktop-xfce")
     return sorted(
         set(
-            ["qemu-guest-agent", *p.packages, *(p.recipe.packages if p.recipe else ())]
+            [
+                "qemu-guest-agent",
+                *desktop,
+                *p.packages,
+                *(p.recipe.packages if p.recipe else ()),
+            ]
             + (
                 ["ubuntu-desktop"]
                 if not p.recipe and p.vdi and p.distribution == "ubuntu"
@@ -48,7 +88,7 @@ def packages(p):
                 if not p.recipe and p.vdi and p.distribution == "debian"
                 else []
             )
-            + (["curl", "ca-certificates"] if p.rtd_tools != "off" else [])
+            + (["sudo", "curl", "ca-certificates"] if p.rtd_tools != "off" else [])
             + (["spice-vdagent"] if p.display == "spice" else [])
             + (
                 ["ansible"]
@@ -69,20 +109,44 @@ MINECRAFT_MANAGER = (
 )
 
 
+def desktop_install(p):
+    # A single quoted shell word must survive d-i, YAML, Kickstart and YaST.
+    # Compress this local module to keep the preseed late_command short.
+    payload = Path(guest_setup.__file__).read_bytes()
+    encoded = base64.b64encode(gzip.compress(payload, mtime=0)).decode()
+    kind = "template" if p.template_role != "none" else "machine"
+    phase = "live" if p.distribution in ("opensuse", "sles") else "installer"
+    return (
+        f"echo {encoded} | base64 -d | gzip -d > guest_setup.py; "
+        f"install -Dm644 guest_setup.py {guest_setup.SCRIPT}; "
+        f"python3 -I {guest_setup.SCRIPT} stage {p.username} {p.preset or 'default'} {kind} {phase}; "
+    )
+
+
 def tools_install(p):
     """Fetch the release installer, never the developer's host checkout."""
     profile = p.tools_profile
     if profile == "off":
         return ""
+    # Run Core's system configuration, but not its factory-reseal path:
+    # that path assumes an OEM account and grants temporary passwordless sudo.
+    # Workstation owns the login, template shutdown and clone identity.
+    configure = ""
+    if profile != "headless":
+        configure = "bash /opt/rtd/core/rtd-oem-enable-config.sh headless oem; "
+    if desktop_setup(p):
+        configure += desktop_install(p)
+    handoff = "oem" if profile == "headless" else "tools-only"
     return (
-        'set -e; dir=$(mktemp -d); cd "$dir"; '
+        'set -e; export TERM="${TERM:-dumb}"; dir=$(mktemp -d); cd "$dir"; '
         'curl --retry 4 -fsSL --proto "=https" '
-        "https://raw.githubusercontent.com/vonschutter/RTD-Setup/rtd-split-v1.3/rtd-me.sh.cmd "
+        "https://raw.githubusercontent.com/vonschutter/RTD-Setup/72a065a297f6cbec408a4b41bf74f60b2a5bd486/rtd-me.sh.cmd "
         "-o rtd-me.sh.cmd; "
-        'echo "1df167ab4907bd55090d78390492510a4375d671c2e139a94be8cbd60eee2777  rtd-me.sh.cmd" | sha256sum -c -; '
-        f"bash rtd-me.sh.cmd --noninteractive --handoff tools-only --profile {profile}; "
+        'echo "c6b1bf1dace1c2ab56083fb686548f660e17da5aa09649bc155c624d1ee81495  rtd-me.sh.cmd" | sha256sum -c -; '
+        f"bash rtd-me.sh.cmd --noninteractive --handoff {handoff} --profile {profile}; "
         f'test "$(cat /var/lib/rtd/components-ready)" = {profile}; '
-        'test -x /usr/local/bin/rtd-self-update; cd /; rm -rf -- "$dir"'
+        "test -x /usr/local/bin/rtd-self-update; "
+        f'{configure}cd /; rm -rf -- "$dir"'
     )
 
 
@@ -99,7 +163,7 @@ def ubuntu(p, secret=None):
             realname=p.full_name or p.username,
             password=hashed,
         ),
-        storage=dict(layout=dict(name="direct")),
+        storage=dict(layout=dict(name="lvm" if p.disk_layout == "lvm" else "direct")),
         ssh={"install-server": True, "allow-pw": True},
         packages=packages(p),
         shutdown="reboot",
@@ -220,6 +284,8 @@ def plan(
     data["answer_name"] = answers.filename(p)
     if p.rtd_tools != "off":
         data["tools_profile"] = p.tools_profile
+        if desktop_setup(p):
+            data["desktop_setup"] = True
         if data["answer_name"] == "agama.json":
             # Use installed-system networking, never the offline Agama installer.
             data["tools_install"] = tools_install(p)
@@ -244,7 +310,12 @@ def command_job(p, text):
 
 def debian(p, secret=None):
     """Debian Installer reads /preseed.cfg automatically from the initrd."""
-    late = "touch /target/etc/rtd-installed"
+    # Install bootstrap dependencies during pkgsel. In-target apt-get update
+    # can still see the netinst CD-ROM and abort before Git is installed.
+    required = {"sudo", "openssh-server", *packages(p)}
+    if p.rtd_tools != "off":
+        required.update(("git", "python3"))
+    late = "set -e"
     if p.user_group:
         late += f"; in-target groupadd -f {p.group}; in-target usermod -aG {p.group} {p.username}"
     if p.rtd_tools != "off":
@@ -259,7 +330,6 @@ def debian(p, secret=None):
 d-i apt-setup/contrib boolean true
 d-i apt-setup/non-free boolean true
 d-i apt-setup/non-free-firmware boolean true
-d-i apt-setup/disable-cdrom-entries boolean true
 d-i apt-setup/enable-source-repositories boolean false
 d-i pkgsel/update-policy select none
 samba-common samba-common/dhcp boolean false
@@ -274,13 +344,21 @@ wireshark-common wireshark-common/install-setuid boolean false
     if p.ssh_keys:
         encoded = base64.b64encode(("\n".join(p.ssh_keys) + "\n").encode()).decode()
         directory = f"/home/{p.username}/.ssh"
-        late += f"; in-target sh -c 'mkdir -p {directory}; echo {encoded} | base64 -d > {directory}/authorized_keys; chown -R {p.username} {directory}; chmod 700 {directory}; chmod 600 {directory}/authorized_keys'"
+        late += f"; in-target sh -ec 'mkdir -p {directory}; echo {encoded} | base64 -d > {directory}/authorized_keys; chown -R {p.username} {directory}; chmod 700 {directory}; chmod 600 {directory}/authorized_keys'"
     disk = "vda" if p.bus == "virtio" else "sda"
     partition = (
         f"d-i partman-auto/disk string /dev/{disk}"
         if any(d.kind == "disk" for d in p.devices)
         else ""
     )
+    method = "lvm" if p.disk_layout == "lvm" else "regular"
+    recipe = "home" if p.disk_layout == "home" else "atomic"
+    if method == "lvm":
+        partition += """
+d-i partman-auto-lvm/guided_size string max
+d-i partman-lvm/device_remove_lvm boolean true
+d-i partman-lvm/confirm boolean true
+d-i partman-lvm/confirm_nooverwrite boolean true"""
     return f"""d-i debian-installer/locale string {p.locale}
 d-i keyboard-configuration/xkb-keymap select {p.keyboard}
 # Desktop packages configure the keyboard again in the installed system.
@@ -305,8 +383,8 @@ d-i passwd/user-password-crypted password {password_hash(secret)}
 d-i clock-setup/utc boolean true
 d-i time/zone string {p.timezone}
 {partition}
-d-i partman-auto/method string regular
-d-i partman-auto/choose_recipe select atomic
+d-i partman-auto/method string {method}
+d-i partman-auto/choose_recipe select {recipe}
 d-i partman-partitioning/confirm_write_new_label boolean true
 d-i partman/choose_partition select finish
 d-i partman/confirm boolean true
@@ -314,13 +392,14 @@ d-i partman/confirm_nooverwrite boolean true
 d-i apt-setup/cdrom/set-first boolean false
 d-i apt-setup/cdrom/set-next boolean false
 d-i apt-setup/use_mirror boolean true
+d-i apt-setup/disable-cdrom-entries boolean true
 {sources}tasksel tasksel/first multiselect standard, ssh-server
-d-i pkgsel/include string sudo openssh-server {" ".join(packages(p))}
+d-i pkgsel/include string {" ".join(sorted(required))}
 d-i pkgsel/upgrade select none
 popularity-contest popularity-contest/participate boolean false
 d-i grub-installer/only_debian boolean true
 d-i grub-installer/bootdev string /dev/{disk}
-d-i preseed/late_command string {late}
+d-i preseed/late_command string {late}; touch /target/etc/rtd-installed
 d-i finish-install/reboot_in_progress note
 """
 
@@ -361,7 +440,7 @@ user --name={p.username} --gecos="{p.full_name or p.username}" --groups={p.group
 ignoredisk --only-use={disk}
 zerombr
 clearpart --all --initlabel
-autopart
+autopart{"" if p.disk_layout == "default" else " --type=" + p.disk_layout}
 services --enabled=sshd,qemu-guest-agent
 firewall --enabled --service=ssh
 reboot
@@ -405,7 +484,7 @@ ubiquity ubiquity/use_nonfree boolean false
 ubiquity ubiquity/download_updates boolean false
 ubiquity ubiquity/minimal_install boolean false
 ubiquity ubiquity/no_zorin_os_census boolean true
-ubiquity ubiquity/success_command string in-target apt-get update && in-target env DEBIAN_FRONTEND=noninteractive apt-get -y install openssh-server {" ".join(packages(p))} && {late}
+ubiquity ubiquity/success_command string set -e; in-target apt-get update && in-target env DEBIAN_FRONTEND=noninteractive apt-get -y install openssh-server {" ".join(packages(p))} && {late}
 ubiquity ubiquity/reboot boolean true
 """
     )

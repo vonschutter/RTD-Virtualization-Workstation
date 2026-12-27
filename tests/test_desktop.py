@@ -2064,3 +2064,189 @@ def test_macos_launcher_only_on_system_connection(workstation, monkeypatch):
     callback = process.wait_check_async.call_args.args[1]
     callback(process, object())
     assert w.macos_entry.get_sensitive()
+
+
+def test_unattend_editor_formats_and_private_draft(workstation, monkeypatch, tmp_path):
+    import json
+    from xml.etree import ElementTree
+    from rtd_vw import unattend, providers, store, widgets
+
+    monkeypatch.setattr(
+        providers, "password", lambda *args: pytest.fail("preview read a password")
+    )
+    monkeypatch.setattr(
+        unattend.keyring,
+        "get_password",
+        lambda *args: pytest.fail("preview read keyring"),
+    )
+    before = store.get("installation", {})
+    d = unattend.Editor(workstation)
+    try:
+        for system, version, filename in [
+            ("ubuntu", "26.04", "user-data"),
+            ("debian", "13", "preseed.cfg"),
+            ("kali", "rolling", "preseed.cfg"),
+            ("zorin", "18.1", "preseed.cfg"),
+            ("opensuse", "16.0", "agama.json"),
+            ("opensuse", "tumbleweed", "autoyast.xml"),
+            ("sles", "15.6", "autoyast.xml"),
+            ("rhel", "9", "kickstart.cfg"),
+            ("fedora", "44", "kickstart.cfg"),
+            ("windows", "11", "Autounattend.xml"),
+        ]:
+            d.set_value("distribution", system)
+            d.set_value("version", version)
+            d.set_value("username", "alex")
+            d.set_value("password", "not-a-real-password")
+            d.cancel_timer()
+            d.refresh()
+            text = widgets.content(d.preview)
+            assert d.output.get_active_id() == filename
+            assert text == providers.RENDERERS[system](d.data())
+            assert (
+                "alex" in text
+                and "not-a-real-password" not in text
+                and "[REDACTED]" in text
+            )
+            if filename.endswith(".xml"):
+                ElementTree.fromstring(text)
+            if filename.endswith(".json"):
+                json.loads(text)
+        d.set_value("distribution", "debian")
+        d.set_value("preset", "debian-gnome")
+        d.set_value("disk_layout", "home")
+        d.cancel_timer()
+        d.refresh()
+        assert "embedded RTD helper omitted" in widgets.content(d.preview)
+        d.full.set_active(True)
+        assert widgets.content(d.preview) == d.docs["preseed.cfg"]
+        assert "choose_recipe select home" in widgets.content(d.preview)
+        draft = tmp_path / "answer.cfg"
+        monkeypatch.setattr(unattend, "choose", lambda *a, **kw: str(draft))
+        d.save_draft()
+        assert draft.read_text() == d.docs["preseed.cfg"]
+        assert draft.stat().st_mode & 0o777 == 0o600
+        monkeypatch.setattr(unattend, "document", lambda *a: "edited copy")
+        d.save_draft(edit=True)
+        assert (
+            draft.read_text() == "edited copy"
+            and d.docs["preseed.cfg"] != "edited copy"
+        )
+        assert store.get("installation", {}) == before
+    finally:
+        d.destroy()
+
+
+def test_unattend_defaults_and_per_machine_changes(workstation, monkeypatch, tmp_path):
+    from rtd_vw import defaults, store, wizard, unattend, widgets
+
+    secret = {}
+    monkeypatch.setattr(unattend.keyring, "get_password", lambda *a: None)
+    monkeypatch.setattr(
+        unattend.keyring,
+        "set_password",
+        lambda service, name, value: secret.update({name: value}),
+    )
+    d = unattend.Editor(workstation)
+    try:
+        d.set_value("distribution", "debian")
+        d.set_value("username", "sam")
+        d.set_value("disk_gib", 93)
+        d.set_value("disk_layout", "home")
+        d.set_value("packages", "tmux vim")
+        d.set_value("password_ref", "testguest")
+        d.set_value("password", "test-keyring-secret")
+        d.keys.get_buffer().set_text("ssh-ed25519 YWJj test")
+        d.commands["commands"].get_buffer().set_text("echo first")
+        with pytest.raises(ValueError, match="match"):
+            d.apply()
+        assert not secret
+        d.set_value("repeat", "test-keyring-secret")
+        assert d.apply()
+        assert secret == {"testguest": "test-keyring-secret"}
+    finally:
+        d.destroy()
+    saved = store.get("installation", {})
+    assert "test-keyring-secret" not in str(saved)
+    monkeypatch.setattr(widgets.Gtk.Dialog, "run", lambda *_: 1)
+    monkeypatch.setattr(defaults, "message", lambda parent, reason: pytest.fail(reason))
+    workstation.preferences()
+    assert store.get("installation", {})["unattend"] == saved["unattend"]
+    w = wizard.Wizard(workstation, "local", template=True)
+    try:
+        assert w.model().username == "sam" and w.model().disk_gib != 93
+        w.set_value("preset", "debian-gnome")
+        assert w.model().disk_gib == 93 and w.model().disk_layout == "home"
+        assert (
+            w.model().packages == ["tmux", "vim"] and w.setup_commands() == "echo first"
+        )
+        assert w.model().ssh_keys == ["ssh-ed25519 YWJj test"]
+        initial = w.model()
+        d = unattend.Editor(w, machine=True)
+        try:
+            d.set_value("username", "alice")
+            d.set_value("disk_gib", 75)
+            d.set_value("disk_layout", "lvm")
+            d.commands["commands"].get_buffer().set_text("echo local")
+            d.cancel_timer()
+            d.refresh()
+            assert d.docs, d.error.get_text()
+            assert "partman-auto/method string lvm" in d.docs["preseed.cfg"]
+            assert d.docs["Post-install · bash"] == "echo local"
+            assert w.model() == initial
+            assert d.apply()
+        finally:
+            d.destroy()
+        assert w.model().media == initial.media and w.model().username == "alice"
+        assert w.model().disk_gib == 75 and w.model().disk_layout == "lvm"
+        assert w.setup_commands() == "echo local"
+        assert store.get("installation", {})["account"]["username"] == "sam"
+        assert store.get("installation", {})["commands"] == "echo first"
+        source = tmp_path / "original.cfg"
+        source.write_text("custom")
+        monkeypatch.setattr(wizard, "choose", lambda *_: str(source))
+        w.choose_answer()
+        monkeypatch.setattr(wizard, "document", lambda *a: "new custom")
+        w.edit_unattend()
+        assert w.override == "new custom" and source.read_text() == "custom"
+        assert not w.setup_commands() and w.model().disk_layout == "default"
+        w.use_builtin()
+        assert not w.skip_setup() and w.model().disk_layout == "lvm"
+    finally:
+        w.destroy()
+
+
+def test_unattend_open_new_machine_without_changing_defaults(workstation, monkeypatch):
+    from rtd_vw import store, unattend, wizard, widgets
+
+    original = store.get("installation", {})
+    d = unattend.Editor(workstation)
+    d.set_value("distribution", "debian")
+    d.set_value("preset", "debian-gnome")
+    d.set_value("disk_layout", "lvm")
+    d.set_value("disk_gib", 87)
+    d.set_value("username", "testguest")
+    d.set_value("name", "preview-test")
+    d.set_value("distribution", "windows")
+    assert not d.key_area.get_visible() and "Autounattend.xml" in d.docs
+    d.set_value("distribution", "debian")
+    assert d.value("disk_layout") == "lvm" and d.value("preset") == "debian-gnome"
+    d.commands["commands"].get_buffer().set_text("echo ready")
+    actual = {}
+
+    def capture(vm):
+        try:
+            actual.update(vm.model().model_dump(), commands=vm.setup_commands())
+        finally:
+            vm.destroy()
+
+    monkeypatch.setattr(wizard.Wizard, "present_wizard", capture)
+    monkeypatch.setattr(widgets.Gtk.Dialog, "run", lambda *_: 2)
+    monkeypatch.setattr(unattend, "message", lambda parent, reason: pytest.fail(reason))
+    d.present_editor()
+    assert actual["distribution"] == "debian" and actual["version"] == "13"
+    assert actual["media"] == "official" and not actual["sha256"]
+    assert actual["disk_layout"] == "lvm" and actual["disk_gib"] == 87
+    assert actual["preset"] == "debian-gnome" and actual["username"] == "testguest"
+    assert actual["name"] == "preview-test" and actual["commands"] == "echo ready"
+    assert store.get("installation", {}) == original

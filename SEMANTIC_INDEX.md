@@ -31,6 +31,8 @@ Each row adds the description on the left to the search context of the linked de
 | Resolve terminal fonts and preview Starship or Powerline prompt glyphs | [terminal](rtd_vw/console.py) → [resolve](rtd_vw/terminal_fonts.py) → [settings](rtd_vw/terminal_fonts.py) |
 | Connect to a guest SSH shell directly or through the virtualization host | [Window.guest_ssh](rtd_vw/desktop.py) → [GuestLogin.choose](rtd_vw/ssh_terminal.py) → [guest_addresses](rtd_vw/services.py) → [guest_ssh](rtd_vw/transport.py) → [SSHWorkspace.start](rtd_vw/ssh_terminal.py) |
 | Stop a console reconnect loop after repeated disconnections | [Display.lost](rtd_vw/console.py) → [Display.pause_retries](rtd_vw/console.py) |
+| Wake a blank console without disconnecting the guest monitor | [Display.wake_display](rtd_vw/console.py) → [Display.display_ready](rtd_vw/console.py) |
+| Fit a single GNOME Wayland monitor if SPICE resize stalls | [Display.check_fit](rtd_vw/console.py) → [fit_gnome](rtd_vw/services.py) → [temporary_layout](rtd_vw/guest_display.py) |
 | Take over a remote SPICE console left open on another computer | [Display.take_over](rtd_vw/console.py) → [Display.fd](rtd_vw/console.py) |
 | Resize guest screen resolution to fit the window | [Display.queue_resolution](rtd_vw/console.py) → [Display.send_resolution](rtd_vw/console.py) |
 | Share clipboard only with the focused guest | [Display.sync_clipboard](rtd_vw/console.py) |
@@ -44,6 +46,8 @@ Each row adds the description on the left to the search context of the linked de
 | Store guest passwords in the keyring and read legacy RTD credentials | [credentials](rtd_vw/wizard.py) → [password](rtd_vw/providers.py) → [password](rtd_vw/legacy.py) |
 | Configure default accounts, SSH public keys and T-shirt sizes | [preferences](rtd_vw/defaults.py) → [account](rtd_vw/legacy.py) → [public_keys](rtd_vw/legacy.py) |
 | Create a VM from a profile and submit an unattended deployment | [Wizard.submit](rtd_vw/wizard.py) → [submit](rtd_vw/services.py) → [plan](rtd_vw/providers.py) |
+| Edit auto-unattend settings and preview native installer answers | [Editor](rtd_vw/unattend.py) → [os_options](rtd_vw/defaults.py) → [Wizard.apply_unattend](rtd_vw/wizard.py) |
+| Stage the one-time graphical login and start the privileged OEM bundle picker | [desktop_install](rtd_vw/providers.py) → [launch_oem](rtd_vw/guest_setup.py) → [verify_desktop](rtd_vw/target.py) |
 | Generate unattended Debian and Kali desktop Preseed answers | [debian](rtd_vw/providers.py) |
 | Generate Ubuntu cloud-config or Zorin Ubiquity installation answers | [ubuntu](rtd_vw/providers.py) → [zorin](rtd_vw/providers.py) |
 | Generate Fedora and RHEL Kickstart installation files | [fedora](rtd_vw/providers.py) |

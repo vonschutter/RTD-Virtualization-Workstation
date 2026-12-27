@@ -12,6 +12,28 @@ Installer tests use temporary `DESTDIR` trees for current and legacy removal, st
 
 The progress tests use substitute viewers and a pseudo-terminal to check selection order, checkboxes, percentages, per-process theme isolation, cleanup, fallback and error propagation. The illustrated sidebar was rendered with Zenity 3.44 and 4.2 on an isolated X display. The [Zenity screenshot](docs/installer-zenity.png) shows the native GTK 4 viewer with simulated phase updates. A real terminal gauge was also exercised without installing packages.
 
+## Auto Unattend Editor and Debian netinst
+
+The GTK tests exercise all installer families without fetching a credential or submitting a deployment. They also cover per-OS defaults, preview-only media, one-machine overrides, custom answer editing, private exports and opening a new VM from the editor.
+
+Debian 13.8.0 amd64 netinst was booted under KVM with the graphical installer, an injected GNOME Preseed, a disposable public key and RTD tools enabled. Confirm the installer log shows the completed RTD bootstrap, the installed SSH public key matches, no CD-ROM repository remains enabled, and the OEM picker opens on first login. Reboot and check that only the greeter starts. The original issue failed during an in-target APT update while the netinst source was still registered.
+
+## RTD first desktop login
+
+Run `.venv/bin/python -m pytest -q tests/test_guest_setup.py tests/test_unattended.py`. The tests cover the generated hooks for Linux machines and templates, including Agama's late installation, and simulate display-manager configuration, desktop backends, isolated clone boots, the Zenity fallback and failure receipts. Static tests do not establish that a mirror, installer, policy agent or desktop works on every release.
+
+For a live check, build a disposable desktop with a non-default username. Inspect `journalctl -b -u rtd-first-login.service` in the guest and verify `/var/lib/rtd/workstation-desktop-ready` says `started:USERNAME`. Check the graphical session belongs to that account, both wallpaper modes where available, the interactive bundle chooser and the **RTD Plus! Theme Manager** launcher. Reboot without installing any bundles: the greeter must return. Verify that neither the login override nor new passwordless sudo permissions remain. A template should instead say `staged:USERNAME` until the clone's first ordinary boot, including when a guest-agent identity reset was selected.
+
+The Ubuntu 26.04 KVM check used a fresh Desktop installation with the pinned RTD suite, then staged the updated hook separately before graphical startup. The installer update step was interrupted for this lab run; this was not a full unattended install certification. GNOME/GDM, Xfce/LightDM and Plasma/SDDM were exercised on this Ubuntu base. Separate disposable overlays tested the template UUID guard, the isolation channel and a normal clone boot. The [desktop walkthrough](HELP.md#finish-setting-up-a-linux-desktop) shows the GNOME applications.
+
+The privileged first-login tests ran in isolated Ubuntu 26.04 GNOME/Wayland and Debian 13 Xfce/X11 guests built from cloud images with the pinned RTD suite. Use a user outside sudo and wheel, check the desktop and OEM process owners, and confirm the manager opens without authenticating. Verify that `sudo -n true` and an attempted repeat of the OEM command using `sudo -n` are denied and that the sudoers files match their pre-launch checksums. Close the picker or log out and check that `rtd-first-bundles.service` is inactive. Reboot and confirm a normal greeter. The Zenity-only path was also checked in the Debian guest.
+
+## SPICE blanking and GNOME display fit
+
+A private Ubuntu 26.04 GNOME Wayland KVM guest was tested with QXL and Virtio 2D over a private Unix SPICE socket. With widget-managed single-head resizing, blanking caused the QXL connector to disconnect and a keypress did not restore it. With Workstation managing the primary display, idle blanking left the connector connected. Wake Display restored the output on both adapters with the session still locked.
+
+Virtio followed 1200×731, 1376×823 and 1152×704 using native SPICE. QXL stayed at 1024×768 until the approved guest helper set GNOME's preferred mode. Verify the mode via the SPICE monitor configuration, not just the backing surface: the 1376×823 monitor used a 1408×832 padded surface. The isolated test used the real GTK display and guest helper with the libvirt transport replaced by direct lab sockets. Unit tests cover identity, authorization, stale sizes, cancellation, hardware editing and the no-reconnect path.
+
 ## Illustrated offline help
 
 Help topics and in-guide links come from the same Markdown handbook. Tests resolve internal chapter links, validate local PNG paths, open a linked walkthrough, return home, search and enlarge a screenshot. The new hardware, storage, network, Windows media, credentials, snapshots and Activity examples use native GTK windows with isolated sample data. They do not represent operations on a production host.

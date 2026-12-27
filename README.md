@@ -88,6 +88,8 @@ For **provisioning**, a target needs KVM, a running libvirt QEMU driver, permiss
 
 ## RTD presets and existing accounts
 
+Open **☰ → [Auto Unattend Editor](HELP.md#auto-unattend-editor)** for one-page guest account, disk layout, SSH key, localization, package and command settings with a live redacted installer preview. Save defaults or use the draft for a new VM. From the VM or template assistant, apply changes to just that build.
+
 Select **RTD auto-install preset** in New Virtual Machine or Create Template. The [illustrated preset guide](HELP.md#use-rtd-auto-install-presets) covers the 14 server and 28 VDI choices from RTD-Setup and three additional Debian roles. List the IDs with `./rtd-workstation profile presets`. These are installation recipes, not prebuilt images or fully configured network services.
 
 New drafts use available RTD account settings and one local SSH public key by default. Existing workstation preferences take precedence. Choose **Preferences → Auto Install → Load RTD Defaults** to reload, or **Keys & Commands → Add Local Public Keys** to include more identities. Review the keys before saving. A Linux password hash cannot be used as a Windows password. Only owner-private RTD files (0600) supply credentials.
@@ -106,7 +108,7 @@ Use **Main Menu → Create macOS VM…** on the local system connection. Install
 
 New Linux presets in the wizard select **Guest admin tools → RTD · match preset**. Review the chosen profile before launching. This downloads a checksum-verified RTD installer from GitHub and runs it as root in the guest. Choose **No RTD suite** to skip it. Existing profiles default to off. Minecraft presets retain their manager-only install when the suite is off. Custom answers, manual boot and Windows do not run the Linux installer.
 
-Core only is for servers. Desktop and VDI include Core, Desktop and Themes. Workstation owns verification, snapshots and shutdown; no second OEM reseal is scheduled. Agama requires guest execution after the OS boots. Other built-in Linux renderers stage the tools in their native installation hooks. A missing or mismatched guest receipt blocks verification. Network access is required for the selected repositories.
+On an automatic Linux desktop build with **Desktop** or **VDI** tools, Workstation signs in the configured account **once**, sets the RTD wallpaper and opens **RTD Software Bundles** as guest administrator without a password prompt. Anyone with console access can install software during that first session. Choose **Core only** or **No RTD suite** if that is inappropriate. Text servers never get automatic console login. Templates defer the interactive step until each clone starts normally. See [first login and desktop customization](HELP.md#finish-setting-up-a-linux-desktop).
 
 ## Create and deploy templates
 
@@ -171,9 +173,10 @@ Reconnect, Serial Terminal, available SSH and RDP shortcuts, display controls an
 - **USB Devices…** lets you select individual devices on the workstation. Unmount storage first. Deselect to return a device to the workstation. Reconnection releases redirected devices; select them again if needed.
 - **Guest Audio** starts on. **Share Microphone** starts off. Changing either reconnects the display and releases USB devices. The guest needs a working sound driver and the workstation needs a GStreamer audio backend.
 - **Show Monitor 2** and subsequent entries open separate windows you can move onto other screens. If necessary, enable those outputs in the guest’s display settings. Each console remembers open monitor windows across a reconnect.
+- **Wake Display** wakes a blank console without unlocking the OS. Single-display SPICE consoles show the guest resolution; if GNOME Wayland ignores a requested size, [enable the temporary Auto-Fit fallback](HELP.md#match-the-guest-resolution-to-the-console) for that connection.
 - **Reconnect Automatically** retries dropped connections with increasing delays up to 30 seconds. **Reconnect** tries immediately. Closing the VM view or disconnecting the host stops retries. VNC supports reconnect; the other options above require SPICE.
 
-For **new machines**, choose **Resources → Advanced Hardware → Display → SPICE** and set **Monitors** (1–4). New SPICE guests get an agent channel, two USB redirection slots and SPICE audio. Ubuntu, Debian and Fedora setup requests the `spice-vdagent` package; a desktop session and compatible graphics drivers are still required.
+For **new machines**, choose **Resources → Advanced Hardware → Display → SPICE** and set **Monitors** (1–4). Automatic Linux SPICE installs use Virtio video, including for a single screen. New SPICE guests get an agent channel, two USB redirection slots and SPICE audio. Ubuntu, Debian and Fedora setup requests the `spice-vdagent` package; a desktop session and compatible graphics drivers are still required.
 
 For **existing SPICE machines**, shut down the guest and open **Settings → Graphics spice → SPICE Devices…**. Choose the additions and monitor count, review the draft, then apply. This does not install guest software. Install and start the SPICE guest agent in the guest (SPICE Guest Tools on Windows). Close and reopen an existing console view after changing display hardware.
 

@@ -302,6 +302,17 @@
       "title": "Disk Gib",
       "type": "integer"
     },
+    "disk_layout": {
+      "default": "default",
+      "enum": [
+        "default",
+        "home",
+        "lvm",
+        "plain"
+      ],
+      "title": "Disk Layout",
+      "type": "string"
+    },
     "pool": {
       "default": "default",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$",

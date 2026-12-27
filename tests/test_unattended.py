@@ -240,7 +240,7 @@ def test_guest_tools_before_template_verification(
         artifact = next(item[-1] for item in commands if isinstance(item, list) and "rtd-me.sh.cmd" in item[-1])
         assert artifact == command
     assert "--profile " + expected in artifact
-    assert "--handoff tools-only" in artifact
+    assert ("--handoff oem" if expected == "headless" else "guest_setup.py stage") in artifact
     assert "sha256sum" in artifact
     monkeypatch.setattr(target, "execute", lambda *_args: 0)
     monkeypatch.setattr(
@@ -250,3 +250,71 @@ def test_guest_tools_before_template_verification(
     )
     with pytest.raises(RuntimeError, match="profile"):
         target.verify(None, plan, lambda *_: None, ready=True)
+
+
+@pytest.mark.parametrize(
+    "dist,version,preset",
+    [
+        ("debian", "13", "debian-gnome"),
+        ("debian", "13", "debian-minimal"),
+        ("kali", "rolling", "kali-standard"),
+    ],
+)
+def test_preseed_installs_bootstrap_dependencies_before_late_command(
+    dist, version, preset
+):
+    import subprocess
+
+    p = guest(
+        dist,
+        version,
+        preset=preset,
+        rtd_tools="auto",
+        user_group="sudo",
+        ssh_keys=["ssh-ed25519 YWJj lab"],
+    )
+    answer = providers.debian(p, "test")
+    assert answer.count("d-i apt-setup/disable-cdrom-entries boolean true") == 1
+    packages = next(
+        line.split()[3:]
+        for line in answer.splitlines()
+        if line.startswith("d-i pkgsel/include ")
+    )
+    assert set(packages) >= {"git", "python3", "curl", "sudo", "ca-certificates"}
+    if p.vdi:
+        assert {"libarchive-tools", "gir1.2-gtk-3.0", "python3-gi"} <= set(packages)
+    else:
+        assert "libarchive-tools" not in packages
+    assert len(packages) == len(set(packages))
+    late = answer.split("d-i preseed/late_command string ", 1)[1].splitlines()[0]
+    assert late.startswith("set -e;") and "apt-get update" not in late
+    assert (
+        late.index("rtd-me.sh.cmd")
+        < late.index("authorized_keys")
+        < late.index("touch /target/etc/rtd-installed")
+    )
+    subprocess.run(["sh", "-n"], input=late, text=True, check=True)
+    no_tools = providers.debian(p.model_copy(update={"rtd_tools": "off"}), "test")
+    assert "rtd-me.sh.cmd" not in no_tools
+
+
+@pytest.mark.parametrize(
+    "system,version,layout,expected",
+    [
+        ("debian", "13", "home", "partman-auto/choose_recipe select home"),
+        ("debian", "13", "lvm", "partman-auto/method string lvm"),
+        ("kali", "rolling", "lvm", "partman-lvm/confirm_nooverwrite boolean true"),
+        ("ubuntu", "26.04", "lvm", "name: lvm"),
+        ("fedora", "45", "plain", "autopart --type=plain"),
+        ("rhel", "9", "lvm", "autopart --type=lvm"),
+    ],
+)
+def test_install_disk_layout(system, version, layout, expected):
+    p = guest(system, version, disk_layout=layout)
+    assert profile.parse(profile.dump(p)) == p
+    assert expected in providers.RENDERERS[system](p)
+
+
+def test_installer_rejects_unsupported_layout():
+    with pytest.raises(ValueError, match="disk layout"):
+        guest("windows", "11", disk_layout="lvm")

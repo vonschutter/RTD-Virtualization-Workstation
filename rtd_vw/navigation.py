@@ -131,6 +131,10 @@ class Navigation:
                 None,
                 ("Media Manager…", self.iso),
                 ("Storage Locations…", self.storage_locations),
+                (
+                    "Auto Unattend Editor…",
+                    lambda: self.safe(lambda: wizard.open_unattend(self)),
+                ),
                 ("Guest Scripts…", self.scripts),
                 ("Credentials…", lambda: self.safe(lambda: wizard.credentials(self))),
                 None,

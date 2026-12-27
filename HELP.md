@@ -9,7 +9,7 @@ Use this guide alongside the workstation. Open **☰ → Help** or press **F1** 
 - [Make a first test VM](#build-your-first-lab-from-start-to-finish) · [Install or update Workstation](#install-launch-and-update)
 - [Connect a server](#connect-an-ssh-host) · [Find a missing VM](#find-the-right-libvirt-inventory)
 - [Choose storage](#prepare-storage-and-networks) · [Build a private network](#build-an-isolated-lab-network) · [Get an ISO](#choose-or-download-an-iso)
-- [Install Linux automatically](#install-ubuntu-automatically) · [Install Windows 11](#install-windows-11) · [Boot an ISO manually](#boot-an-iso-manually)
+- [Edit unattended answers](#auto-unattend-editor) · [Install Linux automatically](#install-ubuntu-automatically) · [Install Windows 11](#install-windows-11) · [Boot an ISO manually](#boot-an-iso-manually)
 - [Create a template](#create-a-template) · [Deploy or clone](#deploy-a-template-or-clone) · [Check a clone](#verify-a-new-clone)
 - [Graphical console](#use-the-console-and-serial-port) · [SSH](#open-an-ssh-terminal) · [RDP](#connect-with-remote-desktop-rdp) · [USB and clipboard](#share-clipboard-usb-and-sound)
 - [Change hardware](#change-existing-hardware) · [Attach a disk](#attach-a-data-disk) · [Eject a DVD](#change-a-dvd-or-boot-order)
@@ -61,7 +61,42 @@ Use **Main Menu → Create macOS VM…** on the local system connection. Install
 
 New Linux presets in the wizard select **Guest admin tools → RTD · match preset**. Review the chosen profile before launching. This downloads a checksum-verified RTD installer from GitHub and runs it as root in the guest. Choose **No RTD suite** to skip it. Existing profiles default to off. Minecraft presets retain their manager-only install when the suite is off. Custom answers, manual boot and Windows do not run the Linux installer.
 
-Core only is for servers. Desktop and VDI include Core, Desktop and Themes. Workstation owns verification, snapshots and shutdown; no second OEM reseal is scheduled. Agama requires guest execution after the OS boots. Other built-in Linux renderers stage the tools in their native installation hooks. A missing or mismatched guest receipt blocks verification. Network access is required for the selected repositories.
+On an automatic Linux desktop build with **Desktop** or **VDI** tools, Workstation signs in the configured account **once**, sets the RTD wallpaper and opens **RTD Software Bundles** as guest administrator without a password prompt. Anyone with console access can install software during that first session. Choose **Core only** or **No RTD suite** if that is inappropriate. Text servers never get automatic console login. Templates defer the interactive step until each clone starts normally.
+
+### Finish setting up a Linux desktop
+
+1. In **New Virtual Machine** or **Create Template**, select a Linux desktop preset (or Ubuntu Graphical Server) and **Guest admin tools → RTD · match preset**. Review the username and first-login notice. The guest needs network access to the package repositories and GitHub.
+2. Follow **Activity → Open Console**. For a template, wait for the verified template to stop, then deploy it and start the clone. The isolated identity-reset boot does not count as a desktop login.
+3. Wait for **RTD Software Bundles** to open automatically. The guest checks its network and packages first. Choose **Install Bundles** (or **Add Bundles to this computer** in the Zenity version), select the software you want and confirm. Stay signed in while packages install. Closing the chooser skips bundle installation. Workstation checks desktop startup; it does not wait for your package choices.
+
+![The Software Bundle Manager on Ubuntu with Install Bundles at the bottom left](docs/guest-bundles.png)
+
+4. To change the appearance, search the guest’s application overview for **RTD Plus! Theme Manager** or **plus-themes**, or open the **RTD** menu. Launch it as the desktop user, not with sudo. In GNOME choose **Plus! Themes**, select a theme and check which parts to apply. On Plasma the manager offers the KDE themes and opens System Settings.
+
+**If a theme needs additional software:** Desktop builds prepare the GTK bindings and an archive reader inside the guest. If Theme Manager offers to install a missing package, review its name and approve the installation to continue. Shell and layout extensions may require signing out and back in. With an older manager that only reports a missing reader, repair RTD Setup inside the guest, then retry **Apply selected parts**. Do not run Theme Manager itself with sudo.
+
+![GNOME Theme Manager with the Plus! Themes gallery and individual appearance choices](docs/guest-plus.png)
+
+5. Sign out or reboot. The normal sign-in screen returns; subsequent logins leave your wallpaper and bundle selections alone. To revisit bundle choices, open **RTD Software Bundles**. That is a normal launch and requires guest administrator authorization.
+
+**Troubleshooting:** If the tools appeared but the desktop did not start, sign in and run `journalctl -b -u rtd-first-login.service -u rtd-first-bundles.service` in the guest. For wallpaper errors, check `journalctl --user -b`. Workstation reports a failed handoff rather than treating downloaded files as proof of desktop startup. On a previously installed desktop with the RTD suite, you can run `rtd-oem-bundle-manager` and `/opt/rtd/themes/plus-themes.sh --manager` as the guest user without rebuilding. Updating Workstation does not change existing guest accounts or turn on automatic login in existing machines.
+
+### Repair a tools-only Ubuntu desktop
+
+If you want the complete first-login experience on a previously built **Ubuntu GNOME VM**, take a snapshot first. This is optional and enables one automatic sign-in on the next boot. Do not run these commands on the virtualization host, a shared desktop or a template.
+
+1. Copy `rtd_vw/guest_setup.py` from the updated Workstation checkout to the affected guest. Sign in as the guest account that should receive the setup and open a terminal in the folder containing the copy.
+2. Check that `cat /var/lib/rtd/components-ready` says `desktop` or `vdi`. If it does not, this procedure is not for that machine.
+3. In the **guest** terminal, run:
+
+```bash
+sudo apt install yad zenity jq
+sudo bash /opt/rtd/core/rtd-oem-enable-config.sh headless oem
+sudo install -Dm644 guest_setup.py /usr/local/lib/rtd-workstation/guest_setup.py
+sudo python3 -I /usr/local/lib/rtd-workstation/guest_setup.py stage "$(id -un)" ubuntu-gnome machine installer
+```
+
+4. If every command succeeded, reboot the guest. The `headless` argument above applies only the system greeting and console configuration; the final command sets up the graphical login and Plus! shortcut. If first login was already consumed, use the existing application shortcuts instead of deleting the marker.
 
 ## Install, launch and update
 
@@ -293,6 +328,40 @@ The original alias remains the internal identifier for saved profiles. If you al
 2. Clear the official installer option. Choose **Media Manager → Use ISO** for an image already on the host, **Choose ISO** for a local host, or enter an absolute target path or HTTPS URL. **Add ISO** copies an image to a remote host first.
 3. Compare the calculated **SHA-256** with the publisher’s digest. A transfer checksum alone does not establish authenticity. Check the release and installer type before continuing.
 4. Official catalogs cover Ubuntu Server and Desktop, Debian netinst, Fedora Server DVD, openSUSE Leap and Tumbleweed. Supply licensed SLES or Windows media yourself. A catalog entry does not imply a fully tested unattended installation.
+
+## Auto Unattend Editor
+
+Open **☰ → Auto Unattend Editor** to prepare answers before connecting to a host. To change only the current VM or template, select **Auto install** in the creation assistant and click **Auto Unattend Editor**. You can reopen it from **Account & Setup** or **Review**.
+
+### Prepare a Debian GNOME desktop
+
+1. In the main-menu editor choose **Debian**, release **13** and the **Debian · GNOME** preset. Give the machine a name. The right pane shows the generated **preseed.cfg**. In the assistant, the OS and preset come from the Machine step instead.
+2. Use the menu beside **Settings** to jump to **Guest account**. Set the username, full name and group. Select a saved credential, or enter a new credential name and matching passwords. Empty password fields keep the reference. Replacing a shared password affects every profile that uses it.
+3. At **System disk**, choose the size, format, bus, firmware and supported partitioning scheme. Debian offers a single partition, separate /home or guided LVM. These are instructions for a new guest disk, not a way to resize a running VM. Automatic setup can erase the target disk.
+
+![Auto Unattend Editor showing Debian GNOME settings beside a redacted Preseed preview](docs/auto-unattend.png)
+
+4. Set the locale, keyboard and time zone. Under **SSH public keys**, paste one public key per line or use **Add Local Keys** to import supported public keys from ~/.ssh. Do not paste private keys.
+5. Under **Software & automation**, enter extra packages separated by spaces and any post-install commands. Use Bash on Linux or PowerShell on Windows. Commands are stored as plain text and run separately through the guest agent after verification. Review them before approving execution.
+6. In **Preview**, switch between the native answer, RTD guest setup and post-install commands when present. The answer changes with the OS: Ubuntu cloud-config, Debian/Kali/Zorin Preseed, Fedora/RHEL Kickstart, openSUSE Leap 16 Agama JSON, other supported SUSE AutoYaST XML, or Windows Autounattend XML. Virtual disk size and format are applied by the host, so they need not appear in the installer file.
+
+![Disk layout and local key controls with the separate post-install Bash preview](docs/auto-unattend-disk.png)
+
+### Apply, save or customize
+
+- **Use in New VM** takes the current settings, including the machine name, release and preset, into the creation assistant. Check the target host and media. It does not start installation or change your defaults.
+- **Save Defaults** shares the account, public keys, locale and command lists with Preferences. Disk settings, packages and tool choices are specific to the selected OS. Save changes for one OS before closing the editor. Existing profiles are not rewritten.
+- **Apply to Machine** updates just the open VM or template draft. A new named credential is saved in the keyring, not in the draft.
+- **Save Draft** writes the full selected document, including embedded data, with owner-only permissions. **Edit Copy** lets you edit the full text before saving it separately. The preview does not fetch stored passwords. Do not deploy a draft containing [REDACTED]. Credentials in custom files are your responsibility; the editor does not substitute the keyring password into a custom file.
+- To use a complete custom answer, select **Custom Answer File** on the Machine step. **Edit Custom Answer** changes the copy in memory, not the original file. **Use Built-in** restores generated answers. A custom answer replaces built-in setup; review it before granting trust.
+
+### Debian stops at “Failed to run preseeded command”
+
+An older installer could ask APT to update from a netinst CD-ROM while fetching Git. If the installer log reports a missing CD-ROM Release file, use an updated Workstation build to generate a fresh answer. The current generator selects Git and Python during package installation, before the RTD setup command. It also disables CD-ROM entries for later package updates. An answer already injected into a running installer is not changed by updating Workstation. Keep the existing guest disk if you need to recover it.
+
+On a successful desktop build, check **Activity** and open the console. Debian can show its welcome tour above RTD Software Bundles. Choose **Skip** to see the dashboard. Subsequent boots return to the sign-in screen.
+
+![RTD Software Bundle Manager after automatic installation on Debian 13.8 GNOME](docs/debian-first-login.png)
 
 ## Install Ubuntu automatically
 
@@ -625,11 +694,23 @@ Both RTD viewers must support takeover and use the same SSH account, libvirt sco
 
 **Reconnect paused**: older viewers and other console applications may retake the display automatically. If the connection drops repeatedly soon after opening, Workstation pauses retries rather than competing for the display. Close other viewers, check the host connection and choose **Reconnect**. A single dropped connection still retries automatically when enabled.
 
+### Wake a black display
+
+If the guest is running and its console went black after a period of inactivity, select **Console Options → Wake Display**. This sends a single Shift key and, on SPICE with the agent connected, re-enables the primary display. It does not enter a password or unlock the desktop. Sign in normally when the lock screen appears. Use **Reconnect** for a lost connection, not to wake a sleeping monitor.
+
+A single-head SPICE console keeps the virtual monitor connected even when the guest stops supplying frames. Workstation does not send keys automatically or change the guest's idle and lock policies.
+
 ### Match the guest resolution to the console
 
 1. Open **Console Options → Scale Display** and enable **Auto resize VM with window** (SPICE only, on by default). This asks the guest to change its desktop resolution, independently of image scaling.
 2. Resize the window or press **F9** to hide the sidebar. Check the resolution in the guest’s display settings. To verify that the image is not simply being stretched, select **Never** while leaving auto resize checked.
 3. If the status says **Waiting for guest agent**, check that the VM has a SPICE agent channel. Install **spice-vdagent** on Linux or **SPICE Guest Tools** on Windows and sign in to a graphical desktop. The console retries the current size when the agent connects. Some guest display drivers or desktop sessions may not support the requested resolution.
+
+4. If the single-screen status shows the original size even though the agent is connected, first sign in and unlock the guest. For GNOME on Wayland, choose **Console Options → GNOME Wayland Auto-Fit** and approve it for this connection. Keep **Auto resize VM with window** enabled. This is especially useful on existing QXL machines. It is not needed for a guest that resizes normally.
+
+Auto-Fit first requests the new size through SPICE. Only if the guest display stays at a different resolution does it use the QEMU guest agent to run a temporary Python helper. The helper starts with guest system privileges, switches to the active local desktop user, and asks GNOME to apply the matching preferred virtual display mode. It does not change saved monitor settings or run on a locked desktop, login screen or multi-monitor layout. It needs guest agent command execution, Python 3 and PyGObject in the guest. Turn it off or disconnect to end permission.
+
+New automatic Linux SPICE installations use Virtio video. To change an older Linux guest, shut it down fully, open **Settings → Video → Change Settings**, choose **virtio**, review the hardware change, apply it and start the VM again. This changes the video adapter, not the SPICE connection or the guest disk. Keep the existing model for guests without a Virtio display driver.
 
 **Always**, **Only when Fullscreen** and **Never** control viewer scaling on both SPICE and VNC. Scaling changes the displayed image, not the guest resolution. To keep the VM at a fixed resolution, turn off auto resize and choose **Always**. These choices survive reconnects while the view stays open.
 

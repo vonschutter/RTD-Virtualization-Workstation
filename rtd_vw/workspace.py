@@ -371,8 +371,15 @@ class VMWorkspace(Gtk.Box):
     def _attach(self, protocol, uuid, heads):
         if uuid != self.uuid:
             raise ValueError("Guest identity changed while connecting the display")
+        guest_os = (self.owner.vm(*self.pair) or {}).get("os")
         view = self.viewer = console.Display(
-            self.uri, uuid, protocol, heads, self._title(), allowed=self._allowed
+            self.uri,
+            uuid,
+            protocol,
+            heads,
+            self._title(),
+            allowed=self._allowed,
+            allow_gnome=guest_os not in ("windows", "freebsd", "macos"),
         )
         self.move = icon_button(
             "window-new-symbolic", "Move Display to New Window", self.toggle_detach

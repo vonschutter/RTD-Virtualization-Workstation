@@ -79,6 +79,7 @@ LABELS = dict(
     cores="Cores per socket",
     memory_mib="Memory (MiB)",
     disk_gib="Disk size (GiB)",
+    disk_layout="Partitioning",
     network_type="Connection",
     network="Network or bridge",
     nic="Adapter",
@@ -152,6 +153,7 @@ STEPS = [
             "cpu",
             "cpu_model",
             "format",
+            "disk_layout",
             "bus",
             "nic",
             "firmware",
@@ -206,6 +208,12 @@ def credentials(parent, ref="keyring://rtd/guest"):
     keyring.set_password("rtd-vw", name, a)
     store.put("credentials", sorted(set(store.get("credentials", []) + [name])))
     return ref
+
+
+def open_unattend(parent, *, machine=False):
+    from .unattend import Editor
+
+    Editor(parent, machine=machine).present_editor()
 
 
 class Wizard(Gtk.Dialog):
@@ -269,10 +277,15 @@ class Wizard(Gtk.Dialog):
                     self.answer_bar = pack(
                         box(),
                         button("Custom Answer File…", self.choose_answer),
-                        button("Use Built-in", self.clear_answer),
+                        button("Use Built-in", self.use_builtin),
                         self.answer_label,
                     )
-                    pack(page, self.answer_bar)
+                    self.unattend_button = button(
+                        "Auto Unattend Editor…",
+                        self.edit_unattend,
+                        "document-edit-symbolic",
+                    )
+                    pack(page, self.unattend_button, self.answer_bar)
                     self.qualification = detail("")
                     self.media_buttons = pack(
                         box(),
@@ -300,6 +313,11 @@ class Wizard(Gtk.Dialog):
                 if i == 2:
                     pack(
                         group,
+                        button(
+                            "Auto Unattend Editor…",
+                            self.edit_unattend,
+                            "document-edit-symbolic",
+                        ),
                         button("Set Password…", self.password),
                         detail(
                             "RTD defaults uses the original build credential. Set Password saves a separate keyring credential. Profiles contain only references."
@@ -388,6 +406,7 @@ class Wizard(Gtk.Dialog):
                 name=suggested,
                 template_role="server" if template else "none",
                 **self.prefs["account"],
+                **defaults.os_options(self.prefs, "ubuntu"),
             ),
             fresh=initial is None,
         )
@@ -413,7 +432,10 @@ class Wizard(Gtk.Dialog):
             self.set_value("distribution", recipe.distribution)
             self.set_value("install_mode", "auto")
             self.set_value(
-                "rtd_tools", "auto" if recipe.distribution != "windows" else "off"
+                "rtd_tools",
+                defaults.os_options(self.prefs, recipe.distribution, w.get_active_id())[
+                    "rtd_tools"
+                ],
             )
             if (
                 changing_os
@@ -438,6 +460,9 @@ class Wizard(Gtk.Dialog):
             if title.split()[0] == recipe.size:
                 self.size.set_active(index)
                 break
+        saved = self.prefs["unattend"].get(recipe.distribution, {})
+        if "disk_gib" in saved:
+            self.set_value("disk_gib", saved["disk_gib"])
         self.update_summary()
 
     def apply_size(self, w):
@@ -514,6 +539,64 @@ class Wizard(Gtk.Dialog):
             )
         self.device_list.show_all()
 
+    def edit_unattend(self):
+        if self.override is not None:
+            text = document(
+                self, "Edit Custom Answer · This Machine Only", self.override, True
+            )
+            if text is not None:
+                if not text.strip() or len(text.encode()) > 1048576 or "\0" in text:
+                    return message(
+                        self,
+                        "Use a nonempty answer up to 1 MiB without NUL characters.",
+                    )
+                self.override = text
+                self.answer_label.set_text("Edited custom answer")
+            return
+        open_unattend(self, machine=True)
+
+    def apply_unattend(self, p, scripts):
+        # Only the fields shown in the editor belong to this transaction.
+        # In particular, never copy a preview ISO, host or checksum back.
+        self.loading = True
+        try:
+            for key in (
+                "name",
+                "username",
+                "full_name",
+                "user_group",
+                "password_ref",
+                "keyboard",
+                "timezone",
+                "locale",
+                "disk_gib",
+                "disk_layout",
+                "format",
+                "firmware",
+                "bus",
+                "packages",
+                "rtd_tools",
+            ):
+                value = getattr(p, key)
+                if key == "password_ref":
+                    value = legacy.credential_label(value)
+                if key == "packages":
+                    value = " ".join(value)
+                if self.value(key) != value:
+                    self.set_value(key, value)
+                    self.dirty.add(key)
+                    if key == "disk_gib":
+                        self.size.set_active(0)
+            if p.distribution != "windows":
+                self.keys.get_buffer().set_text("\n".join(p.ssh_keys))
+            for key, text in scripts.items():
+                self.commands[key].get_buffer().set_text(text)
+        finally:
+            self.loading = False
+        self.update_summary()
+        if self.tabs.get_current_page() == 3:
+            self.review()
+
     def choose_answer(self):
         path = choose(self, "Select a trusted UTF-8 installer answer file")
         if not path:
@@ -531,6 +614,10 @@ class Wizard(Gtk.Dialog):
             self.update_summary()
         except (ValueError, OSError) as exc:
             message(self, str(exc))
+
+    def use_builtin(self):
+        self.clear_answer()
+        self.update_summary()
 
     def clear_answer(self):
         self.override = None
@@ -667,6 +754,17 @@ class Wizard(Gtk.Dialog):
         )
         self.rows["preset"].set_visible(val("install_mode") == "auto")
         self.answer_bar.set_visible(val("install_mode") == "auto")
+        self.unattend_button.set_visible(
+            val("install_mode") == "auto" and not self.rerun
+        )
+        self.unattend_button.set_label(
+            "Edit Custom Answer…"
+            if self.override is not None
+            else "Auto Unattend Editor…"
+        )
+        self.rows["disk_layout"].set_visible(
+            not self.skip_setup() and len(profile.disk_layouts(val("distribution"))) > 1
+        )
         self.automatic.set_sensitive(
             val("distribution") in ("ubuntu", "debian", "opensuse", "fedora")
             or self.automatic.get_active()
@@ -844,6 +942,14 @@ class Wizard(Gtk.Dialog):
             chosen,
         )
 
+    def layouts(self, system, selected):
+        widget = self.fields["disk_layout"]
+        layouts = profile.disk_layouts(system)
+        widget.remove_all()
+        for key, title in layouts.items():
+            widget.append(key, title)
+        widget.set_active_id(selected if selected in layouts else "default")
+
     def recommend(self, w):
         if self.loading:
             return
@@ -852,15 +958,12 @@ class Wizard(Gtk.Dialog):
             self.dirty.discard("version")
         win = system == "windows"
         self.suggest_name()
-        defaults = dict(
+        suggested = dict(
             version=(media.versions(self.parent_window, system) or [VERSIONS[system]])[
                 0
             ],
-            firmware="secure" if win else "bios",
             tpm=win,
-            bus="sata" if win else "virtio",
             nic="e1000e" if win else "virtio",
-            disk_gib=80 if win else 40,
             memory_mib=8192 if win else 4096,
             media="official"
             if system in ("ubuntu", "debian", "fedora", "opensuse")
@@ -868,7 +971,16 @@ class Wizard(Gtk.Dialog):
         )
         self.loading = True
         try:
-            for k, v in defaults.items():
+            options = defaults.os_options(self.prefs, system, self.value("preset"))
+            selected = (
+                self.value("disk_layout")
+                if "disk_layout" in self.dirty
+                else options["disk_layout"]
+            )
+            self.layouts(system, selected)
+            options.pop("disk_layout")
+            options["packages"] = " ".join(options["packages"])
+            for k, v in (suggested | options).items():
                 if k not in self.dirty:
                     self.set_value(k, v)
         finally:
@@ -879,6 +991,7 @@ class Wizard(Gtk.Dialog):
         if p.host not in self.parent_window.hosts:
             raise ValueError("Add the target host before opening this profile.")
         self.loading = True
+        self.layouts(p.distribution, p.disk_layout)
         for key in self.fields:
             value = getattr(p, key)
             if key == "packages":
@@ -1026,7 +1139,11 @@ class Wizard(Gtk.Dialog):
             data["rtd_tools"] = "off"
         if self.skip_setup():
             data.update(
-                defaults.ACCOUNT, packages=[], baseline_snapshot=False, preset=""
+                defaults.ACCOUNT,
+                packages=[],
+                baseline_snapshot=False,
+                preset="",
+                disk_layout="default",
             )
         return dict(
             schema_version=1,
@@ -1271,6 +1388,16 @@ class Wizard(Gtk.Dialog):
                 mode += " · Graphical installer"
             elif p.distribution == "ubuntu" and p.media == "official":
                 mode += " · Server installer with desktop packages"
+        if not self.skip_setup() and p.disk_layout != "default":
+            rows[1] = (
+                rows[1][0],
+                rows[1][1]
+                + "\nPartitioning: "
+                + profile.disk_layouts(p.distribution)[p.disk_layout],
+            )
+        if providers.desktop_setup(p):
+            first = "Each deployed clone" if p.template_role != "none" else "This VM"
+            mode += f"\n{first} signs in as {p.username} once, sets the RTD wallpaper and opens Software Bundles as guest administrator without a password prompt."
         if p.tools_profile != "off":
             mode += f"\nRTD {p.tools_profile} · installs from GitHub as guest root before verification"
         rows[0] = (role, rows[0][1] + "\n" + mode)
@@ -1329,6 +1456,15 @@ class Wizard(Gtk.Dialog):
                     else "Interactive installation; no answer file."
                 )
             )
+            if p.install_mode == "auto":
+                pack(
+                    self.review_area,
+                    button(
+                        "Auto Unattend Editor…",
+                        self.edit_unattend,
+                        "document-edit-symbolic",
+                    ),
+                )
             pack(
                 self.review_area,
                 pack(
@@ -1347,6 +1483,8 @@ class Wizard(Gtk.Dialog):
                     button("Edit YAML…", self.edit_yaml),
                 ),
             )
+        if self.override is not None:
+            pack(self.review_area, button("Edit Custom Answer…", self.edit_unattend))
         self.review_area.show_all()
 
     def edit_yaml(self):

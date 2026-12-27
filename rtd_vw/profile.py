@@ -13,6 +13,20 @@ from .presets import CATALOG, template_name
 Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")]
 
 
+def disk_layouts(system):
+    if system in ("debian", "kali"):
+        return {
+            "default": "All files in one partition",
+            "home": "Separate /home",
+            "lvm": "Guided LVM",
+        }
+    if system == "ubuntu":
+        return {"default": "Direct", "lvm": "Guided LVM"}
+    if system in ("fedora", "rhel"):
+        return {"default": "Automatic", "plain": "Standard partitions", "lvm": "LVM"}
+    return {"default": "Installer default"}
+
+
 SIZES = {
     "XS": [1, 2048, 24],
     "S": [2, 4096, 40],
@@ -110,6 +124,7 @@ class Profile(Model):
     cpu_model: str = Field(default="", pattern=r"^([a-zA-Z0-9][a-zA-Z0-9_.+-]{0,95})?$")
     memory_mib: int = Field(default=4096, ge=1024, le=4194304)
     disk_gib: int = Field(default=40, ge=8, le=65536)
+    disk_layout: Literal["default", "home", "lvm", "plain"] = "default"
     pool: Name = "default"
     format: Literal["qcow2", "raw"] = "qcow2"
     bus: Literal["virtio", "sata", "scsi"] = "virtio"
@@ -179,6 +194,8 @@ class Profile(Model):
 
     @model_validator(mode="after")
     def supported(self):
+        if self.disk_layout not in disk_layouts(self.distribution):
+            raise ValueError("Choose a disk layout supported by this installer")
         if (self.cpu == "custom") != bool(self.cpu_model):
             raise ValueError(
                 "Set cpu_model only for custom CPU mode and choose a model"

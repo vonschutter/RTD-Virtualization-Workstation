@@ -560,5 +560,9 @@ def configure(parent, node, adding=False):
         )
         if not r:
             return False
+        if video and model.get("type") == "qxl" and r[0] != "qxl":
+            # QXL memory regions are not valid settings on Virtio video.
+            for attribute in ("ram", "vram", "vram64", "vgamem"):
+                model.attrib.pop(attribute, None)
         model.set(key, r[0])
     return True

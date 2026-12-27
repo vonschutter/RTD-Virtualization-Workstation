@@ -238,7 +238,15 @@ class Display(Gtk.Box):
     """One UUID-bound viewer. Replace the whole transport on each retry."""
 
     def __init__(
-        self, uri, uuid, protocol, heads=(1,), title="Console", allowed=lambda: True
+        self,
+        uri,
+        uuid,
+        protocol,
+        heads=(1,),
+        title="Console",
+        allowed=lambda: True,
+        *,
+        allow_gnome=True,
     ):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.uri, self.uuid, self.protocol = uri, uuid, protocol
@@ -289,7 +297,9 @@ class Display(Gtk.Box):
             menu.append(item)
             return item
 
-        self.resize_timer = 0
+        self.resize_timer = self.fit_timer = 0
+        self.fit_request = self.fit_session = None
+        self.gnome_fit = None
         self.last_size = None
         self.scale_modes = {}
         scale = Gtk.MenuItem(label="Scale Display")
@@ -309,7 +319,20 @@ class Display(Gtk.Box):
             )
             self.auto_resize.connect("toggled", self.resize_changed)
             submenu.append(self.auto_resize)
+            if heads == (1,) and allow_gnome:
+                self.gnome_fit = option(
+                    "GNOME Wayland Auto-Fit…", False, self.toggle_gnome_fit
+                )
+                self.gnome_fit.set_tooltip_text(
+                    "Use the QEMU guest agent when GNOME ignores the SPICE resolution."
+                )
             self.resize_hint()
+        wake = Gtk.MenuItem(label="Wake Display")
+        wake.set_tooltip_text(
+            "Send one Shift key to wake a blank guest screen without unlocking it."
+        )
+        wake.connect("activate", self.wake_display)
+        menu.append(wake)
         self.connect("size-allocate", self.queue_resolution)
         self.connect("map", self.queue_resolution)
         self.retry = option("Reconnect Automatically", True, self.retry_changed)
@@ -510,11 +533,15 @@ class Display(Gtk.Box):
         if isinstance(channel, S.DisplayChannel):
             cid = channel.props.channel_id
             self.channels[cid] = channel
+            if cid == 0 and self.heads == (1,):
+                for signal in ("notify::width", "notify::height", "notify::monitors"):
+                    GObject.GObject.connect(channel, signal, self.frame_changed)
             if cid == 0 and self.view is None:
                 self.view = self.make_view((0, 0))
                 self.pack_start(self.view, True, True, 0)
                 self.view.connect("notify::ready", self.display_ready)
                 self.view.show()
+                self.display_ready(self.view)
             for key in list(self.wanted):
                 if key[0] == cid:
                     self.show_monitor(key)
@@ -526,14 +553,36 @@ class Display(Gtk.Box):
         else:
             view = SpiceClientGtk.Display.new(self.session, cid)
         self.track_scaling(view)
-        view.props.resize_guest = self.auto_resize.get_active()
+        # spice-gtk also disables the display when its surface disappears.
+        # For a single head Workstation already sends the viewport geometry;
+        # never turn a guest's ordinary screen blank into a monitor unplug.
+        view.props.resize_guest = self.heads != (1,) and self.auto_resize.get_active()
         for signal in ("notify::has-focus", "map", "unmap"):
             view.connect_after(signal, self.focus_changed)
         return view
 
     def display_ready(self, view, *_):
-        if view is self.view and view.props.ready:
+        if view is not self.view:
+            return
+        if view.props.ready:
             self.ready()
+        elif self.waiting_for_screen():
+            self.cancel_fit()
+            self.last_size = None
+            self.report("SPICE · No active screen · Console Options → Wake Display")
+
+    def waiting_for_screen(self):
+        return bool(
+            self.protocol == "spice"
+            and self.main
+            and self.main.props.agent_connected
+            and self.view
+            and not self.view.props.ready
+            and 0 in self.channels
+            and not self.closed
+            and not self.paused
+            and not self.timer
+        )
 
     def focus_changed(self, *_):
         GLib.idle_add(self.sync_clipboard)
@@ -551,8 +600,12 @@ class Display(Gtk.Box):
         if self.main is not channel:
             return
         self.last_size = None
+        if not channel.props.agent_connected:
+            self.stop_fit()
         self.resize_hint()
         if channel.props.agent_connected:
+            if self.waiting_for_screen():
+                self.display_ready(self.view)
             for key in self.wanted:
                 self.request_monitor(key, True)
             self.queue_resolution()
@@ -565,17 +618,48 @@ class Display(Gtk.Box):
             else "Waiting for the SPICE agent. Install SPICE Guest Tools or spice-vdagent and sign in to the guest desktop."
         )
         self.auto_resize.set_tooltip_text(hint)
+        if self.gnome_fit is not None:
+            self.gnome_fit.set_sensitive(
+                bool(connected and self.auto_resize.get_active())
+            )
         if self.view and self.view.props.ready and not self.timer and not self.paused:
             self.report(
                 "SPICE · Waiting for guest agent"
                 if self.auto_resize.get_active() and not connected
-                else "SPICE"
+                else self.frame_status()
             )
             self.status.set_tooltip_text(hint)
 
+    def frame_size(self):
+        channel = self.channels.get(0)
+        if channel and self.heads == (1,):
+            # QXL's primary surface includes stride/alignment padding.
+            monitors = channel.props.monitors
+            if (
+                monitors
+                and len(monitors) == 1
+                and monitors[0].width
+                and monitors[0].height
+            ):
+                return monitors[0].width, monitors[0].height
+            size = channel.props.width, channel.props.height
+            if min(size) > 0:
+                return size
+        return None
+
+    def frame_status(self):
+        size = self.frame_size()
+        return f"SPICE · {size[0]}×{size[1]}" if size else "SPICE"
+
+    def frame_changed(self, channel, *_):
+        if channel is self.channels.get(0) and self.view and self.view.props.ready:
+            self.resize_hint()
+
     def resize_changed(self, item):
+        if not item.get_active():
+            self.stop_fit()
         for view in self.displays():
-            view.props.resize_guest = item.get_active()
+            view.props.resize_guest = self.heads != (1,) and item.get_active()
         self.last_size = None
         self.resize_hint()
         self.queue_resolution()
@@ -608,10 +692,108 @@ class Display(Gtk.Box):
         area = viewport if isinstance(viewport, Gtk.Viewport) else self
         size = (area.get_allocated_width(), area.get_allocated_height())
         if min(size) > 1 and size != self.last_size:
+            self.cancel_fit()
             self.main.update_display(0, 0, 0, *size, False)
             self.main.update_display_enabled(0, True, False)
             if self.main.send_monitor_config():
                 self.last_size = size
+                if self.gnome_fit is not None:
+                    self.fit_timer = GLib.timeout_add(1250, self.check_fit, size)
+        return False
+
+    def cancel_fit(self):
+        if self.fit_timer:
+            GLib.source_remove(self.fit_timer)
+            self.fit_timer = 0
+        if self.fit_request:
+            self.fit_request.set()
+            self.fit_request = None
+
+    def stop_fit(self):
+        self.cancel_fit()
+        self.fit_session = None
+        if self.gnome_fit is not None:
+            self.gnome_fit.set_active(False)
+            self.gnome_fit.set_sensitive(False)
+
+    def toggle_gnome_fit(self, item):
+        from .widgets import confirm
+
+        self.cancel_fit()
+        self.fit_session = None
+        if not item.get_active():
+            return
+        session = self.session
+        if (
+            not item.get_sensitive()
+            or not confirm(
+                self.get_toplevel(),
+                "Allow GNOME Auto-Fit?",
+                f"On {self.title}, use the QEMU guest agent to run a display helper when SPICE resizing stalls? "
+                "It starts with system access and switches to the signed-in user before adjusting GNOME. "
+                "No settings are saved. Permission ends when the console disconnects.",
+                "Allow for This Connection",
+                False,
+            )
+            or self.session is not session
+            or not item.get_active()
+        ):
+            item.set_active(False)
+            return
+        self.fit_session = session
+        self.last_size = None
+        self.queue_resolution()
+
+    def check_fit(self, size):
+        # A successful send means SPICE accepted the hint, not that GNOME
+        # changed the framebuffer. Only check once per settled viewport.
+        self.fit_timer = 0
+        frame = self.frame_size()
+        if (
+            not frame
+            or frame == size
+            or size != self.last_size
+            or not self.view
+            or not self.view.get_mapped()
+            or not self.view.props.ready
+            or not self.main
+            or not self.main.props.agent_connected
+            or not self.auto_resize.get_active()
+            or not self.allowed()
+        ):
+            return False
+        if self.fit_session is None or self.fit_session is not self.session:
+            self.report(
+                self.frame_status()
+                + f" · Requested {size[0]}×{size[1]} · Console Options → GNOME Wayland Auto-Fit"
+            )
+            return False
+        request = self.fit_request = threading.Event()
+        self.report(self.frame_status() + " · Fitting GNOME…")
+
+        def finished(error):
+            if self.fit_request is not request:
+                return False
+            self.fit_request = None
+            if error and self.frame_size() != size:
+                self.gnome_fit.set_active(False)
+                self.report(error)
+            else:
+                self.resize_hint()
+            return False
+
+        def apply():
+            reason = None
+            try:
+                services.fit_gnome(self.uri, self.uuid, size, request)
+            except ValueError as exc:
+                reason = str(exc)
+            except Exception:
+                reason = "GNOME Auto-Fit unavailable · Check QEMU guest agent execution permissions."
+            GLib.idle_add(finished, reason)
+
+        if not background.operations.submit(apply):
+            finished("GNOME Auto-Fit busy · Try again.")
         return False
 
     def request_monitor(self, key, enabled):
@@ -718,6 +900,10 @@ class Display(Gtk.Box):
 
     def timed_out(self):
         self.watchdog = 0
+        if self.waiting_for_screen():
+            # The session is alive; reconnecting repeatedly cannot unblank it.
+            self.display_ready(self.view)
+            return False
         self.lost("Display timed out")
         return False
 
@@ -831,6 +1017,7 @@ class Display(Gtk.Box):
 
     def cleanup(self):
         self.cancelled.set()
+        self.stop_fit()
         if self.resize_timer:
             GLib.source_remove(self.resize_timer)
             self.resize_timer = 0
@@ -923,10 +1110,21 @@ class Display(Gtk.Box):
                 raise ValueError("No display frame available")
             pix.savev(path, "png", [], [])
 
+    def wake_display(self, *_):
+        if self.main and self.main.props.agent_connected:
+            # Recover a head disabled by an earlier viewer, even if its old
+            # resolution and our viewport have not changed.
+            self.main.update_display_enabled(0, True, True)
+            self.last_size = None
+            self.queue_resolution()
+        self.send_keys([Gdk.KEY_Shift_L])
+
     def cad(self):
+        self.send_keys([Gdk.KEY_Control_L, Gdk.KEY_Alt_L, Gdk.KEY_Delete])
+
+    def send_keys(self, keys):
         if self.view is None:
             return
-        keys = [Gdk.KEY_Control_L, Gdk.KEY_Alt_L, Gdk.KEY_Delete]
         if self.protocol == "vnc":
             self.view.send_keys(keys)
         else:
