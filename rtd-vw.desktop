@@ -4,4 +4,4 @@ Name=RTD Virtualization Workstation
 Exec=rtd-workstation
 Icon=computer
 Terminal=false
-Categories=System;Emulator;
+Categories=X-RTD;

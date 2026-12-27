@@ -77,9 +77,9 @@ def tools_install(p):
     return (
         'set -e; dir=$(mktemp -d); cd "$dir"; '
         'curl --retry 4 -fsSL --proto "=https" '
-        "https://raw.githubusercontent.com/vonschutter/RTD-Setup/rtd-split-v1.2/rtd-me.sh.cmd "
+        "https://raw.githubusercontent.com/vonschutter/RTD-Setup/rtd-split-v1.3/rtd-me.sh.cmd "
         "-o rtd-me.sh.cmd; "
-        'echo "d5cca91e748f05d7c1552f74fb044b8ba78cb900e88f40464a287b19a15f5d76  rtd-me.sh.cmd" | sha256sum -c -; '
+        'echo "1df167ab4907bd55090d78390492510a4375d671c2e139a94be8cbd60eee2777  rtd-me.sh.cmd" | sha256sum -c -; '
         f"bash rtd-me.sh.cmd --noninteractive --handoff tools-only --profile {profile}; "
         f'test "$(cat /var/lib/rtd/components-ready)" = {profile}; '
         'test -x /usr/local/bin/rtd-self-update; cd /; rm -rf -- "$dir"'
