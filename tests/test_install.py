@@ -75,7 +75,7 @@ fi
     assert not list(tmp_path.glob("rtd-zenity.*"))
     if "zenity" in frontend:
         assert (tmp_path / "sidebar.svg").read_bytes() == (
-            installer.parent / "packaging/installer.svg"
+            installer.parent / "doc/images/installer.svg"
         ).read_bytes()
         css = (tmp_path / "installer.css").read_text()
         assert "../sidebar.svg" in css
@@ -161,12 +161,13 @@ def test_staged_install_and_upgrade(tmp_path):
             "Exec=/opt/rtd-virtualization-workstation/rtd-workstation\n"
             in menu.read_text()
         )
-        assert (app / "HELP.md").read_bytes() == (checkout / "HELP.md").read_bytes()
-        assert (app / "docs/desktop.png").is_file()
-        for asset in ("installer.svg", "installer.css"):
-            assert (app / "packaging" / asset).read_bytes() == (
-                checkout / "packaging" / asset
-            ).read_bytes()
+        for asset in (
+            "doc/HELP.md",
+            "doc/images/desktop.png",
+            "doc/images/installer.svg",
+            "packaging/installer.css",
+        ):
+            assert (app / asset).read_bytes() == (checkout / asset).read_bytes()
         assert (app / "rtd_vw/console.py").read_bytes() == (
             checkout / "rtd_vw/console.py"
         ).read_bytes()
@@ -312,7 +313,6 @@ def test_stream_and_download_clone_current_sources(tmp_path):
     for name in (
         ".gitignore",
         "README.md",
-        "HELP.md",
         "install.sh",
         "rtd-workstation",
         "rtd-vw.desktop",
@@ -320,7 +320,7 @@ def test_stream_and_download_clone_current_sources(tmp_path):
         "pyproject.toml",
     ):
         shutil.copy2(checkout / name, mirror / name)
-    for name in ("rtd_vw", "packaging", "examples", "tools", "tests", "docs", "image"):
+    for name in ("rtd_vw", "packaging", "examples", "tools", "tests", "doc"):
         shutil.copytree(
             checkout / name, mirror / name, ignore=shutil.ignore_patterns("__pycache__")
         )
@@ -349,7 +349,7 @@ def test_stream_and_download_clone_current_sources(tmp_path):
     shutil.copy2(mirror / "install.sh", downloaded)
     # Advance master after saving the standalone script. Both the installer
     # and the files it copies must move together unless --revision is given.
-    (mirror / "README.md").write_text("latest version")
+    (mirror / "doc/README.md").write_text("latest version")
     with (mirror / "install.sh").open("a") as script:
         script.write("\n# updated installer\n")
     git(
@@ -389,7 +389,7 @@ def test_stream_and_download_clone_current_sources(tmp_path):
             assert f"Installing verified checkout: {revision}".encode() in result.stdout
         app = stage / "opt/rtd-virtualization-workstation"
         expected = checkout if mode in ("revision", "checkout") else mirror
-        for name in ("README.md", "install.sh"):
+        for name in ("doc/README.md", "install.sh"):
             assert (app / name).read_bytes() == (expected / name).read_bytes()
         assert not list(scratch.iterdir())
 
@@ -491,12 +491,22 @@ if [[ $1 == -I ]]; then exit "$PROBE_STATUS"; fi
     assert calls.read_text().splitlines()[-3:] == ["-I -", "-I -", "-P -m rtd_vw"]
 
 
+def test_documentation_links_resolve():
+    root = Path(__file__).resolve().parents[1]
+    for guide in [*root.glob("*.md"), *(root / "doc").glob("*.md")]:
+        for link in re.findall(r"\]\(([^)]+)\)", guide.read_text()):
+            if link.startswith(("#", "https:", "http:")):
+                continue
+            target = (guide.parent / link.split("#", 1)[0]).resolve()
+            assert target.is_relative_to(root) and target.exists(), (guide, link)
+
+
 def test_guide_topics_and_local_screenshots():
     import re
     from rtd_vw.help_viewer import anchor
 
     root = Path(__file__).resolve().parents[1]
-    source = (root / "HELP.md").read_text()
+    source = (root / "doc/HELP.md").read_text()
     topics = re.findall(r"^## (.+)$", source, re.MULTILINE)
     assert len(topics) == len(set(topics)) and "Start here" in topics
     targets = {anchor(title) for title in topics}
@@ -506,8 +516,8 @@ def test_guide_topics_and_local_screenshots():
     images = re.findall(r"^!\[[^]]+\]\((.+)\)$", source, re.MULTILINE)
     assert images
     for name in images:
-        assert re.fullmatch(r"docs/[\w-]+\.png", name)
-        assert (root / name).read_bytes().startswith(b"\x89PNG")
+        assert re.fullmatch(r"images/[\w-]+\.png", name)
+        assert (root / "doc" / name).read_bytes().startswith(b"\x89PNG")
 
 
 @pytest.mark.parametrize("legacy", [False, True])
@@ -553,11 +563,11 @@ def test_purge_is_confined_to_owned_files(tmp_path):
     menu = tmp_path / "usr/local/share/applications/rtd-vw.desktop"
     subprocess.run([installer], env=env, check=True)
     menu.write_text("Exec=someone-else")
-    (app / "docs").rename(tmp_path / "outside")
-    (app / "docs").symlink_to(tmp_path / "outside")
+    (app / "doc/images").rename(tmp_path / "outside")
+    (app / "doc/images").symlink_to(tmp_path / "outside")
     assert subprocess.run([installer, "--purge"], env=env).returncode
     assert (tmp_path / "outside/desktop.png").is_file()
-    (app / "docs").unlink()
+    (app / "doc/images").unlink()
     subprocess.run([installer, "--purge"], env=env, check=True)
     assert not app.exists() and menu.read_text() == "Exec=someone-else"
 

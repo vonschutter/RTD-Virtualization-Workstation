@@ -2,13 +2,13 @@
 
 **Goal:** A first-time user can find or create a machine, open its console and understand what is happening without knowing libvirt terminology. An experienced operator can switch among hosts and consoles without losing context or control.
 
-**0.2.0 implementation:** The GTK 3 redesign covers all four work areas. See [the new overview](docs/desktop.png), [VM workspace](docs/machine.png), [setup](docs/new-machine.png) and [verification record](TESTING.md). Checkmarks indicate implementation, not user acceptance. Libvirt remains authoritative for permission errors; a full ACL preflight, live console requalification, screen-reader testing and the user study are outstanding.
+**0.2.0 implementation:** The GTK 3 redesign covers all four work areas. See [the new overview](images/desktop.png), [VM workspace](images/machine.png), [setup](images/new-machine.png) and [verification record](TESTING.md). Checkmarks indicate implementation, not user acceptance. Libvirt remains authoritative for permission errors; a full ACL preflight, live console requalification, screen-reader testing and the user study are outstanding.
 
 **Scope:** Keep the workstation’s multi-VM tabs, detachable consoles, profiles, automation, keyboard access and persistent tasks. Preserve the CLI and profile format. Start with the existing GTK 3 application; a toolkit migration is not a prerequisite.
 
 ## Original usability issues (0.1.0)
 
-The [overview](docs/overview.png) shows a full power toolbar before a VM is open. The [console](docs/remote-console.png) competes for space with two rows of tabs, the inventory and the task table. More importantly, in [desktop.py](rtd_vw/desktop.py), selecting an inventory row can change the toolbar target without changing the visible tab. The inventory also expands every branch on refresh. In [wizard.py](rtd_vw/wizard.py), six navigation and action buttons compete for attention, and the final review leads with configuration syntax.
+The [overview](images/overview.png) shows a full power toolbar before a VM is open. The [console](images/remote-console.png) competes for space with two rows of tabs, the inventory and the task table. More importantly, in [desktop.py](../rtd_vw/desktop.py), selecting an inventory row can change the toolbar target without changing the visible tab. The inventory also expands every branch on refresh. In [wizard.py](../rtd_vw/wizard.py), six navigation and action buttons compete for attention, and the final review leads with configuration syntax.
 
 **Design rule:** The active work area owns the commands. A user should always be able to answer “Which machine? On which host? What will this button do?”
 
@@ -66,8 +66,8 @@ Before changes, record completion, time, wrong turns and requests for help on th
 
 ## Engineering sequence and GNOME references
 
-- First change: isolate action targeting and refresh behavior in [desktop.py](rtd_vw/desktop.py) and [services.py](rtd_vw/services.py); add regression tests in [tests/](tests/). Then simplify the shell using GTK 3 header bars, stacks, list rows and revealers.
-- Next change: separate the draft model and validation from [wizard.py](rtd_vw/wizard.py), reuse [profile.py](rtd_vw/profile.py), and expose field errors rather than raw exceptions. Reuse those patterns in [hardware.py](rtd_vw/hardware.py).
+- First change: isolate action targeting and refresh behavior in [desktop.py](../rtd_vw/desktop.py) and [services.py](../rtd_vw/services.py); add regression tests in [tests/](../tests/). Then simplify the shell using GTK 3 header bars, stacks, list rows and revealers.
+- Next change: separate the draft model and validation from [wizard.py](../rtd_vw/wizard.py), reuse [profile.py](../rtd_vw/profile.py), and expose field errors rather than raw exceptions. Reuse those patterns in [hardware.py](../rtd_vw/hardware.py).
 - Evaluate GTK 4/libadwaita separately. Require a working SPICE, VNC and terminal prototype with keyboard capture, resizing and detach before committing to a port. Do not trade working consoles for styling.
 
 The GNOME HIG informs the direction; the proposed workflows, priorities and acceptance targets are specific to RTD.
@@ -80,4 +80,4 @@ The GNOME HIG informs the direction; the proposed workflows, priorities and acce
 
 ## 0.4.0 workflow update
 
-The [overview](docs/desktop.png) now places Deploy Template next to New Virtual Machine, distinguishes host and guest types visually and groups templates separately. The [console](docs/console.png) uses one bottom bar. Global [defaults](docs/preferences.png) and [sizes](docs/sizes.png) live in Preferences. [Creation](docs/new-machine.png) skips account entry for interactive boot and custom answers. [Hardware](docs/resources.png) is editable before creation. See the [walkthrough](README.md#create-and-deploy-templates).
+The [overview](images/desktop.png) now places Deploy Template next to New Virtual Machine, distinguishes host and guest types visually and groups templates separately. The [console](images/console.png) uses one bottom bar. Global [defaults](images/preferences.png) and [sizes](images/sizes.png) live in Preferences. [Creation](images/new-machine.png) skips account entry for interactive boot and custom answers. [Hardware](images/resources.png) is editable before creation. See the [walkthrough](README.md#create-and-deploy-templates).

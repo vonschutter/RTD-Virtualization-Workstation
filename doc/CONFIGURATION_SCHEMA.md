@@ -2,7 +2,7 @@
 
 YAML mapping, strict typed fields, no plaintext password. Host aliases refer to workstation inventory. File paths for installation media are interpreted on that host. Keyring references resolve on the desktop only. Review automation before each deployment.
 
-See [Ubuntu example](examples/ubuntu-dev.yaml), [Debian override](examples/debian-lab.yaml) and [machine-readable field schema](profile.schema.json). The authoritative model and cross-field checks are in [profile.py](rtd_vw/profile.py). This first version uses flat hardware fields, not the illustrative nested document from the brief. Unknown fields fail closed.
+See [Ubuntu example](../examples/ubuntu-dev.yaml), [Debian override](../examples/debian-lab.yaml) and [machine-readable field schema](../profile.schema.json). The authoritative model and cross-field checks are in [profile.py](../rtd_vw/profile.py). This first version uses flat hardware fields, not the illustrative nested document from the brief. Unknown fields fail closed.
 
 |Fields|Meaning|
 |---|---|
@@ -11,8 +11,8 @@ See [Ubuntu example](examples/ubuntu-dev.yaml), [Debian override](examples/debia
 |full_name, user_group|Display name and Linux group. sudo and wheel map to the appropriate distro group.|
 |rtd_tools|Linux automatic builds: off (default for existing YAML), auto (match preset), headless, desktop or vdi. New Linux presets selected in the wizard request auto. Use off for manual, Windows or custom answer files. Desktop and VDI tools on a graphical build enable [one automatic login](HELP.md#finish-setting-up-a-linux-desktop) for the configured username and one privileged launch of the software chooser; headless and off do not.|
 |disk_layout|Guest partitioning: default preserves the native installer strategy. Use lvm on Ubuntu, Debian, Kali, Fedora or RHEL; home for separate /home on Debian or Kali; plain for standard partitions on Fedora or RHEL. SUSE, Zorin and Windows use default. This is separate from the disk image size, format and bus.|
-|template_role|none (regular VM), server or vdi. Template names are normalized to Template_OS_Server or Template_OS_VDI plus an optional suffix, at most 63 characters. Built-in answers use a DNS-safe hostname. Templates cannot autostart. The domain name and display title match. Private disks use the domain name plus the format extension, with numbered suffixes starting at `-2` for extra disks. See [server example](examples/server-template.yaml).|
-|install_mode|auto (default) or manual. [Interactive boot](examples/interactive.yaml) excludes post-install jobs and baseline snapshots.|
+|template_role|none (regular VM), server or vdi. Template names are normalized to Template_OS_Server or Template_OS_VDI plus an optional suffix, at most 63 characters. Built-in answers use a DNS-safe hostname. Templates cannot autostart. The domain name and display title match. Private disks use the domain name plus the format extension, with numbered suffixes starting at `-2` for extra disks. See [server example](../examples/server-template.yaml).|
+|install_mode|auto (default) or manual. [Interactive boot](../examples/interactive.yaml) excludes post-install jobs and baseline snapshots.|
 |ssh_keys|List of OpenSSH public keys for built-in Linux installations. Never supply private keys.|
 |devices|Additional hardware list: each entry has kind and optionally a string value. disk requires GiB as a string, network/bridge require a name. user, sound, rng, watchdog and controller have no value.|
 |host, description, autostart|Inventory alias (default local), optional domain description, libvirt autostart.|

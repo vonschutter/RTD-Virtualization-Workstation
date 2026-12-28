@@ -20,9 +20,9 @@ progress_markup=false
 # GTK settings nor the installer's environment should be changed.
 prepare_zenity_theme() {
     local assets=${BASH_SOURCE[0]%/*} gtk=$1
-    [[ -r $assets/installer.css && -r $assets/installer.svg ]] || return 1
+    [[ -r $assets/installer.css && -r $assets/../doc/images/installer.svg ]] || return 1
     progress_theme=$(mktemp -d -- "${TMPDIR:-/tmp}/rtd-zenity.XXXXXXXX") || return 1
-    install -m 644 "$assets/installer.svg" "$progress_theme/sidebar.svg" || return 1
+    install -m 644 "$assets/../doc/images/installer.svg" "$progress_theme/sidebar.svg" || return 1
     install -Dm 644 "$assets/installer.css" "$progress_theme/$gtk/gtk.css" || return 1
     if [[ $gtk == gtk-4.0 ]]; then
         # GTK 3 doesn't understand Adwaita's border-spacing property.

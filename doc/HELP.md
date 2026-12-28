@@ -26,7 +26,7 @@ Choose the home button or press **Ctrl+Home** in this window to return to this l
 4. Choose **New Virtual Machine**. Follow **Install Ubuntu automatically** or **Boot an ISO manually**. If you already have a prepared base machine, choose **Deploy Template** instead.
 5. Press **F8** to follow Activity. Once the VM is running, select it and choose **Open Console**. Press **Ctrl+Alt** to release guest input.
 
-![Overview with hosts, recent machines and templates](docs/desktop.png)
+![Overview with hosts, recent machines and templates](images/desktop.png)
 
 **Before you begin:** This is an experimental workstation. Practice on disposable guests. Keep separate backups before changing hardware, restoring snapshots or cloning systems that contain real credentials.
 
@@ -69,13 +69,13 @@ On an automatic Linux desktop build with **Desktop** or **VDI** tools, Workstati
 2. Follow **Activity → Open Console**. For a template, wait for the verified template to stop, then deploy it and start the clone. The isolated identity-reset boot does not count as a desktop login.
 3. Wait for **RTD Software Bundles** to open automatically. The guest checks its network and packages first. Choose **Install Bundles** (or **Add Bundles to this computer** in the Zenity version), select the software you want and confirm. Stay signed in while packages install. Closing the chooser skips bundle installation. Workstation checks desktop startup; it does not wait for your package choices.
 
-![The Software Bundle Manager on Ubuntu with Install Bundles at the bottom left](docs/guest-bundles.png)
+![The Software Bundle Manager on Ubuntu with Install Bundles at the bottom left](images/guest-bundles.png)
 
 4. To change the appearance, search the guest’s application overview for **RTD Plus! Theme Manager** or **plus-themes**, or open the **RTD** menu. Launch it as the desktop user, not with sudo. In GNOME choose **Plus! Themes**, select a theme and check which parts to apply. On Plasma the manager offers the KDE themes and opens System Settings.
 
 **If a theme needs additional software:** Desktop builds prepare the GTK bindings and an archive reader inside the guest. If Theme Manager offers to install a missing package, review its name and approve the installation to continue. Shell and layout extensions may require signing out and back in. With an older manager that only reports a missing reader, repair RTD Setup inside the guest, then retry **Apply selected parts**. Do not run Theme Manager itself with sudo.
 
-![GNOME Theme Manager with the Plus! Themes gallery and individual appearance choices](docs/guest-plus.png)
+![GNOME Theme Manager with the Plus! Themes gallery and individual appearance choices](images/guest-plus.png)
 
 5. Sign out or reboot. The normal sign-in screen returns; subsequent logins leave your wallpaper and bundle selections alone. To revisit bundle choices, open **RTD Software Bundles**. That is a normal launch and requires guest administrator authorization.
 
@@ -112,7 +112,7 @@ sudo python3 -I /usr/local/lib/rtd-workstation/guest_setup.py stage "$(id -un)" 
 
 The installer uses Zenity when it can open a desktop window. Otherwise it tries **dialog** in the terminal, then falls back to a text progress bar and a list of remaining steps. No extra software is required for progress reporting.
 
-![Zenity installer with a retro workstation illustration and two of five steps complete](docs/installer-zenity.png)
+![Zenity installer with a retro workstation illustration and two of five steps complete](images/installer-zenity.png)
 
 The heading shows the current step. Boxes are checked automatically when each step finishes. The segmented bar shows overall progress: two of five completed steps means 40%, even if one step takes longer than the others. The illustration and colors apply only to this installer window. Keep the terminal open for package prompts and the final installation paths. Closing the progress window does not cancel the installation. If a step fails, the terminal shows the failed step and diagnostic output.
 
@@ -151,7 +151,7 @@ Neither option targets VM disks or personal preferences. Packages already presen
 4. Right-click a machine and choose **Toggle Favorite** to pin it. Choose it again to remove the favorite. A template belongs under **Templates** instead of the ordinary machine list.
 5. On the machine's **Overview**, review the allocation and CPU chart. Enter a note such as the purpose of the guest and choose **Save notes**. Do not record passwords here.
 
-![A Debian VM with SSH available and no RDP button, plus processor usage and notes](docs/machine.png)
+![A Debian VM with SSH available and no RDP button, plus processor usage and notes](images/machine.png)
 
 ### Why is an SSH or RDP button missing?
 
@@ -174,7 +174,7 @@ Choose **Overview** to compare hosts, or select **Local Computer** or a remote h
 
 A dash means no reading, not zero usage. Workstation retries failed connections. Switching to a VM or terminal pauses dashboard sampling; this does not stop VMs or installations.
 
-![Selected host with CPU, memory and disk history](docs/host-status.png)
+![Selected host with CPU, memory and disk history](images/host-status.png)
 
 ## Connect an SSH host
 
@@ -192,7 +192,7 @@ A dash means no reading, not zero usage. Workstation retries failed connections.
 4. Choose **Test and add**. Select the new host, check the URI and inspect its storage pools. If the inventory is unexpectedly empty, verify the scope and account.
 5. On the remote host page, choose **SSH Terminal** for a shell on the virtualization server. This is not a guest terminal. **Disconnect** closes workstation access without shutting down guests. Choose **Connect** to return.
 
-![Adding an SSH server named lab on a nonstandard port, using the system inventory](docs/add-host.png)
+![Adding an SSH server named lab on a nonstandard port, using the system inventory](images/add-host.png)
 
 **Example:** For the screenshot, substitute your server for `lab.example`. Test with `ssh -p 2222 alex@lab.example`, then repeat with `ssh -p 2222 -o BatchMode=yes alex@lab.example virsh -c qemu:///system list --all`. Port 2222 is an example, not the default.
 
@@ -206,7 +206,7 @@ A dash means no reading, not zero usage. Workstation retries failed connections.
 
 The original alias remains the internal identifier for saved profiles. If you also change the destination, profiles will use the new destination. Earlier tasks retain their original connection. If asked to close open consoles and SSH terminals, finish any shell work first. Closing the views does not shut down VMs. **Disconnect** also closes this host’s serial and SSH terminals after confirmation. Save shell work first. Detached jobs continue on the target; reconnect to resume monitoring.
 
-![Edit Connection with a sample SSH endpoint](docs/edit-connection.png)
+![Edit Connection with a sample SSH endpoint](images/edit-connection.png)
 
 ## Find the right libvirt inventory
 
@@ -230,7 +230,7 @@ The original alias remains the internal identifier for saved profiles. If you al
 4. **Bootable ISOs** is the destination for local downloads and **Media Manager → Add ISO**. Use **Browse** or type an absolute path or a path starting with `~/`. Save creates missing folders and checks new paths for write access.
 5. Under **Default network**, choose **Automatic**, **User networking** or an active virtual network. Click **Save** and open a new creation wizard. Existing machines, disks and files are not moved. To use a profile from the old folder, choose **Import Profile** and save it again.
 
-![Local VM Host preferences showing VM definitions, disk files, bootable ISOs and networking](docs/local-host.png)
+![Local VM Host preferences showing VM definitions, disk files, bootable ISOs and networking](images/local-host.png)
 
 ### Store machines and templates in your home folder
 
@@ -247,7 +247,7 @@ The original alias remains the internal identifier for saved profiles. If you al
 3. Choose **Start** if the pool is inactive. Enable automatic start if you want it available after a host reboot. Refresh and check free space.
 4. Use **Volumes** to inspect storage. **New Volume** creates a separate QCOW2 volume; the new machine assistant creates its own primary disk, so you normally do not need to preallocate one.
 
-![The images pool is active with capacity available; lab-data must be started before use](docs/pools.png)
+![The images pool is active with capacity available; lab-data must be started before use](images/pools.png)
 
 ### Choose connectivity
 
@@ -263,15 +263,15 @@ The original alias remains the internal identifier for saved profiles. If you al
 
 1. Select the target host and open **Networks → New Network…**. Enter `lab`, choose `isolated` and enter an unused subnet such as `192.168.125.0/24`. Check LAN, VPN and existing libvirt routes first. Use a network address, not a single host IP.
 
-![Defining an isolated network named lab](docs/create-network.png)
+![Defining an isolated network named lab](images/create-network.png)
 
 2. Choose **Define** and **Refresh**. If the card says **Inactive**, click **Start**. Enable **Autostart** if the network should come up when the host reboots. Use **View XML** to confirm the bridge, subnet and DHCP range.
 
-![The new lab network is defined but not yet active](docs/networks.png)
+![The new lab network is defined but not yet active](images/networks.png)
 
 3. Shut down the first VM. Open **Overview → Settings → Network → Change Settings…**. Choose `network`, enter `lab` in **Network or bridge** and leave the existing adapter model unless its driver needs changing. Apply the device edit, then **Apply** the VM settings. Repeat for the second VM on the same host.
 
-![Connecting a VirtIO network adapter to lab](docs/network-adapter.png)
+![Connecting a VirtIO network adapter to lab](images/network-adapter.png)
 
 4. Start both VMs and sign in through Console. Run `ip -brief address` on Linux or `ipconfig` on Windows. The addresses should be different and on the chosen subnet. Test an application you control between the two guests. A guest firewall may reject ping.
 5. Check every other NIC. A second adapter on NAT or a bridge can still provide outside access. Isolation does not prevent communication with the host. To restore normal access, shut down and change the adapter back to its original network.
@@ -287,7 +287,7 @@ The original alias remains the internal identifier for saved profiles. If you al
 5. Enter optional Linux Bash or Windows PowerShell commands in their respective boxes. Leave them empty if no setup is needed. Commands are stored as text and run with administrative privileges after guest verification. Never put secrets in them.
 6. Choose **Save**, then open a new assistant to check the defaults. Changes apply across hosts to new drafts. A saved profile keeps its own values, but changing a password under an existing credential name affects every profile that uses that name.
 
-![Auto Install preferences and keyring credential fields](docs/preferences.png)
+![Auto Install preferences and keyring credential fields](images/preferences.png)
 
 **For a one-off change:** Edit Account & Setup in the assistant. Choose **Set Password** with a different credential name to avoid replacing a shared password.
 
@@ -296,7 +296,7 @@ The original alias remains the internal identifier for saved profiles. If you al
 1. Unlock the desktop keyring. Choose **☰ → Credentials…**. Enter a recognizable credential name such as `lab-login`, then type the password twice. The screenshot deliberately shows empty password fields.
 2. Choose **Save**. If a replacement prompt appears, check which other profiles use that name. To keep their existing password, cancel and use a new name.
 
-![Saving a named password in the desktop keyring](docs/credentials.png)
+![Saving a named password in the desktop keyring](images/credentials.png)
 
 3. In the creation assistant, open **Account & Setup**. Choose the saved password reference, or use **Set Password…** to create another. Verify the name on Review. To use it for all new drafts, set **Credential name** in [installation defaults](#set-installation-defaults).
 4. Reopen the profile and check that only a reference such as `keyring://rtd/lab-login` is present. On another workstation create the same keyring name before deployment.
@@ -313,7 +313,7 @@ The original alias remains the internal identifier for saved profiles. If you al
 4. In the creation assistant, leave **Find or download the verified official installer** enabled. Workstation checks the release checksum and looks first in `/var/lib/libvirt/boot`, then in the configured local ISO folder and `~/Virtual-DVDs/Downloaded` on the target. It also checks the spelling `Donloaded` and the older private cache. A filename alone is not proof of a match. Missing verified images download to the chosen local folder or, by default and on SSH hosts, `~/Virtual-DVDs/Downloaded`.
 5. **Release** suggests the newest published stable version for supported catalogs. Choose another release, such as Ubuntu 26.04 LTS, to stay on that series. Edited values, pinned recipes and saved profiles take priority. If a catalog is unreachable, the picker has built-in suggestions; Activity identifies any previously verified build used offline.
 
-![Media Manager with boot pool and home directory images](docs/media.png)
+![Media Manager with boot pool and home directory images](images/media.png)
 
 ### Clean up installation copies
 
@@ -339,13 +339,13 @@ Open **☰ → Auto Unattend Editor** to prepare answers before connecting to a 
 2. Use the menu beside **Settings** to jump to **Guest account**. Set the username, full name and group. Select a saved credential, or enter a new credential name and matching passwords. Empty password fields keep the reference. Replacing a shared password affects every profile that uses it.
 3. At **System disk**, choose the size, format, bus, firmware and supported partitioning scheme. Debian offers a single partition, separate /home or guided LVM. These are instructions for a new guest disk, not a way to resize a running VM. Automatic setup can erase the target disk.
 
-![Auto Unattend Editor showing Debian GNOME settings beside a redacted Preseed preview](docs/auto-unattend.png)
+![Auto Unattend Editor showing Debian GNOME settings beside a redacted Preseed preview](images/auto-unattend.png)
 
 4. Set the locale, keyboard and time zone. Under **SSH public keys**, paste one public key per line or use **Add Local Keys** to import supported public keys from ~/.ssh. Do not paste private keys.
 5. Under **Software & automation**, enter extra packages separated by spaces and any post-install commands. Use Bash on Linux or PowerShell on Windows. Commands are stored as plain text and run separately through the guest agent after verification. Review them before approving execution.
 6. In **Preview**, switch between the native answer, RTD guest setup and post-install commands when present. The answer changes with the OS: Ubuntu cloud-config, Debian/Kali/Zorin Preseed, Fedora/RHEL Kickstart, openSUSE Leap 16 Agama JSON, other supported SUSE AutoYaST XML, or Windows Autounattend XML. Virtual disk size and format are applied by the host, so they need not appear in the installer file.
 
-![Disk layout and local key controls with the separate post-install Bash preview](docs/auto-unattend-disk.png)
+![Disk layout and local key controls with the separate post-install Bash preview](images/auto-unattend-disk.png)
 
 ### Apply, save or customize
 
@@ -361,7 +361,7 @@ An older installer could ask APT to update from a netinst CD-ROM while fetching 
 
 On a successful desktop build, check **Activity** and open the console. Debian can show its welcome tour above RTD Software Bundles. Choose **Skip** to see the dashboard. Subsequent boots return to the sign-in screen.
 
-![RTD Software Bundle Manager after automatic installation on Debian 13.8 GNOME](docs/debian-first-login.png)
+![RTD Software Bundle Manager after automatic installation on Debian 13.8 GNOME](images/debian-first-login.png)
 
 ## Install Ubuntu automatically
 
@@ -375,7 +375,7 @@ This walkthrough creates a regular Ubuntu Server guest. Use a disposable machine
 6. Choose **Create Virtual Machine** once. Review any scripts before granting trust. The live progress window shows preparation and download events. The console opens automatically when the guest starts.
 7. If you chose **Run in Background**, return to **Activity** and choose the deployment, then **Open Console**. Wait for Activity to report verification, then sign in with the guest account. A running VM alone does not mean installation has finished.
 
-![Account, SSH keys and commands for one installation](docs/account.png)
+![Account, SSH keys and commands for one installation](images/account.png)
 
 **Try Debian instead:** Choose Debian 13 and the official netinst image. Keep internet access available throughout package installation. The assistant generates Preseed rather than Ubuntu cloud-config.
 
@@ -403,7 +403,7 @@ This walkthrough creates a regular Ubuntu Server guest. Use a disposable machine
 4. Confirm the license only if authorized. The index, setup key and license choice are not saved to the profile. Protect installation media: the temporary answer contains a reversible password and any supplied product key. Activation, media-specific boot prompts and organization enrollment are not automated.
 5. For CLI deployments use `--accept-license`, `--windows-index N` and `--virtio-iso /path/to/virtio-win.iso`. To supply a setup key, use `--windows-key-stdin` and pipe it from a secret manager, not a command-line argument.
 
-![Windows media prompt with an example index and host path. Read the correct index from your own ISO; do not assume 6.](docs/windows-media.png)
+![Windows media prompt with an example index and host path. Read the correct index from your own ISO; do not assume 6.](images/windows-media.png)
 
 ### Check the first boot
 
@@ -420,7 +420,7 @@ This walkthrough creates a regular Ubuntu Server guest. Use a disposable machine
 5. Complete reboots in the console. If prompted to boot from the installer again, let the installed disk boot instead. Check that the installer is no longer mounted before reusing the machine as a template.
 6. Log in and verify the OS yourself. Install the QEMU guest agent for later managed automation and the SPICE agent for supported graphical integration.
 
-![Interactive Debian installer in the SPICE console](docs/console.png)
+![Interactive Debian installer in the SPICE console](images/console.png)
 
 **Success means something different here:** A completed launch task confirms installer startup, not a working installed OS. If a staged ISO remains on a system pool, check all disk references before removing any files.
 
@@ -463,13 +463,13 @@ This is a preliminary x64 check, not a guarantee of an upgrade. It recognizes co
 
 1. Shut down the VM or template. Select **Overview → Settings → Processors and memory**. Use **Host CPU & Features…** to see CPU flags and usable models.
 
-![A stopped Windows VM showing the host processor warning and CPU controls](docs/cpu-settings.png)
+![A stopped Windows VM showing the host processor warning and CPU controls](images/cpu-settings.png)
 
 2. Choose **CPU Model & Topology…**. **Host passthrough** is the default for a machine staying on one host. **Host model** lets libvirt choose a close match at boot. **Custom model** selects a named CPU reported usable on this host, without silently falling back to another model. **Maximum** requests the hypervisor's maximum available features, not a portable baseline.
 3. Set sockets, cores per socket and threads per core. For four vCPUs, try **1 × 4 × 1**. The product is the new allocation. Complex layouts such as NUMA, CPU pinning and hotplug require **Advanced XML**. Changing the allocation later preserves sockets and threads, so the new total must divide evenly by their product.
 4. Choose **Update Draft**, review the changes, then **Apply** and confirm. Restart and check the guest. **Cancel** or **Discard edits** abandons an unapplied draft. After applying, use **Load backup** when available to restore the previous definition.
 
-![Choosing a custom CPU model and four cores in the processor editor](docs/cpu-editor.png)
+![Choosing a custom CPU model and four cores in the processor editor](images/cpu-editor.png)
 
 For new VMs and templates, open **Resources → Advanced Hardware**. Set cores under **Resources** and CPU mode, sockets and threads under **Advanced Hardware**. For Windows 11, review warnings before creating a VM, building a template or cloning a recognized Windows 11 source. **Continue Anyway** does not bypass Windows checks.
 
@@ -481,7 +481,7 @@ For new VMs and templates, open **Resources → Advanced Hardware**. Set cores u
 2. Save and open a new creation or deployment dialog. Choose the size and read the actual numbers. Changing a preset does not resize existing guests.
 3. For a new VM you can then edit a value to use a custom allocation. Check the total processor count if you also change sockets or threads under Advanced Hardware.
 
-![Five editable CPU, memory and disk presets](docs/sizes.png)
+![Five editable CPU, memory and disk presets](images/sizes.png)
 
 ### Add devices before creating a VM
 
@@ -491,7 +491,7 @@ For new VMs and templates, open **Resources → Advanced Hardware**. Set cores u
 4. Expand **Advanced Hardware** to check disk bus, format, firmware, TPM, display and monitors. Choose QCOW2 if you need an automatic baseline. Do not enable host autostart for a template.
 5. Continue and verify the final allocation. Allow room for all additional disks, media staging and snapshots, not only the primary disk.
 
-![Resources with an M preset and an extra 32 GiB disk](docs/resources.png)
+![Resources with an M preset and an extra 32 GiB disk](images/resources.png)
 
 ## Use RTD auto-install presets
 
@@ -501,7 +501,7 @@ For new VMs and templates, open **Resources → Advanced Hardware**. Set cores u
 4. On **Account & Setup**, review the username, password reference and SSH keys. Expand localization to check the full name and Linux group. Review the rendered configuration and expected installation disk before submitting.
 5. To start over, choose **Standard installation**. Switching to interactive boot or choosing a custom answer clears the preset. Saved profiles keep the preset ID and numeric hardware settings.
 
-![Ubuntu LAMP preset and package summary](docs/new-machine.png)
+![Ubuntu LAMP preset and package summary](images/new-machine.png)
 
 ### Included recipes
 
@@ -524,7 +524,7 @@ These are package and installer recipes, not production service configurations. 
 
 A template is a reusable base guest. Prepare a **Server template** for services or a **Desktop template (VDI)** for graphical workstations. Supported Linux VDI answers request desktop packages.
 
-![Template Manager showing unattended server recipes](docs/templates.png)
+![Template Manager showing unattended server recipes](images/templates.png)
 
 1. Open **☰ → Template Manager**. Choose **Servers** or **Desktops (VDI)**. Select a row and click **Create Template**. The Installation column shows which unattended answer file will be generated from your preferences. For a build from scratch, choose **Custom Template** instead. It starts in interactive ISO mode; you can also switch to Auto install and select a custom answer file.
 2. Select a connected host. Keep the proposed name or enter a descriptive suffix. The wizard adds the OS and role, for example `Template_Debian_VDI_KDE`. The built-in installer uses hyphens instead of underscores in the guest hostname.
@@ -533,7 +533,7 @@ A template is a reusable base guest. Prepare a **Server template** for services 
 5. Confirm the role and host in **Review**. Choose **Create Template**. Keep the progress window open to follow the installer automatically. Automatic setup checks the guest agent, runs approved jobs and shuts down the template before marking it ready.
 6. Expand **Templates** in the sidebar. A folded badge indicates a template. A building template cannot be cloned. For a manual build, finish setup, verify the disk boots without the ISO, then shut down the guest yourself.
 
-![Machine page with the server template role selected](docs/new-machine.png)
+![Machine page with the server template role selected](images/new-machine.png)
 
 ### Watch the installer
 
@@ -542,13 +542,13 @@ A template is a reusable base guest. Prepare a **Server template** for services 
 3. Choose **Run in Background** to keep working without an automatic switch. This does not cancel the build. Press **F8**, select the deployment in **Activity** and choose **Open Console** to return. You can also use **Details** on the task banner.
 4. The display can disconnect during reboots. Use the event history to check whether verification has finished. An automated template normally shuts down after verification. Once it is ready, use **Deploy Template** rather than starting the template again.
 
-![Live Debian template installation events with Open Console](docs/install-progress.png)
+![Live Debian template installation events with Open Console](images/install-progress.png)
 
 ### Graphical desktop installation
 
 A VDI preset uses the desktop installation path even when you create a regular VM. Debian and Kali use the GTK installer with Preseed. Fedora and RHEL request graphical Anaconda with Kickstart. For a custom Debian ISO, check that it contains `install.amd/gtk/initrd.gz`.
 
-![Debian 13 graphical installer loading components during a Cinnamon VDI boot](docs/debian-graphical.png)
+![Debian 13 graphical installer loading components during a Cinnamon VDI boot](images/debian-graphical.png)
 
 Ubuntu GNOME and the default Ubuntu VDI from 24.04 onward use the official Desktop ISO. Other Ubuntu desktops use the Server ISO with the selected desktop packages so they do not also install GNOME. The server installer shows text on the graphical console. Manual ISO boots retain the installer menu provided by the disc.
 
@@ -567,7 +567,7 @@ Ubuntu GNOME and the default Ubuntu VDI from 24.04 onward use the official Deskt
 4. The old **Toggle Template** command was a local bookmark, not a libvirt change. Guests marked only by that bookmark now appear as ordinary machines. Create a template copy to share one with other libvirt clients. Existing RTD template metadata and legacy template names are still recognized.
 5. If virt-manager shows an old title like `RTD:vdi:fedora:ready`, shut down that template, open **Template Manager → Installed**, select it and choose **Fix Display Name**. This changes only the display title and stores the original status in libvirt metadata.
 
-![Making a separate template named Template_Lab from a stopped VM, with its own destination pool](docs/template-copy.png)
+![Making a separate template named Template_Lab from a stopped VM, with its own destination pool](images/template-copy.png)
 
 ## Deploy a template or clone
 
@@ -579,7 +579,7 @@ Ubuntu GNOME and the default Ubuntu VDI from 24.04 onward use the official Deskt
 6. If a clone shows **Setup incomplete**, Workstation blocks normal startup. Inspect the task log and disks. If personalization failed, leave the guest isolated. After checking that the worker has stopped, remove only the failed definition if appropriate, retaining its disks, and retry with a fresh name. Do not manually clear the safety marker.
 7. Open the new guest from the host list. Verify its hostname, credentials, SSH host keys and network identity before connecting it to a shared network. Expand partitions and filesystems inside the guest to use any extra disk capacity.
 
-![Deployment dialog with identity policy and size selection](docs/deployment.png)
+![Deployment dialog with identity policy and size selection](images/deployment.png)
 
 **Example:** A template with a 40 GiB disk deployed using the original M preset gets an 80 GiB virtual disk. Choosing the original XS preset instead leaves the disk at 40 GiB. Neither changes the template.
 
@@ -609,7 +609,7 @@ For a text-only server, SSH sends terminal input and output instead of screen im
 5. For a remote host, **Connect through…** uses the saved virtualization host as an SSH jump host. It must allow TCP forwarding and reach the guest. Clear this option for a directly reachable address. A user-mode virtual network may need a port forward; no forwarding rules are created for you.
 6. To replace **Open Console** on this VM's overview with **Open SSH**, select **Use SSH as the main connection for this VM**. Choose **Connect**. Workstation saves the address, username, port and choices per host and VM, never the password. To change them later, close the SSH session and choose **SSH Terminal…** again.
 
-![Guest SSH login with a detected private address, jump host and preferred SSH connection](docs/guest-ssh.png)
+![Guest SSH login with a detected private address, jump host and preferred SSH connection](images/guest-ssh.png)
 
 7. Verify the fingerprint before accepting a new key. For example, compare an ED25519 fingerprint with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` in the guest console. Jump connections identify guest keys separately so identical private addresses on different hosts do not collide. If a key changes unexpectedly, stop and check the guest identity and IP address.
 8. Use your SSH key or agent, or type the password in the terminal if the server allows it. **Ctrl+Shift+C** copies selected text and **Ctrl+Shift+V** pastes. Type `exit` to log out.
@@ -618,11 +618,11 @@ For a text-only server, SSH sends terminal input and output instead of screen im
 
 Open **☰ → Preferences → Appearance → Terminal font**. **Automatic** checks installed monospace Nerd Fonts for prompt glyphs and prefers SauceCodePro, the RTD-Setup desktop default. Compare the preview, choose another installed Nerd Font or **System monospace**, then **Save**. Open SSH and serial terminals update without reconnecting. This does not change the graphical guest display.
 
-![Appearance preferences with automatic Nerd Font detection and prompt preview](docs/terminal-font.png)
+![Appearance preferences with automatic Nerd Font detection and prompt preview](images/terminal-font.png)
 
 If no compatible font is found, install a monospace Nerd Font on the workstation, not just inside the VM. Restart Workstation after installing fonts. If only a specific symbol is missing, check that the guest prompt uses glyphs supported by your installed font version.
 
-![The same prompt in the default terminal font and SauceCodePro Nerd Font](docs/prompt-fonts.png)
+![The same prompt in the default terminal font and SauceCodePro Nerd Font](images/prompt-fonts.png)
 
 A login banner containing Bash code is a separate guest-side issue. Fedora displays files in `/etc/motd.d` as text. For an older RTD guest, copy the updated RTD-Setup helper `core/rtd-login-setup.sh` to the guest. As the affected account, run `bash rtd-login-setup.sh --user` to repair the legacy X11 startup command, then `sudo bash rtd-login-setup.sh --system` to repair the greeting. Log out and reconnect. Do not rerun full OEM setup or execute a script copied from a login banner.
 
@@ -630,7 +630,7 @@ A login banner containing Bash code is a separate guest-side issue. Fedora displ
 
 The guest stays highlighted in the sidebar. Switch between **Console** and **SSH** above the display without starting another shell. The **SSH** tab appears only while you have a terminal open. Switching to another VM does not end your session.
 
-![The selected Debian VM and its SSH tab between Console and Snapshots](docs/ssh-session.png)
+![The selected Debian VM and its SSH tab between Console and Snapshots](images/ssh-session.png)
 
 - From the console, choose **Show SSH**. From the VM overview or machine menu, choose **Return to SSH**. From another VM, use **Views → SSH · machine · host**. These return to the same terminal, including its scrollback.
 - **Reconnect** is for a session that has ended. It opens a new connection to the same destination; it cannot recover a terminated shell.
@@ -655,7 +655,7 @@ Select the connected remote **host**, not a VM, then choose **SSH Terminal** bes
 3. For remote hosts, **Use SSH tunnel** is selected by default. Workstation checks reachability from the virtualization host, then Remmina manages the SSH tunnel. The host needs Python 3 for the check and must allow TCP forwarding. Remmina must be able to authenticate to it with your SSH keys or agent. Clear the checkbox and check the port again if your workstation can reach the guest directly.
 4. If **Install RDP Support…** appears, the local client or plugin is missing. Review the packages, choose **Install** and authenticate with the system prompt. Close the package output when it finishes. Workstation rechecks availability. Installation affects this workstation, not your guest.
 
-![A reachable RDP port on a Windows guest behind an SSH virtualization host](docs/guest-rdp.png)
+![A reachable RDP port on a Windows guest behind an SSH virtualization host](images/guest-rdp.png)
 
 5. **Connect** becomes available when the port responds and the client is installed. A TCP response does not verify the protocol or credentials. Verify the SSH host key if prompted, check the guest certificate and sign in through Remmina. Workstation remembers the address, port and route for this VM, not the password.
 6. If the check fails, verify the guest is running, the service is listening and the firewall permits the selected route. Check the address again after DHCP changes. A successful remote check followed by a failed connection can indicate an SSH forwarding restriction or different SSH key configuration in Remmina.
@@ -714,7 +714,7 @@ New automatic Linux SPICE installations use Virtio video. To change an older Lin
 
 **Always**, **Only when Fullscreen** and **Never** control viewer scaling on both SPICE and VNC. Scaling changes the displayed image, not the guest resolution. To keep the VM at a fixed resolution, turn off auto resize and choose **Always**. These choices survive reconnects while the view stays open.
 
-![Console controls together below the guest display](docs/console.png)
+![Console controls together below the guest display](images/console.png)
 
 **Which terminal?** Serial Terminal reaches the guest without a network. **SSH…** below the console opens a network shell on the guest. **SSH Terminal** on the host page connects to the virtualization server.
 
@@ -749,7 +749,7 @@ These integration features require SPICE. VNC supports display and reconnect, no
 5. In the guest's display settings, enable the extra outputs, arrange their relative positions and select an extended desktop. Use compatible graphics drivers and a running SPICE agent.
 6. If a window stays blank, confirm the guest recognizes the output. Detaching the primary display only moves that display; it does not add another virtual monitor.
 
-![SPICE hardware options for a second monitor, agent channel, audio and USB slots](docs/spice-devices.png)
+![SPICE hardware options for a second monitor, agent channel, audio and USB slots](images/spice-devices.png)
 
 ## Change existing hardware
 
@@ -766,12 +766,12 @@ These integration features require SPICE. VNC supports display and reconnect, no
 
 1. Choose the host and open **Storage pools**. Check the active directory pool's path with **View XML**, then **Volumes** to avoid a name collision. Choose **New Volume…**, enter `data.qcow2` and size `20`, and choose **Create**.
 
-![Creating a 20 GiB QCOW2 volume in the images pool](docs/create-volume.png)
+![Creating a 20 GiB QCOW2 volume in the images pool](images/create-volume.png)
 
 2. Refresh **Volumes**. Record the full path on the host. If the pool directory is `/var/lib/libvirt/images`, the example path is `/var/lib/libvirt/images/data.qcow2`. Do not use a disk already writable by another VM.
 3. With the VM stopped, open **Settings → Add hardware → Existing disk**. Enter the absolute path and an unused device name such as `vdb`. This dialog adds a VirtIO QCOW2 disk. Confirm the guest has a VirtIO storage driver. Leave **Read only** off for a new writable data volume.
 
-![Attaching data.qcow2 as vdb without changing the boot disk](docs/attach-disk.png)
+![Attaching data.qcow2 as vdb without changing the boot disk](images/attach-disk.png)
 
 4. Choose **Add**. Inspect the new entry, then **Apply** and confirm the VM. Start it and run `lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS` inside Linux. Identify the new device by capacity and existing filesystems; never format a device just because its name is vdb.
 5. To detach it, unmount the data filesystem in the guest, remove any automatic mount dependency, shut down and use **Remove from definition** on the correct disk. Apply and verify that the VM boots. The volume remains in the pool.
@@ -780,7 +780,7 @@ These integration features require SPICE. VNC supports display and reconnect, no
 
 1. Shut down and open **Settings**. Select the CD/DVD entry, not the writable OS disk. Read its current source. If no drive exists, use **Add hardware → CD/DVD** and choose an unused device.
 
-![A stopped machine with the virtual DVD selected and its current ISO path visible](docs/hardware.png)
+![A stopped machine with the virtual DVD selected and its current ISO path visible](images/hardware.png)
 
 2. Choose **Change Settings…**. To eject, clear **Disk path**. To change media, enter the new ISO's absolute path on the hypervisor and keep **Read only** selected. Choose **Apply** in the device dialog.
 3. Select **Firmware and boot → Change Settings…**. If the editor offers **First boot device**, select `hd` for routine use or `cdrom` for recovery media. Per-device boot order requires **Advanced XML**. Do not change firmware type to solve a DVD boot loop.
@@ -821,7 +821,7 @@ Use a disposable guest with compatible storage. This exercise intentionally disc
 1. In the guest create a file called `before.txt` in your home folder. Save and close applications. Shut down and wait for **Stopped**. Check free space in the pool.
 2. Open **Snapshots → Take Snapshot**. Enter `before-upgrade` and confirm. Wait for **Activity** to complete, then click the circular refresh button. Check that the snapshot appears under its parent. The dot indicates the current checkpoint.
 
-![The snapshot tree with before-upgrade below baseline and the current checkpoint marked](docs/snapshots.png)
+![The snapshot tree with before-upgrade below baseline and the current checkpoint marked](images/snapshots.png)
 
 3. Start the VM, create `after.txt` beside the first file, confirm both are present and shut down again. Save anything you want to keep outside the VM before restoring.
 4. Choose **Restore Snapshot**. Select `before-upgrade` in the confirmation workflow itself. Highlighting a row in the tree does not select the operation's target. Read the name and host before confirming.
@@ -838,7 +838,7 @@ Use a disposable guest with compatible storage. This exercise intentionally disc
 4. Choose **☰ → Export Profile** to save YAML for another workstation. Move any referenced guest scripts separately and create equivalent keyring credentials on the other desktop.
 5. **Edit YAML** changes the current draft. Keep `schema_version: 1` and quote version strings such as `"24.04"`. A password reference looks like `keyring://rtd/guest`. Never include a plaintext password.
 
-![Review page with edit, profile and redacted configuration actions](docs/review.png)
+![Review page with edit, profile and redacted configuration actions](images/review.png)
 
 **What is saved?** Profiles contain resolved hardware values, not a live link to a size preset. Inline commands and custom answer contents are not exported. For reusable automation, attach a script from the guest script library.
 
@@ -865,7 +865,7 @@ Use a disposable guest with compatible storage. This exercise intentionally disc
 1. On the workstation, save a text file named `verify.sh` containing the line `test -r /etc/os-release && echo guest-ready`. This tests for an OS identification file and prints a marker; it does not install software.
 2. In a Linux auto-install draft, choose **Account & Setup → Add Script…**. Select the file. Choose **bash**, a timeout of **60** seconds and **0** retries. Choose **Apply**.
 
-![Selecting the guest interpreter, timeout and retry count](docs/guest-script.png)
+![Selecting the guest interpreter, timeout and retry count](images/guest-script.png)
 
 3. Save a profile, then review the generated job and destination. Approve only the script you wrote. After installation, check Activity for successful execution. A nonzero exit is a failure even if earlier installer stages succeeded.
 4. To try it again without recreating the VM, open the running guest and use **Run Scripts Again…** with the matching profile. Review all jobs in that profile first, not just the last one.
@@ -881,7 +881,7 @@ Use a disposable guest with compatible storage. This exercise intentionally disc
 5. If a clone or install fails, inspect the domain, storage volumes and attached CDs before retrying. Failed jobs can leave partial disks or sensitive staged answer media. Do not delete files based only on their names.
 6. Use **Activity → Export** to save the task history as JSON. Review it for private host names, paths and other details before sharing it. **Acknowledge Alerts** is not a retry or repair action.
 
-![Activity showing completed download, deployment and snapshot tasks on the same host](docs/activity.png)
+![Activity showing completed download, deployment and snapshot tasks on the same host](images/activity.png)
 
 ### Recover after closing the application
 
@@ -989,13 +989,13 @@ Open **☰ → Preferences → Appearance → Theme**. Select a theme to preview
 - **Light** and **Dark** request light or dark controls from GTK. The examples use Adwaita. If your desktop theme offers only one variant, these choices may look alike.
 - **Windows Classic (Compact)** uses a shorter blue title bar, square buttons and tighter rows without reducing the font size. It uses GTK’s built-in Adwaita and needs no additional theme package or GNOME session.
 
-![System and Light above Dark and Windows Classic (Compact), all showing the same sample inventory](docs/theme-comparison.png)
+![System and Light above Dark and Windows Classic (Compact), all showing the same sample inventory](images/theme-comparison.png)
 
 Compare the bottom of each panel. At the same window and font size, the compact layout shows two recent machines where the others show only the **Recent Machines** heading.
 
 ### Read the compact dashboard
 
-![Windows Classic overview with two hosts, resource graphs and four recent machines](docs/compact-classic.png)
+![Windows Classic overview with two hosts, resource graphs and four recent machines](images/compact-classic.png)
 
 The left pane groups favorites, hosts and templates. The graphs on the right show CPU, memory and disk use for **Local Computer** and **Lab Server**. Below them, each recent machine lists its host, assigned CPUs and memory, and power state. For example, **Build Agent** is running on **Lab Server** with 4 vCPUs and 4 GiB of memory.
 

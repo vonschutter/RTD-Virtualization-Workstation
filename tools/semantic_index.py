@@ -178,14 +178,14 @@ def words(text):
 
 def concepts():
     """Link the human-readable map to code without hard-coding line numbers."""
-    guide = ROOT / "SEMANTIC_INDEX.md"
+    guide = ROOT / "doc/SEMANTIC_INDEX.md"
     result = {}
     if guide.is_file() and guide.resolve() == guide:
         for line in guide.read_text().splitlines():
             if line.startswith("| ") and line.count("|") == 3:
                 _, topic, links, _ = line.split("|")
                 for symbol, path in re.findall(r"\[([\w.]+)\]\(([^)]+)\)", links):
-                    result.setdefault(path, {})[symbol] = topic.strip()
+                    result.setdefault(path.removeprefix("../"), {})[symbol] = topic.strip()
     return result
 
 

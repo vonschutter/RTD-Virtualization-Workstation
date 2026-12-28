@@ -23,7 +23,7 @@ from .widgets import (
 def handbook():
     """Find a checkout, staged Debian package, or Python prefix installation."""
     module = Path(__file__).resolve()
-    source = module.parents[1] / "HELP.md"
+    source = module.parents[1] / "doc/HELP.md"
     if source.is_file():
         return source
     for root in (*module.parents, Path(sys.prefix)):
@@ -66,7 +66,7 @@ class Guide(Gtk.Window):
     def __init__(self, parent):
         path = handbook()
         self.topics = chapters(path.read_text(encoding="utf-8"))
-        self.directory = path.parent / "docs"
+        self.directory = path.parent / "images"
         super().__init__(
             transient_for=parent, destroy_with_parent=True, title="RTD Workstation Help"
         )
@@ -188,7 +188,7 @@ class Guide(Gtk.Window):
         for line in body.strip().splitlines():
             if not line:
                 continue
-            image = re.fullmatch(r"!\[([^]]+)\]\(docs/([\w-]+\.png)\)", line)
+            image = re.fullmatch(r"!\[([^]]+)\]\(images/([\w-]+\.png)\)", line)
             if image:
                 self.screenshot(*image.groups())
             elif line.startswith("### "):

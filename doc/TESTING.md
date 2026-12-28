@@ -10,7 +10,7 @@ With system Python dependencies and pytest available, run `python3 -m pytest -q`
 
 Installer tests use temporary `DESTDIR` trees for current and legacy removal, standalone purge, repeat runs and preservation of unrelated files. Mock Debian and RPM tools verify package tracking and dependency refusal without removing host packages.
 
-The progress tests use substitute viewers and a pseudo-terminal to check selection order, checkboxes, percentages, per-process theme isolation, cleanup, fallback and error propagation. The illustrated sidebar was rendered with Zenity 3.44 and 4.2 on an isolated X display. The [Zenity screenshot](docs/installer-zenity.png) shows the native GTK 4 viewer with simulated phase updates. A real terminal gauge was also exercised without installing packages.
+The progress tests use substitute viewers and a pseudo-terminal to check selection order, checkboxes, percentages, per-process theme isolation, cleanup, fallback and error propagation. The illustrated sidebar was rendered with Zenity 3.44 and 4.2 on an isolated X display. The [Zenity screenshot](images/installer-zenity.png) shows the native GTK 4 viewer with simulated phase updates. A real terminal gauge was also exercised without installing packages.
 
 ## Auto Unattend Editor and Debian netinst
 
@@ -40,7 +40,7 @@ Help topics and in-guide links come from the same Markdown handbook. Tests resol
 
 ## Compact appearance
 
-The GTK appearance tests preview and cancel the classic theme, save it, reopen with the saved choice, check new and existing machine pages and restore the desktop theme. The [compact screenshot](docs/compact-classic.png) and [theme comparison](docs/theme-comparison.png) use a simulated inventory and counters. Each comparison panel shows the top 1024 × 555 pixels of a native GTK dashboard using the same sample data and font. System shows Yaru; Light and Dark use Adwaita. On this workstation the sample header went from 47 to 34 pixels and inventory rows from 34 to 24 pixels with the desktop font unchanged. Exact sizes depend on the GTK font and display settings.
+The GTK appearance tests preview and cancel the classic theme, save it, reopen with the saved choice, check new and existing machine pages and restore the desktop theme. The [compact screenshot](images/compact-classic.png) and [theme comparison](images/theme-comparison.png) use a simulated inventory and counters. Each comparison panel shows the top 1024 × 555 pixels of a native GTK dashboard using the same sample data and font. System shows Yaru; Light and Dark use Adwaita. On this workstation the sample header went from 47 to 34 pixels and inventory rows from 34 to 24 pixels with the desktop font unchanged. Exact sizes depend on the GTK font and display settings.
 
 ## Review regression checks
 
@@ -52,7 +52,7 @@ Installer tests save a standalone script, then advance a local mirror. Both stre
 - With a private session daemon, diskless KVM guests and the native GLib event integration, tested the initial connection plus nine rapid reconnects per protocol (SPICE and VNC). Both reached display readiness every time. The event subscriber observed guest shutdown; the private host had no running domains afterward. Do not iterate the default GLib context on a separate libvirt thread.
 - An isolated session worker performed a real detached clone from a stopped disposable QCOW2 source, resized the copy and cleared its pending marker. Tested staged-volume cleanup against the private daemon with the system endpoint substituted: the stopped guest’s CD was ejected, the copy deleted and the original preserved. No production system pool was changed.
 - A synthetic 200-task GTK callback benchmark previously took 14.18 ms median with 900-line histories and Activity hidden. Using last-event summaries, the hidden callback measured 0.045 ms and an unchanged visible list 0.163 ms after warm-up on this workstation. These are callback timings, not end-to-end latency or older-hardware results.
-- [Hardening tests](tests/test_hardening.py) cover credential permissions, UUID mismatches, database migration, partial journals, unchanged writes, slow hosts, abandoned jobs, per-VM invalidation, clone isolation and refusal to delete media still in use. The full physical host matrix, multi-hour soak and fresh unattended installations are separate qualification work.
+- [Hardening tests](../tests/test_hardening.py) cover credential permissions, UUID mismatches, database migration, partial journals, unchanged writes, slow hosts, abandoned jobs, per-VM invalidation, clone isolation and refusal to delete media still in use. The full physical host matrix, multi-hour soak and fresh unattended installations are separate qualification work.
 
 ## SSH console compatibility
 
@@ -80,7 +80,7 @@ Real boots caught questions that syntax checks missed: Debian keyboard selection
 
 ## Graphical VDI startup
 
-Booted the cached Debian 13 netinst kernel and GTK initrd with generated Cinnamon Preseed and the deployment kernel arguments in a disposable KVM guest. Verified [graphical installer progress](docs/debian-graphical.png) without a disk or network; this is a boot check, not a full Cinnamon installation. Checked Ubuntu Desktop 24.04 selection against the signed release catalog. Automated tests cover regular desktop VMs, templates, serial server defaults, graphical Kickstart and ISO cache separation.
+Booted the cached Debian 13 netinst kernel and GTK initrd with generated Cinnamon Preseed and the deployment kernel arguments in a disposable KVM guest. Verified [graphical installer progress](images/debian-graphical.png) without a disk or network; this is a boot check, not a full Cinnamon installation. Checked Ubuntu Desktop 24.04 selection against the signed release catalog. Automated tests cover regular desktop VMs, templates, serial server defaults, graphical Kickstart and ISO cache separation.
 
 ## 0.3.0 console verification
 
@@ -93,7 +93,7 @@ Booted the cached Debian 13 netinst kernel and GTK initrd with generated Cinnamo
 
 The isolated GTK tests cover duplicate machine names on separate hosts, tab and sidebar targeting, replacement UUIDs, offline hosts, hardware editing, autostart control binding, setup defaults, field errors, draft retention and double submission. A simulated interrupted launch verifies task reconciliation without resubmitting. The Bash launcher test validates a relative profile from an unrelated working directory.
 
-[Overview](docs/desktop.png), [machine](docs/machine.png) and [setup](docs/new-machine.png) use a synthetic inventory, not live guests. The display smoke harness exercised a 1024 × 560 window and 710 × 520 assistant with Adwaita light, dark and HighContrast (125% text). This is not a usability study. Orca announcements, guest input capture and live SPICE/VNC detach/reconnect on the redesigned shell remain manual checks.
+[Overview](images/desktop.png), [machine](images/machine.png) and [setup](images/new-machine.png) use a synthetic inventory, not live guests. The display smoke harness exercised a 1024 × 560 window and 710 × 520 assistant with Adwaita light, dark and HighContrast (125% text). This is not a usability study. Orca announcements, guest input capture and live SPICE/VNC detach/reconnect on the redesigned shell remain manual checks.
 
 ## 0.1.0 real integration record · 2026-12-17
 
@@ -101,15 +101,15 @@ Ubuntu 26.04, Python 3.14, libvirt 12, virt-install 5.1, KVM. Fresh HOME and XDG
 
 - Installed Ubuntu Server with no installer input. The first run exposed a reserved username; the default and validator were corrected. Verified QGA OS information, installer marker and cloud-init boot completion. Opened an actual embedded VNC console. Exercised pause, resume, graceful shutdown, snapshot, restore, deletion and a new managed volume. Defined an isolated network without activating a host bridge.
 - Repeated deployment with signed catalog resolution and cached ISO, guest Bash check and internal baseline. Verified the script's output file. Tested SSH scripts-only rerun and event retrieval.
-- Submitted Ubuntu through the GTK wizard to the loopback SSH session. The harness supplied a random disposable password at the keyring lookup boundary and accepted review dialogs. Closed the client during installation. Reconnected over SSH, viewed the live SPICE installer and later the installed login screen, confirmed script exit 0, output file and baseline snapshot. See [console capture](docs/remote-console.png) and [dashboard](docs/overview.png). A deliberately missing ISO tested failure reporting.
+- Submitted Ubuntu through the GTK wizard to the loopback SSH session. The harness supplied a random disposable password at the keyring lookup boundary and accepted review dialogs. Closed the client during installation. Reconnected over SSH, viewed the live SPICE installer and later the installed login screen, confirmed script exit 0, output file and baseline snapshot. See [console capture](images/remote-console.png) and [dashboard](images/overview.png). A deliberately missing ISO tested failure reporting.
 - Full clone of a stopped guest: separate QCOW2 path, UUID and MAC. Applied XML changes. Ran isolated guest-agent customization via SSH. Rebooted clone and source; compared hostnames, machine IDs and SSH public host key digests. All three differed.
 - Debian 13 netinst: validated signed manifest and cached digest, injected Preseed, waited for reboot and QGA, then confirmed Debian 13, installer marker, configured account and active SSH service.
 
 ## SSH terminal checks
 
-GTK tests cover guest and host selection, address suggestions, manual overrides, saved primary actions, stale dialogs, disconnect, child exit and reconnect. Switching among the VM console, SSH and other machines reuses the original terminal. A separate local PTY check retained keyboard focus, output and input across three round trips. The [SSH session screenshot](docs/ssh-session.png) uses sample inventory and simulated shell output. Transport tests cover IPv6, jump ports, host key separation and unavailable address sources. A separate local check opened an embedded VTE session directly and through an OpenSSH jump on two loopback ports with disposable keys and a restricted test server. Both returned the expected output and confirmed a remote TTY.
+GTK tests cover guest and host selection, address suggestions, manual overrides, saved primary actions, stale dialogs, disconnect, child exit and reconnect. Switching among the VM console, SSH and other machines reuses the original terminal. A separate local PTY check retained keyboard focus, output and input across three round trips. The [SSH session screenshot](images/ssh-session.png) uses sample inventory and simulated shell output. Transport tests cover IPv6, jump ports, host key separation and unavailable address sources. A separate local check opened an embedded VTE session directly and through an OpenSSH jump on two loopback ports with disposable keys and a restricted test server. Both returned the expected output and confirmed a remote TTY.
 
-Verified client-side VTE font selection with installed SauceCodePro Nerd Font and the original monospace fallback. The [comparison](docs/prompt-fonts.png) feeds both terminals the same sample ANSI prompt. Tests simulate missing glyphs, check fallback and font size, and confirm preference save, cancel and cleanup without opening a network connection.
+Verified client-side VTE font selection with installed SauceCodePro Nerd Font and the original monospace fallback. The [comparison](images/prompt-fonts.png) feeds both terminals the same sample ANSI prompt. Tests simulate missing glyphs, check fallback and font size, and confirm preference save, cancel and cleanup without opening a network connection.
 
 ## Guest address discovery
 
@@ -120,11 +120,11 @@ Tested a running Windows VM with a bridged NIC, no configured agent and no host 
 ## Remote Desktop checks
 
 - Used isolated X displays and a disposable, loopback-only FreeRDP server. The installed Remmina client opened the generated profile, showed the certificate and authenticated with a temporary account. Verified the test desktop both directly and through a private SSH server restricted to forwarding the test port. This does not qualify every Windows or Linux guest.
-- Checked a closed port, a responding listener, SSH failures and timeouts, profile permissions and cleanup, stale callbacks, changes to the address or route and installation consent. Package tests use simulated APT, DNF and Zypper commands. No host packages were changed. The [RDP dialog](docs/guest-rdp.png) uses sample inventory and a simulated successful check.
+- Checked a closed port, a responding listener, SSH failures and timeouts, profile permissions and cleanup, stale callbacks, changes to the address or route and installation consent. Package tests use simulated APT, DNF and Zypper commands. No host packages were changed. The [RDP dialog](images/guest-rdp.png) uses sample inventory and a simulated successful check.
 
 ## Processor checks
 
-- [Processor tests](tests/test_processors.py) cover constrained CPU models, topology, Windows warnings, migration comparisons and CLI reports. [GTK tests](tests/test_desktop.py) exercise draft edits, changing hosts, and cancelling Windows template creation or deployment before submission.
+- [Processor tests](../tests/test_processors.py) cover constrained CPU models, topology, Windows warnings, migration comparisons and CLI reports. [GTK tests](../tests/test_desktop.py) exercise draft edits, changing hosts, and cancelling Windows template creation or deployment before submission.
 - In an isolated libvirt session, started a diskless Q35 KVM guest with host passthrough, host model, custom EPYC-Rome and maximum. Verified four vCPUs (1 socket × 2 cores × 2 threads) in live XML, expanded the custom model and compared it on the same host. Destroyed each transient guest and confirmed empty inventory.
 - Compared a running Windows 11 VM on an Intel Haswell host with an AMD Ryzen host using read-only queries. Confirmed the old-family warning and cross-vendor migration warning. This did not test a Windows upgrade or move the VM.
 
@@ -136,7 +136,7 @@ Do not extrapolate loopback SSH to a separate production server. System-daemon i
 
 - 73 tests passed. Automated coverage includes native answer generation, XML and JSON parsing, auxiliary CD creation, one-off overrides, manual boot without keyring access, cache integrity, hardware arguments, template grouping, size selection and clone disk guards.
 - In an isolated KVM session, started an interactive server template with two disks and RNG, stopped it and ran virt-clone. The clone had 4 vCPUs, 6128 MiB RAM and a 10 GiB primary disk, with no template marker. The source retained 2 vCPUs, 4096 MiB RAM and an 8 GiB primary disk. This checks boot, not OS installation.
-- Repeated SPICE and VNC detach, reattach and forced reconnect checks locally and over pinned loopback SSH. The [console capture](docs/console.png) shows an actual Debian installer boot menu over SPICE. The [overview](docs/desktop.png), [assistant](docs/new-machine.png) and [preferences](docs/preferences.png) use isolated sample data. Earlier captures are historical.
+- Repeated SPICE and VNC detach, reattach and forced reconnect checks locally and over pinned loopback SSH. The [console capture](images/console.png) shows an actual Debian installer boot menu over SPICE. The [overview](images/desktop.png), [assistant](images/new-machine.png) and [preferences](images/preferences.png) use isolated sample data. Earlier captures are historical.
 - Full RHEL, SLES and Windows installations and physical host upgrades remain unverified. For each new medium, check the selected disk, installed locale, key access, agent, post-install exit status, template shutdown and clone identity before qualifying it.
 
 ## RTD preset and account coverage

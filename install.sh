@@ -110,10 +110,13 @@ refresh_menu() {
 # Pre-receipt installations shipped these files. Avoid deleting unrelated
 # files merely because they share the application's installation directory.
 legacy_files() {
+    # Also recognize the previous layout, so older installations can be removed.
+    local -a guides=({ARCHITECTURE,CONFIGURATION_SCHEMA,GNOME_UX_PLAN,HELP,IMPLEMENTATION_PLAN,README,REQUIREMENTS,RTD_INTEGRATION,SEMANTIC_INDEX,SUPPORTED_OPERATING_SYSTEMS,TESTING}.md)
+    local -a screenshots=({account,activity,add-host,attach-disk,auto-unattend,auto-unattend-disk,compact-classic,console,cpu-editor,cpu-settings,create-network,create-volume,credentials,debian-first-login,debian-graphical,deployment,desktop,edit-connection,guest-bundles,guest-plus,guest-rdp,guest-script,guest-ssh,hardware,help,host-status,install-progress,installer-zenity,local-host,machine,media,network-adapter,networks,new-machine,overview,pools,preferences,prompt-fonts,remote-console,resources,review,sizes,snapshots,spice-devices,ssh-session,template-copy,templates,terminal-font,theme-comparison,windows-media}.png)
     printf '%s\n' .gitignore install.sh rtd-workstation pyproject.toml profile.schema.json rtd-vw.desktop \
-        {AGENTS,ARCHITECTURE,CONFIGURATION_SCHEMA,GNOME_UX_PLAN,HELP,IMPLEMENTATION_PLAN,README,REQUIREMENTS,RTD_INTEGRATION,SEMANTIC_INDEX,SUPPORTED_OPERATING_SYSTEMS,TESTING}.md \
-        packaging/{build-deb.sh,installer.css,installer.svg,prerequisites.sh,progress.sh,ubuntu-cd.asc} tools/{index,semantic_index}.py image/README/1797540654759.png \
-        docs/{account,activity,add-host,attach-disk,auto-unattend,auto-unattend-disk,compact-classic,console,cpu-editor,cpu-settings,create-network,create-volume,credentials,debian-first-login,debian-graphical,deployment,desktop,edit-connection,guest-bundles,guest-plus,guest-rdp,guest-script,guest-ssh,hardware,help,host-status,install-progress,installer-zenity,local-host,machine,media,network-adapter,networks,new-machine,overview,pools,preferences,prompt-fonts,remote-console,resources,review,sizes,snapshots,spice-devices,ssh-session,template-copy,templates,terminal-font,theme-comparison,windows-media}.png \
+        AGENTS.md "${guides[@]}" "${guides[@]/#/doc/}" \
+        packaging/{build-deb.sh,installer.css,installer.svg,prerequisites.sh,progress.sh,ubuntu-cd.asc} tools/{index,semantic_index}.py \
+        image/README/1797540654759.png doc/images/{1797540654759.png,installer.svg} "${screenshots[@]/#/docs/}" "${screenshots[@]/#/doc/images/}" \
         examples/{debian-lab,interactive,server-template,ubuntu-dev}.yaml tests/test_{console,core,desktop,guest_setup,hardening,index,install,presets,processors,rdp,unattended}.py \
         rtd_vw/{__init__,__main__,answers,background,cli,cloning,console,defaults,desktop,guest_address,guest_display,guest_setup,hardware,help_viewer,icons,inventory,legacy,media,metrics,navigation,presets,processors,profile,providers,rdp,resources,rtd,services,ssh_terminal,store,target,templates,terminal_fonts,transport,unattend,widgets,wizard,workspace}.py \
         rtd_vw/ssh-strict rtd_vw/workstation.css rtd_vw/classic.css
@@ -139,14 +142,14 @@ remove_workstation() {
         else
             echo "No recognized installation in $app; preserving its contents."
         fi
-        for dir in rtd_vw tests tools packaging docs image image/README examples; do
+        for dir in rtd_vw tests tools packaging doc doc/images docs image image/README examples; do
             if [[ -L $app/$dir ]]; then
                 echo "Refusing removal through symlink: $app/$dir" >&2
                 return 1
             fi
         done
         for file in "${files[@]}"; do
-            if [[ ! $file =~ ^((rtd_vw|tests|tools|packaging|docs|image/README|examples)/)?[^/]+$ || $file == . || $file == .. ]]; then
+            if [[ ! $file =~ ^((rtd_vw|tests|tools|packaging|doc|doc/images|docs|image/README|examples)/)?[^/]+$ || $file == . || $file == .. ]]; then
                 echo "Unsafe installation path: $file" >&2
                 return 1
             fi
@@ -172,7 +175,7 @@ remove_workstation() {
             elif [[ -f $app/.rtd-files ]]; then
                 unlink "$app/.rtd-files"
             fi
-            for dir in rtd_vw/__pycache__ tools/__pycache__ tests/__pycache__ rtd_vw packaging docs image/README image examples tests tools .; do
+            for dir in rtd_vw/__pycache__ tools/__pycache__ tests/__pycache__ rtd_vw packaging doc/images doc docs image/README image examples tests tools .; do
                 if [[ -d $app/$dir && ! -L $app/$dir ]]; then
                     rmdir --ignore-fail-on-non-empty -- "$app/${dir%.}"
                 fi
@@ -361,8 +364,8 @@ bootstrap() {
     if [[ ! -e $app/.rtd-files && -f $app/rtd-workstation && -f $app/rtd_vw/__main__.py ]]; then
         legacy_files > "$app/.rtd-files"
     fi
-    for file in .gitignore ./*.md pyproject.toml profile.schema.json rtd-vw.desktop packaging/{ubuntu-cd.asc,installer.css,installer.svg} \
-        rtd_vw/*.py rtd_vw/*.css docs/*.png image/README/*.png examples/*.yaml tests/*.py; do
+    for file in .gitignore ./*.md doc/*.md pyproject.toml profile.schema.json rtd-vw.desktop packaging/{ubuntu-cd.asc,installer.css} \
+        rtd_vw/*.py rtd_vw/*.css doc/images/*.png doc/images/installer.svg examples/*.yaml tests/*.py; do
         install -D -m 644 -- "$file" "$app/$file"
         printf '%s\n' "${file#./}" >> "$app/.rtd-files"
     done
