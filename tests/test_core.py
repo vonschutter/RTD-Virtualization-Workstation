@@ -1,5 +1,6 @@
 """Exercise plans and service boundaries without modifying real guests."""
 
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -348,7 +349,13 @@ def test_native_answers(dist, version, filename, tmp_path, monkeypatch):
     if filename.endswith(".xml"):
         ET.fromstring(doc)
     if filename == "agama.json":
-        assert json.loads(doc)["user"]["sshPublicKeys"] == p.ssh_keys
+        data = json.loads(doc)
+        assert "sshPublicKeys" not in data["user"] and "root" not in data
+        assert data["localization"]["timezone"] == "UTC"
+        (keys,) = data["scripts"]["post"]
+        assert keys["chroot"] and keys["name"] == "rtd-user-keys"
+        assert "/home/alice" in keys["content"]
+        assert base64.b64encode(b"ssh-ed25519 AAAA test\n").decode() in keys["content"]
     if filename == "user-data":
         assert (
             yaml.safe_load(doc)["autoinstall"]["ssh"]["authorized-keys"] == p.ssh_keys

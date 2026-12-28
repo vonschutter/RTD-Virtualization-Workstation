@@ -1280,6 +1280,8 @@ class Window(Navigation, Gtk.Window):
         if op == "serial":
             self.open_vm(h, uid)
             return self.tabs[pair].open_serial()
+        if op == "iso":
+            return media.Manager(self, guest=pair)
         if op == "automate":
             return self.profiles(pair)
 

@@ -325,6 +325,8 @@ except Exception as exc:
     if operation not in {
         "media_inventory",
         "media_digest",
+        "live_media",
+        "change_media",
         "home_pool",
         "staged_media",
     }:

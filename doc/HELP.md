@@ -12,7 +12,7 @@ Use this guide alongside the workstation. Open **☰ → Help** or press **F1** 
 - [Edit unattended answers](#auto-unattend-editor) · [Install Linux automatically](#install-ubuntu-automatically) · [Install Windows 11](#install-windows-11) · [Boot an ISO manually](#boot-an-iso-manually)
 - [Create a template](#create-a-template) · [Deploy or clone](#deploy-a-template-or-clone) · [Check a clone](#verify-a-new-clone)
 - [Graphical console](#use-the-console-and-serial-port) · [SSH](#open-an-ssh-terminal) · [RDP](#connect-with-remote-desktop-rdp) · [USB and clipboard](#share-clipboard-usb-and-sound)
-- [Change hardware](#change-existing-hardware) · [Attach a disk](#attach-a-data-disk) · [Eject a DVD](#change-a-dvd-or-boot-order)
+- [Change hardware](#change-existing-hardware) · [Attach a disk](#attach-a-data-disk) · [Attach or eject an ISO](#attach-an-iso-to-a-running-machine) · [Change boot order](#change-a-dvd-or-boot-order)
 - [Roll back a change](#practise-a-snapshot-rollback) · [Back up a VM](#back-up-a-vm-before-making-changes) · [Recover a failed job](#track-tasks-and-recover-failures) · [Troubleshoot](#troubleshoot-common-problems)
 - [Reuse a profile](#save-and-reuse-profiles) · [Run a guest script](#run-guest-setup-scripts) · [Use the CLI](#run-a-deployment-from-the-terminal)
 
@@ -59,7 +59,7 @@ Choose the home button or press **Ctrl+Home** in this window to return to this l
 
 Use **Main Menu → Create macOS VM…** on the local system connection. Install RTD Core Admin Tools first. The launcher opens the existing GTK assistant as the desktop user and refreshes the inventory when it closes. It cannot target a remote or session libvirt connection. Defining a VM does not complete macOS Recovery.
 
-New Linux presets in the wizard select **Guest admin tools → RTD · match preset**. Review the chosen profile before launching. This downloads a checksum-verified RTD installer from GitHub and runs it as root in the guest. Choose **No RTD suite** to skip it. Existing profiles default to off. Minecraft presets retain their manager-only install when the suite is off. Custom answers, manual boot and Windows do not run the Linux installer.
+New Linux presets in the wizard select **Guest admin tools → RTD · match preset**. Review the chosen profile before launching. The guest downloads RTD Setup from the current GitHub `main` branch, checks the installer against the fetched Git content and runs it as root. Choose **No RTD suite** to skip it. Existing profiles default to off. Minecraft presets retain their manager-only install when the suite is off. Custom answers, manual boot and Windows do not run the Linux installer.
 
 On an automatic Linux desktop build with **Desktop** or **VDI** tools, Workstation signs in the configured account **once**, sets the RTD wallpaper and opens **RTD Software Bundles** as guest administrator without a password prompt. Anyone with console access can install software during that first session. Choose **Core only** or **No RTD suite** if that is inappropriate. Text servers never get automatic console login. Templates defer the interactive step until each clone starts normally.
 
@@ -67,11 +67,11 @@ On an automatic Linux desktop build with **Desktop** or **VDI** tools, Workstati
 
 1. In **New Virtual Machine** or **Create Template**, select a Linux desktop preset (or Ubuntu Graphical Server) and **Guest admin tools → RTD · match preset**. Review the username and first-login notice. The guest needs network access to the package repositories and GitHub.
 2. Follow **Activity → Open Console**. For a template, wait for the verified template to stop, then deploy it and start the clone. The isolated identity-reset boot does not count as a desktop login.
-3. Wait for **RTD Software Bundles** to open automatically. The guest checks its network and packages first. Choose **Install Bundles** (or **Add Bundles to this computer** in the Zenity version), select the software you want and confirm. Stay signed in while packages install. Closing the chooser skips bundle installation. Workstation checks desktop startup; it does not wait for your package choices.
+3. Wait for **RTD Software Bundles** to open automatically. The guest checks its network and packages first. Choose **Add software**, select applications or whole bundles, then **Review changes** and confirm. Older versions use **Install Bundles** or **Add Bundles to this computer**. Stay signed in while packages install. Closing the chooser skips bundle installation. Workstation checks desktop startup; it does not wait for your package choices.
 
 ![The Software Bundle Manager on Ubuntu with Install Bundles at the bottom left](images/guest-bundles.png)
 
-4. To change the appearance, search the guest’s application overview for **RTD Plus! Theme Manager** or **plus-themes**, or open the **RTD** menu. Launch it as the desktop user, not with sudo. In GNOME choose **Plus! Themes**, select a theme and check which parts to apply. On Plasma the manager offers the KDE themes and opens System Settings.
+4. To change the appearance, search the guest’s application overview for **RTD Theme Studio**, **plus-themes** or the older **RTD Plus! Theme Manager**, or open the **RTD** menu. Launch it as the desktop user, not with sudo. In GNOME choose **Plus! Themes**, select a theme and check which parts to apply. On Plasma the manager offers the KDE themes and opens System Settings.
 
 **If a theme needs additional software:** Desktop builds prepare the GTK bindings and an archive reader inside the guest. If Theme Manager offers to install a missing package, review its name and approve the installation to continue. Shell and layout extensions may require signing out and back in. With an older manager that only reports a missing reader, repair RTD Setup inside the guest, then retry **Apply selected parts**. Do not run Theme Manager itself with sudo.
 
@@ -79,7 +79,21 @@ On an automatic Linux desktop build with **Desktop** or **VDI** tools, Workstati
 
 5. Sign out or reboot. The normal sign-in screen returns; subsequent logins leave your wallpaper and bundle selections alone. To revisit bundle choices, open **RTD Software Bundles**. That is a normal launch and requires guest administrator authorization.
 
-**Troubleshooting:** If the tools appeared but the desktop did not start, sign in and run `journalctl -b -u rtd-first-login.service -u rtd-first-bundles.service` in the guest. For wallpaper errors, check `journalctl --user -b`. Workstation reports a failed handoff rather than treating downloaded files as proof of desktop startup. On a previously installed desktop with the RTD suite, you can run `rtd-oem-bundle-manager` and `/opt/rtd/themes/plus-themes.sh --manager` as the guest user without rebuilding. Updating Workstation does not change existing guest accounts or turn on automatic login in existing machines.
+**Troubleshooting:** If the tools appeared but the desktop did not start, sign in and run `journalctl -b -u rtd-first-login.service -u rtd-first-bundles.service` in the guest. For wallpaper errors, check `journalctl --user -b`. Workstation reports a failed handoff rather than treating downloaded files as proof of desktop startup. On a previously installed desktop with the RTD suite, you can run `rtd-oem-bundle-manager` and `rtd-theme-studio` (older installations: `/opt/rtd/themes/plus-themes.sh --manager`) as the guest user without rebuilding. Updating Workstation does not change existing guest accounts or turn on automatic login in existing machines.
+
+### Repair an existing SUSE VM
+
+If Tumbleweed or Leap reached the desktop but RTD tools are missing, you do not have to reinstall the OS. Use this only on your own VM, not a template or the virtualization host.
+
+1. In the **guest**, check `cat /etc/rtd-bootstrap-status`. If it shows a failed step, read `sudo journalctl -b -u rtd-bootstrap.service`. Restore repository or network access and reboot to retry. If it says `complete`, use the first-login troubleshooting steps above instead.
+2. If the file does **not** exist and RTD setup never ran, take a snapshot. On the workstation open **☰ → Auto Unattend Editor**. Choose the guest's SUSE release, matching desktop preset, **RTD · match preset** and the existing username (check with `id -un` in the guest).
+3. In **Preview** choose **repair-rtd.sh → Save Repair Script…**. Save it as `repair-rtd.sh`. Transfer just this script to the guest. If you have a repair ISO, [attach it to the running VM](#attach-an-iso-to-a-running-machine) instead and open the disc in the guest. The script contains no password, disk setup or custom post-install commands.
+4. Sign in as the intended guest user, open a terminal in the folder containing the script and run `sudo bash ./repair-rtd.sh`. It schedules setup without changing partitions or restarting the machine.
+5. Save your work and reboot the guest with network access. A desktop preset signs in **once** and opens the privileged bundle picker. Keep the console private. The next boot should return to normal sign-in.
+
+![Tumbleweed GNOME after repair, showing RTD Software Bundles next to the openSUSE welcome window](images/guest-tumbleweed.png)
+
+GNOME can open its overview on first login. Select **Software Bundles** on the left of the openSUSE welcome window to continue.
 
 ### Repair a tools-only Ubuntu desktop
 
@@ -383,7 +397,7 @@ This walkthrough creates a regular Ubuntu Server guest. Use a disposable machine
 
 - Use an installer image, not a live desktop image, for Fedora and Kali. Fedora uses the Server DVD and its matching Everything repository for desktop and SPICE packages. Kali uses the full installer and its rolling archive. Zorin Core needs the Ubiquity installer.
 - Keep DHCP, DNS and internet access available for package installation. Tumbleweed uses the OSS repository for packages missing from the DVD. An unreachable mirror or an unavailable package can still fail the installation.
-- Leave the DVD attached through both AutoYaST stages. Workstation checks for the installed account and a completion marker before ejecting it. On Tumbleweed, the guest agent may disable command execution: built-in installation verification does not need it, but optional post-install commands and scripts do.
+- Allow Workstation to manage the SUSE DVD. With RTD tools selected, AutoYaST and Agama stage setup on disk. The first boot downloads the tools before the desktop appears; follow **Activity** for progress. AutoYaST without RTD tools still needs the DVD for stage two. Tumbleweed can disable guest-agent command execution: built-in RTD setup and verification do not need it, but separate post-install commands and scripts do.
 - For RHEL, SLES or Windows, use licensed installation media. The built-in workflow asks you to confirm the guest OS license once per deployment, **before** it starts. Cancel if you have not reviewed or accepted the applicable terms. Use the full SLES 15 offline image; register the installed system separately. For RHEL use a full installation DVD.
 - Custom answers replace these defaults and must handle installation, licenses, and guest-agent setup themselves. Watch **Activity** until verification succeeds.
 
@@ -776,7 +790,22 @@ These integration features require SPICE. VNC supports display and reconnect, no
 4. Choose **Add**. Inspect the new entry, then **Apply** and confirm the VM. Start it and run `lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS` inside Linux. Identify the new device by capacity and existing filesystems; never format a device just because its name is vdb.
 5. To detach it, unmount the data filesystem in the guest, remove any automatic mount dependency, shut down and use **Remove from definition** on the correct disk. Apply and verify that the VM boots. The volume remains in the pool.
 
+## Attach an ISO to a running machine
+
+1. Select the running or paused VM. Open **⋮ Machine Actions → Attach ISO…**, right-click the VM and choose **Attach ISO…**, or use **☰ → Attach ISO…**. Check the VM name in the title and the host shown in the dialog.
+2. Keep the selected empty CD/DVD drive or choose another. If no drive is free, **New temporary CD/DVD drive** adds a read-only USB or SCSI drive where the virtual hardware permits it. There is no need to shut down or install a guest agent.
+3. Select an ISO already on the host. For a local machine, **Browse…** selects a file on this computer. For an SSH host, **Upload ISO…** copies a local file into that host's ISO store, verifies it and selects it.
+4. Choose **Attach ISO**. Resume a paused VM. Open the disc in the guest's file manager; Linux users can also run `lsblk -o NAME,TYPE,LABEL,MOUNTPOINTS` to identify the optical device. Inserting a disc does not boot the VM from it.
+
+![Attach ISO dialog showing an empty CD/DVD drive and the openSUSE repair disc selected](images/attach-iso.png)
+
+5. To change or remove the disc, first finish reading it and unmount it inside the guest. Reopen **Attach ISO…** and select the occupied drive. Choose **Eject**, or select another image and choose **Replace ISO**. Workstation asks before removing the current disc and never forces a locked tray.
+
+This changes only the running VM. A full shutdown and start restores the saved drives and media. On system connections, Workstation may stage a private copy in a libvirt pool so QEMU can read it. Ejecting or replacing the disc removes an unused staging copy, not the original or uploaded ISO. If you shut down first, see [Clean up installation copies](#choose-or-download-an-iso).
+
 ## Change a DVD or boot order
+
+Use these steps for a permanent change or if the virtual hardware cannot add a drive while running. To insert a disc temporarily, use [Attach ISO](#attach-an-iso-to-a-running-machine) instead.
 
 1. Shut down and open **Settings**. Select the CD/DVD entry, not the writable OS disk. Read its current source. If no drive exists, use **Add hardware → CD/DVD** and choose an unused device.
 

@@ -222,9 +222,9 @@ def test_yast_does_not_skip_jobs_when_agent_disables_exec(monkeypatch):
 def test_guest_tools_before_template_verification(
     dist, version, preset, expected, tmp_path, monkeypatch
 ):
-    from unittest.mock import Mock
     import base64
     import subprocess
+    from unittest.mock import Mock
 
     monkeypatch.setattr(providers, "password", lambda _: "example")
     p = guest(dist, version, preset=preset, rtd_tools="auto")
@@ -232,15 +232,21 @@ def test_guest_tools_before_template_verification(
     assert plan["tools_profile"] == expected
     command = providers.tools_install(p)
     subprocess.run(["bash", "-n"], input=command, text=True, check=True)
-    artifact = plan.get("tools_install") or plan.get("answer") or plan.get("seed")
+    artifact = plan.get("answer") or plan.get("seed")
     if dist == "ubuntu":
         import yaml
 
         commands = yaml.safe_load(artifact)["autoinstall"]["late-commands"]
-        artifact = next(item[-1] for item in commands if isinstance(item, list) and "rtd-me.sh.cmd" in item[-1])
+        artifact = next(
+            item[-1]
+            for item in commands
+            if isinstance(item, list) and "rtd-me.sh.cmd" in item[-1]
+        )
         assert artifact == command
     assert "--profile " + expected in artifact
-    assert ("--handoff oem" if expected == "headless" else "guest_setup.py stage") in artifact
+    assert (
+        "--handoff oem" if expected == "headless" else "guest_setup.py stage"
+    ) in artifact
     assert "sha256sum" in artifact
     monkeypatch.setattr(target, "execute", lambda *_args: 0)
     monkeypatch.setattr(
@@ -318,3 +324,181 @@ def test_install_disk_layout(system, version, layout, expected):
 def test_installer_rejects_unsupported_layout():
     with pytest.raises(ValueError, match="disk layout"):
         guest("windows", "11", disk_layout="lvm")
+
+
+@pytest.mark.parametrize(
+    "dist,release,preset",
+    [
+        ("opensuse", "tumbleweed", "opensuse-gnome"),
+        ("opensuse", "tumbleweed", "opensuse-kde"),
+        ("opensuse", "15.6", ""),
+        ("sles", "15.6", ""),
+        ("opensuse", "16.0", "opensuse-gnome"),
+        ("opensuse", "16.1", "opensuse-kde"),
+    ],
+)
+@pytest.mark.parametrize("role", ["none", "vdi"])
+def test_suse_tools_run_after_boot_not_during_install(
+    dist, release, preset, role, tmp_path, monkeypatch
+):
+    import json
+    import subprocess
+
+    monkeypatch.setattr(providers, "password", lambda _: "only-a-test")
+    p = guest(
+        dist,
+        release,
+        preset=preset,
+        template_role=role,
+        rtd_tools="auto",
+        username="tester",
+    )
+    plan = providers.plan(p, tmp_path, accept_license=True)
+    assert plan["first_boot_setup"] and "tools_install" not in plan
+    if plan["answer_name"] == "agama.json":
+        obj = json.loads(plan["answer"])
+        (post,) = obj["scripts"]["post"]
+        assert post["chroot"]
+        script = post["content"]
+        assert "git-core" not in obj["software"]["packages"]
+    else:
+        xml = ET.fromstring(plan["answer"])
+        assert xml.findtext(".//{*}second_stage") == "false"
+        assert xml.find(".//{*}post-scripts") is None
+        assert xml.findtext(".//{*}chrooted") == "true"
+        script = xml.findtext(".//{*}chroot-scripts/{*}script/{*}source")
+        selected = {x.text for x in xml.findall(".//{*}packages/{*}package")}
+        assert {
+            "git-core",
+            "ca-certificates",
+            "qemu-guest-agent",
+            "spice-vdagent",
+        } <= selected
+        assert not {"python3", "python3-gobject-Gdk"} & selected
+    assert not target.needs_yast_dvd(plan)
+    before, boot = script.split("<<'RTD_BOOT'\n")
+    bootstrap, after = boot.split("\nRTD_BOOT\n")
+    for code in (script, bootstrap):
+        subprocess.run(["bash", "-n"], input=code, text=True, check=True)
+    assert "git " not in before + after
+    assert (
+        "After=network-online.target" in after
+        and "Before=display-manager.service" in after
+    )
+    assert "ConditionPathExists=!/etc/rtd-installed" in after
+    assert "id tester" in bootstrap and "--branch main" in bootstrap
+    assert ("start --no-block rtd-first-login.service" in bootstrap) == (
+        role == "none" and plan.get("desktop_setup", False)
+    )
+    assert bootstrap.index("rtd-me.sh.cmd") < bootstrap.index("/etc/rtd-installed")
+    assert "failed:$phase" in bootstrap
+
+
+def test_suse_reads_only_boot_receipts_for_verification(monkeypatch):
+    from unittest.mock import Mock
+
+    read = Mock(
+        side_effect=[
+            target.libvirt.libvirtError("not booted"),
+            b"tools",
+            b"tools",
+            b"complete",
+            b"vdi",
+            b"started:tester",
+        ]
+    )
+    monkeypatch.setattr(target, "guest_file", read)
+    monkeypatch.setattr(
+        target, "execute", lambda *a: pytest.fail("guest-exec disabled")
+    )
+    monkeypatch.setattr(target.time, "sleep", lambda delay: None)
+    events = []
+    target.verify(
+        None,
+        dict(
+            distribution="opensuse",
+            username="tester",
+            first_boot_setup=True,
+            desktop_setup=True,
+            tools_profile="vdi",
+            post_install=[],
+            baseline_snapshot=False,
+        ),
+        events.append,
+    )
+    assert [c.args[1] for c in read.call_args_list] == [
+        "/etc/rtd-bootstrap-status"
+    ] * 4 + ["/etc/rtd-installed", "/etc/rtd-desktop-status"]
+    assert sum("Installing RTD tools" in line for line in events) == 1
+
+
+def test_suse_reports_setup_failure_without_waiting_for_timeout(monkeypatch):
+    monkeypatch.setattr(target, "guest_file", lambda *a: b"failed:tools")
+    monkeypatch.setattr(
+        target.time, "sleep", lambda delay: pytest.fail("unexpected timeout")
+    )
+    with pytest.raises(RuntimeError, match="rtd-bootstrap.service"):
+        target.wait_for_install(
+            None, dict(distribution="opensuse", first_boot_setup=True), lambda *_: None
+        )
+
+
+def test_current_main_installer_and_manager_are_checked(tmp_path, monkeypatch):
+    import os
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args):
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                *args,
+            ],
+            check=True,
+            capture_output=True,
+        )
+
+    git("init", "-b", "main")
+    env = dict(
+        os.environ,
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_ALLOW_PROTOCOL="file",
+        GIT_CONFIG_COUNT="1",
+        GIT_CONFIG_KEY_0=f"url.{repo.as_uri()}.insteadOf",
+        GIT_CONFIG_VALUE_0="https://github.com/vonschutter/RTD-Setup.git",
+        TMPDIR=str(tmp_path),
+    )
+    for value in ("first", "next"):
+        (repo / "rtd-me.sh.cmd").write_text(value)
+        git("add", ".")
+        git("commit", "-m", value)
+        cmd = providers.checkout_file("RTD-Setup", "rtd-me.sh.cmd", "cat rtd-me.sh.cmd")
+        result = subprocess.run(
+            ["bash", "-c", cmd],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        assert result.stdout.endswith(value)
+    failure = providers.checkout_file(
+        "RTD-Setup", "rtd-me.sh.cmd", "false; echo unexpected"
+    )
+    result = subprocess.run(
+        ["sh", "-c", failure], env=env, capture_output=True, check=False
+    )
+    assert result.returncode and b"unexpected" not in result.stdout
+    assert list(tmp_path.iterdir()) == [repo]
+    assert "--branch main" in providers.MINECRAFT_MANAGER
+    assert "sha256sum" in providers.MINECRAFT_MANAGER

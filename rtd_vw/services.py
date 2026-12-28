@@ -312,6 +312,7 @@ ALLOWED_STATES = {
     "reset": {"Running", "Paused"},
     "console": {"Running", "Paused"},
     "serial": {"Running", "Paused"},
+    "iso": {"Running", "Paused"},
     "ssh": {"Running"},
     "rdp": {"Running"},
     "settings": {"Stopped"},

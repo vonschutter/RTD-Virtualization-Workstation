@@ -492,3 +492,84 @@ def test_cancel_rejects_non_clone_deployments(history, monkeypatch):
     with pytest.raises(ValueError):
         services.cancel_task(task)
     control.assert_not_called()
+
+
+def test_live_iso_tray_preserves_controller_and_disks():
+    dom = Mock()
+    xml = ET.fromstring("""<domain><devices>
+      <disk type="file" device="disk"><source file="/disk"/><target dev="vda"/></disk>
+      <disk type="file" device="cdrom"><source index="1"/><target dev="sda" bus="sata" tray="open"/>
+        <address type="drive" unit="3"/></disk>
+    </devices></domain>""")
+    target.update_cdrom(dom, xml, "sda", "", "/one & two.iso")
+    payload, flags = dom.updateDeviceFlags.call_args.args
+    disk = ET.fromstring(payload)
+    assert flags == libvirt.VIR_DOMAIN_AFFECT_LIVE
+    assert disk.find("target").attrib == {"dev": "sda", "bus": "sata"}
+    assert disk.find("address").get("unit") == "3"
+    assert disk.find("source").attrib == {"file": "/one & two.iso"}
+    assert (
+        disk.find("readonly") is not None and disk.find("driver").get("type") == "raw"
+    )
+    with pytest.raises(ValueError, match="drive changed"):
+        target.update_cdrom(dom, xml, "vda", "/disk", "/new.iso")
+    with pytest.raises(ValueError, match="drive changed"):
+        target.update_cdrom(dom, xml, "sda", "/stale.iso", "")
+    dom.updateDeviceFlags.assert_called_once()
+    target.update_cdrom(dom, xml, "sda", "/one & two.iso", "")
+    assert ET.fromstring(dom.updateDeviceFlags.call_args.args[0]).find("source") is None
+    dom.attachDeviceFlags.assert_not_called()
+
+
+@pytest.mark.parametrize("bus", ["usb", "scsi"])
+def test_hotplug_temporary_cdrom(bus):
+    dom = Mock()
+    xml = ET.fromstring(f"""<domain><devices><controller type="{bus}"/>
+        <disk device="disk"><target dev="sda"/></disk></devices></domain>""")
+    target.update_cdrom(dom, xml, "", "", "/disc.iso")
+    payload, flags = dom.attachDeviceFlags.call_args.args
+    disk = ET.fromstring(payload)
+    assert flags == libvirt.VIR_DOMAIN_AFFECT_LIVE
+    assert disk.get("device") == "cdrom" and disk.find("readonly") is not None
+    assert disk.find("target").attrib == {"dev": "sdb", "bus": bus}
+    assert disk.find("source").get("file") == "/disc.iso"
+    dom.updateDeviceFlags.assert_not_called()
+
+
+def test_live_iso_checks_identity_and_rolls_back_unused_copy(history, monkeypatch):
+    conn, dom, pool, volume = Mock(), Mock(), Mock(), Mock()
+    guest = dict(uuid="123", name="demo")
+    uri = "qemu:///system"
+    source = history / "repair.iso"
+    source.write_bytes(b"image")
+    monkeypatch.setattr(target.libvirt, "open", lambda uri: conn)
+    conn.lookupByUUIDString.return_value = dom
+    dom.name.return_value = "demo"
+    dom.UUIDString.return_value = "123"
+    dom.info.return_value = [libvirt.VIR_DOMAIN_RUNNING]
+    dom.XMLDesc.return_value = "<domain><devices/></domain>"
+    dom.ID.return_value = 7
+    conn.listAllDomains.return_value = []
+    pool.name.return_value = "default"
+    conn.storagePoolLookupByName.return_value = pool
+    pool.storageVolLookupByName.return_value = volume
+    monkeypatch.setattr(target, "live_pool", lambda *_: pool)
+
+    def upload(c, p, path, name):
+        assert c == conn and p == pool and path == source
+        copy = history / name
+        copy.write_bytes(source.read_bytes())
+        volume.path.return_value = str(copy)
+        dom.ID.return_value = 8
+        return volume
+
+    monkeypatch.setattr(target, "upload", upload)
+    with pytest.raises(ValueError, match="restarted"):
+        target.change_media(uri, guest, 7, "", "", str(source))
+    volume.delete.assert_called_once_with(0)
+    assert not list(history.glob("stage-*")) and source.read_bytes() == b"image"
+    dom.name.return_value = "other"
+    with pytest.raises(ValueError, match="identity"):
+        target.change_media(uri, guest, 8, "", "", str(source))
+    dom.attachDeviceFlags.assert_not_called()
+    dom.updateDeviceFlags.assert_not_called()

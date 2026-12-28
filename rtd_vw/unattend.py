@@ -44,6 +44,7 @@ from .widgets import (
 )
 
 FORMATS = {
+    "repair-rtd.sh": "SUSE repair · Save as repair-rtd.sh, run with sudo inside the existing guest and reboot. No disk setup.",
     "user-data": "Cloud-config",
     "preseed.cfg": "Preseed",
     "kickstart.cfg": "Kickstart",
@@ -78,6 +79,8 @@ def previews(p, commands):
     docs = {name: providers.RENDERERS[p.distribution](p)}
     if p.tools_profile != "off":
         docs["RTD guest setup"] = providers.tools_install(p)
+        if p.distribution in ("opensuse", "sles") and p.template_role == "none":
+            docs["repair-rtd.sh"] = providers.suse_repair(p)
     if commands:
         job = providers.command_job(p, commands)
         docs["Post-install · " + job["type"]] = job["content"]
@@ -244,7 +247,7 @@ class Editor(Gtk.Dialog):
             right,
             spread(self.full, self.edit_copy, self.export),
             detail(
-                "Passwords are redacted. License acceptance, Windows edition and setup keys are supplied only at deployment. Drafts are not ready to install."
+                "Installer drafts omit passwords, license acceptance, Windows edition and setup keys. They are not ready to install."
             ),
         )
         self.error = detail("")
@@ -490,6 +493,9 @@ class Editor(Gtk.Dialog):
 
     def display(self, *_):
         name = self.output.get_active_id()
+        self.export.set_label(
+            "Save Repair Script…" if name == "repair-rtd.sh" else "Save Draft…"
+        )
         text = self.docs.get(name, "")
         self.full.set_sensitive(bool(PAYLOAD.search(text)))
         if not self.full.get_active():

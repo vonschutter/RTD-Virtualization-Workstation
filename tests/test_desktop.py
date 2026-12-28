@@ -2112,6 +2112,19 @@ def test_unattend_editor_formats_and_private_draft(workstation, monkeypatch, tmp
                 ElementTree.fromstring(text)
             if filename.endswith(".json"):
                 json.loads(text)
+        d.set_value("distribution", "opensuse")
+        d.set_value("preset", "opensuse-gnome")
+        d.set_value("version", "tumbleweed")
+        d.set_value("rtd_tools", "auto")
+        d.cancel_timer()
+        d.refresh()
+        assert d.output.set_active_id("repair-rtd.sh")
+        assert d.export.get_label() == "Save Repair Script…"
+        script = tmp_path / "repair-rtd.sh"
+        monkeypatch.setattr(unattend, "choose", lambda *a, **kw: str(script))
+        d.save_draft()
+        assert script.read_text() == providers.suse_repair(d.data())
+        assert "not-a-real-password" not in script.read_text()
         d.set_value("distribution", "debian")
         d.set_value("preset", "debian-gnome")
         d.set_value("disk_layout", "home")
@@ -2250,3 +2263,109 @@ def test_unattend_open_new_machine_without_changing_defaults(workstation, monkey
     assert actual["preset"] == "debian-gnome" and actual["username"] == "testguest"
     assert actual["name"] == "preview-test" and actual["commands"] == "echo ready"
     assert store.get("installation", {}) == original
+
+
+def test_running_vm_iso_menu(workstation, monkeypatch, tmp_path):
+    """The machine menu targets the chosen guest, not the last host page."""
+    from rtd_vw import media, services, transport
+
+    w = workstation
+    calls = []
+    iso = tmp_path / "repair.iso"
+    iso.write_bytes(b"test")
+
+    def target_call(uri, op, *args):
+        calls.append((uri, op, *args))
+        if op == "live_media":
+            return dict(
+                instance=42,
+                drives=[
+                    dict(dev="sda", path="/start.iso", label="start.iso"),
+                    dict(dev="sdb", path="", label=""),
+                ],
+                images=[],
+            )
+        return ""
+
+    monkeypatch.setattr(transport, "target_call", target_call)
+    monkeypatch.setattr(w, "async_call", lambda fn, done, fail: done(fn()))
+    monkeypatch.setattr(services, "track", lambda host, label, fn: fn())
+    monkeypatch.setattr(media, "choose", lambda *_: str(iso))
+    w.open_vm("lab", "lab-id")
+    assert not w.buttons["iso"].get_sensitive()
+    assert not w.iso_entry.get_visible()
+    w.open_vm("local", "local-id")
+    assert w.buttons["iso"].get_label() == "Attach ISO…"
+    assert w.buttons["iso"].get_sensitive()
+    assert w.iso_entry.get_visible()
+    w.buttons["iso"].activate()
+    (dialog,) = [
+        t for t in media.Gtk.Window.list_toplevels() if isinstance(t, media.Manager)
+    ]
+    assert not dialog.host.get_sensitive() and not dialog.cleanup.get_visible()
+    assert dialog.drive.get_active() == 1 and not dialog.eject.get_sensitive()
+    assert not dialog.use.get_sensitive()
+    dialog.add_iso.clicked()
+    assert dialog.use.get_sensitive()
+    assert dialog.path.get_text() == str(iso)
+    dialog.use.clicked()
+    assert calls[-1] == (
+        "qemu:///system",
+        "change_media",
+        {"uuid": "local-id", "name": "ubuntu-dev"},
+        42,
+        "sdb",
+        "",
+        str(iso),
+    )
+    assert not w.busy and not dialog.get_visible()
+
+
+def test_remote_live_disc_upload_and_eject(workstation, monkeypatch):
+    from rtd_vw import media, services, transport
+
+    w = workstation
+    pair = ("lab", "lab-id")
+    w.vm(*pair)["state"] = "Paused"
+    image = "/home/guest/Virtual-DVDs/Downloaded/setup.iso"
+    uri = w.hosts["lab"]
+    images = []
+    changes = []
+
+    def upload(host, path):
+        assert host == uri and path == "/client/setup.iso"
+        images.append(dict(path=image, size=8192, distribution=None))
+        return image
+
+    def target_call(host, op, guest, *args):
+        assert host == uri and guest["uuid"] == "lab-id"
+        if op == "live_media":
+            return dict(
+                instance=4,
+                drives=[dict(dev="hda", path="/old.iso", label="old.iso")],
+                images=images,
+            )
+        changes.append(args)
+        return ""
+
+    monkeypatch.setattr(transport, "target_call", target_call)
+    monkeypatch.setattr(transport, "add_media", upload)
+    monkeypatch.setattr(w, "async_call", lambda fn, done, fail: done(fn()))
+    monkeypatch.setattr(services, "track", lambda host, label, fn: fn())
+    monkeypatch.setattr(media, "choose", lambda *_: "/client/setup.iso")
+    dialog = w.vm_action("iso", pair)
+    dialog.add_iso.clicked()
+    assert dialog.path.get_text() == image
+    assert "temporary" in dialog.drive.get_active_text()
+    dialog.drive.set_active(0)
+    assert dialog.use.get_label() == "Replace ISO"
+    monkeypatch.setattr(media, "confirm", lambda *_: False)
+    dialog.use.clicked()
+    assert not changes
+    monkeypatch.setattr(media, "confirm", lambda *_: True)
+    dialog.use.clicked()
+    assert changes == [(4, "hda", "/old.iso", image)]
+    dialog = w.vm_action("iso", pair)
+    dialog.drive.set_active(0)
+    dialog.eject.clicked()
+    assert changes[-1] == (4, "hda", "/old.iso", "")

@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import time
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 SCRIPT = "/usr/local/lib/rtd-workstation/guest_setup.py"
@@ -21,6 +22,7 @@ UNIT = "rtd-first-login.service"
 THEMES = "/opt/rtd/themes/plus-themes.sh"
 OEM = "/opt/rtd/core/rtd-oem-linux-config.sh"
 BUNDLES = "/opt/rtd/modules/oem-bundle-manager.mod/rtd-oem-bundle-manager"
+GTK_PICKER = "/opt/rtd/modules/oem-bundle-manager.mod/bundle_manager.py"
 LIGHT = "/opt/rtd/wallpaper/Wayland.jpg"
 DARK = "/opt/rtd/wallpaper/Wayland-dark.jpg"
 USED = STATE / "workstation-login-used"
@@ -36,7 +38,7 @@ def write(path, content):
 
 
 def prepare_themes():
-    """Check the pinned release's actual readers, including offline SUSE installs."""
+    """Check the release's actual readers, including offline SUSE installs."""
 
     def available(namespace, version):
         # A fresh interpreter sees typelibs added during the repair.
@@ -100,6 +102,13 @@ def prepare_themes():
     )
 
 
+def desktop_receipt(value):
+    write(STATE / "workstation-desktop-ready", value)
+    # SUSE's confined guest agent can read etc_t but not RTD's state tree.
+    if Path("/etc/rtd-bootstrap-status").is_file():
+        write("/etc/rtd-desktop-status", value)
+
+
 def stage(user, preset, kind, phase):
     if (
         not re.fullmatch(r"[a-z][a-z0-9_-]{0,30}", user)
@@ -109,11 +118,17 @@ def stage(user, preset, kind, phase):
         raise ValueError("Invalid first-login account or desktop")
     if USED.exists():
         raise RuntimeError("RTD first login already consumed")
-    for path in (THEMES, OEM, BUNDLES, "/usr/local/bin/rtd-theme-manager", LIGHT, DARK):
+    # Current RTD Themes consolidated the old Plus! manager into Theme Studio.
+    # Preserve the old launcher when repairing a previous installation.
+    studio = Path("/usr/local/bin/rtd-theme-studio").is_file()
+    launcher = "rtd-theme-studio" if studio else "rtd-theme-manager"
+    for path in (THEMES, OEM, BUNDLES, "/usr/local/bin/" + launcher, LIGHT, DARK):
         if not os.access(path, os.R_OK if path.endswith(".jpg") else os.X_OK):
             raise RuntimeError("Missing RTD desktop component: " + path)
-    if not shutil.which("yad") and not (
-        shutil.which("zenity") and os.access(BUNDLES + "-legacy", os.X_OK)
+    if (
+        not Path(GTK_PICKER).is_file()
+        and not shutil.which("yad")
+        and not (shutil.which("zenity") and os.access(BUNDLES + "-legacy", os.X_OK))
     ):
         raise RuntimeError("RTD Software Bundles requires YAD or Zenity")
 
@@ -121,13 +136,13 @@ def stage(user, preset, kind, phase):
     # Same desktop ID as the Core-managed entry: one searchable launcher, no
     # GNOME/KDE-only filter, no changes to the updater's managed files.
     write(
-        "/usr/local/share/applications/rtd-theme-manager.desktop",
+        "/usr/local/share/applications/" + launcher + ".desktop",
         f"""[Desktop Entry]
 Type=Application
-Name=RTD Plus! Theme Manager
+Name={"RTD Theme Studio" if studio else "RTD Plus! Theme Manager"}
 Comment=Choose a desktop theme with RTD Plus!
 Keywords=plus-themes;Themes;Wallpaper;Appearance;
-Exec={THEMES} --manager
+Exec={THEMES} {"--studio" if studio else "--manager"}
 TryExec={THEMES}
 Icon=preferences-desktop-theme
 Terminal=false
@@ -163,7 +178,7 @@ X-GNOME-Autostart-enabled=true
         f"""[Unit]
 Description=Prepare one RTD desktop login
 After=systemd-user-sessions.service cloud-config.service
-Before=display-manager.service
+Before=display-manager.service display-manager-legacy.service
 ConditionPathExists=!{USED}
 
 [Service]
@@ -178,10 +193,10 @@ ExecStart=/usr/bin/python3 -I {SCRIPT} boot {user} {preset} {source}
     if not link.is_symlink():
         link.symlink_to("../" + UNIT)
     if kind == "template":
-        write(STATE / "workstation-desktop-ready", "staged:" + user)
+        desktop_receipt("staged:" + user)
     elif phase == "live":
-        # Agama runs our installer through QGA on the installed system.
-        # AutoYaST can also finish after systemd loaded the boot transaction.
+        # Compatibility for older live setup callers. Current SUSE installers
+        # stage before the greeter, so they never have to restart it.
         subprocess.run(["systemctl", "daemon-reload"], check=True)
         if (
             subprocess.run(
@@ -225,9 +240,12 @@ def manager_config(etc, share, user, preset):
     """Select the actual installed DM and session, not a distro-wide guess."""
     service = (etc / "systemd/system/display-manager.service").resolve().stem
     default = etc / "X11/default-display-manager"
-    if service in ("display-manager", "xdm") and default.exists():
+    if (
+        service in ("display-manager", "display-manager-legacy", "xdm")
+        and default.exists()
+    ):
         service = Path(default.read_text().strip()).name
-    if service in ("display-manager", "xdm"):
+    if service in ("display-manager", "display-manager-legacy", "xdm"):
         for name in ("plasmalogin", "sddm", "lightdm", "gdm3", "gdm"):
             if shutil.which(name):
                 service = name
@@ -279,6 +297,46 @@ def manager_config(etc, share, user, preset):
     raise RuntimeError("Unsupported display manager: " + service)
 
 
+def login_config(path, section, settings):
+    from io import StringIO
+
+    config = configparser.RawConfigParser(strict=False, allow_no_value=True)
+    config.optionxform = str
+    if path.exists():
+        with path.open() as stream:
+            config.read_file(stream)
+    if not config.has_section(section):
+        config.add_section(section)
+    config[section].update(settings)
+    output = StringIO()
+    config.write(output, space_around_delimiters=False)
+    return output.getvalue()
+
+
+@contextmanager
+def login_override(path, temp, text):
+    """Expose a runtime-only copy and unwind it on failure or session start."""
+    original = path.exists()
+    if not original:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch(exist_ok=False)
+    with temp.open("x") as stream:
+        temp.chmod(path.stat().st_mode & 0o777)
+        stream.write(text)
+    try:
+        if Path("/sys/fs/selinux/enforce").exists():
+            subprocess.run(["chcon", "--reference=" + str(path), str(temp)], check=True)
+        subprocess.run(["mount", "--bind", str(temp), str(path)], check=True)
+        try:
+            yield
+        finally:
+            subprocess.run(["umount", "-l", str(path)], check=True)
+    finally:
+        temp.unlink()
+        if not original:
+            path.unlink()
+
+
 def boot(user, preset, source):
     if (source != "-" and DMI.read_text().strip().lower() == source.lower()) or any(
         p.read_text().strip() == ISOLATION
@@ -292,31 +350,32 @@ def boot(user, preset, source):
     path, section, settings = manager_config(
         Path("/etc"), Path("/usr/share"), user, preset
     )
-    original = path.exists()
-    config = configparser.RawConfigParser(strict=False, allow_no_value=True)
-    config.optionxform = str
-    if original:
-        with path.open() as stream:
-            config.read_file(stream)
-    else:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.touch(exist_ok=False)
-    if not config.has_section(section):
-        config.add_section(section)
-    config[section].update(settings)
     # Consume before exposing the override. Even a power loss, broken session
     # or cancelled authentication cannot leave an auto-login setting on disk.
     USED.touch(exist_ok=False)
-    temp = Path("/run/rtd-first-login.conf")
-    with temp.open("x") as stream:
-        # A local DM configuration can contain private settings.
-        temp.chmod(path.stat().st_mode & 0o777)
-        config.write(stream, space_around_delimiters=False)
-    if Path("/sys/fs/selinux/enforce").exists():
-        subprocess.run(["chcon", "--reference=" + str(path), str(temp)], check=True)
-    subprocess.run(["mount", "--bind", str(temp), str(path)], check=True)
     runtime = Path(f"/run/user/{uid}")
-    try:
+    with ExitStack() as mounts:
+        # SUSE patches its greeters to consult sysconfig before their own
+        # INI files. Keep the chosen session in the DM's native configuration.
+        sysconfig = Path("/etc/sysconfig/displaymanager")
+        if sysconfig.is_file():
+            text = sysconfig.read_text()
+            key = f'DISPLAYMANAGER_AUTOLOGIN="{user}"'
+            text, count = re.subn(
+                r"(?m)^[ \t]*DISPLAYMANAGER_AUTOLOGIN[ \t]*=.*$", key, text
+            )
+            if not count:
+                text += "\n" + key + "\n"
+            mounts.enter_context(
+                login_override(sysconfig, Path("/run/rtd-first-login.sysconfig"), text)
+            )
+        mounts.enter_context(
+            login_override(
+                path,
+                Path("/run/rtd-first-login.conf"),
+                login_config(path, section, settings),
+            )
+        )
         subprocess.run(["systemd-notify", "--ready"], check=True)
         # Drop the override as soon as the session starts, even if the user
         # cancels the wizard or the wallpaper/picker fails later.
@@ -328,16 +387,11 @@ def boot(user, preset, source):
             raise RuntimeError(
                 "Desktop did not start RTD first login within two minutes"
             )
-    finally:
-        subprocess.run(["umount", "-l", str(path)], check=True)
-        temp.unlink()
-        if not original:
-            path.unlink()
     # The marker is only a readiness signal. Check the actual seat separately.
     for _ in range(60):
         if (runtime / "rtd-desktop-started").exists():
             launch_oem(user, uid)
-            write(STATE / "workstation-desktop-ready", "started:" + user)
+            desktop_receipt("started:" + user)
             return
         time.sleep(1)
     raise RuntimeError("RTD wallpaper or bundle manager failed to start")
@@ -417,9 +471,11 @@ def picker_running(pid):
                 "zenity",
             ):
                 return True
-            if not in_manager:
-                args = (process / "cmdline").read_bytes().split(b"\0")
-                in_manager = BUNDLES.encode() in args
+            args = (process / "cmdline").read_bytes().split(b"\0")
+            if GTK_PICKER.encode() in args:
+                # The GTK launcher execs Python instead of spawning YAD.
+                return True
+            in_manager = in_manager or BUNDLES.encode() in args
             children = (process / "task" / current / "children").read_text().split()
             pending.extend((child, in_manager) for child in children)
         except (FileNotFoundError, ProcessLookupError):
@@ -430,7 +486,7 @@ def picker_running(pid):
 def launch_oem(user, uid):
     """Start one fixed OEM action from the root service, never a sudoers grant."""
     scope, env = desktop_environment(user, uid)
-    # The pinned OEM action interprets UID 29998 as its disposable recovery
+    # The OEM action interprets UID 29998 as its disposable recovery
     # account on resealed images. Workstation never creates such an account.
     try:
         pwd.getpwuid(29998)
@@ -454,7 +510,7 @@ def launch_oem(user, uid):
         "--setenv=SUDO_USER=" + user,
         "--setenv=DEBIAN_FRONTEND=noninteractive",
     ]
-    if not shutil.which("yad"):
+    if not Path(GTK_PICKER).is_file() and not shutil.which("yad"):
         # The release calls a fixed module name. On Zenity-only media select
         # its companion in this unit's private mount namespace, not on disk.
         args.append(f"--property=BindReadOnlyPaths={BUNDLES}-legacy:{BUNDLES}")

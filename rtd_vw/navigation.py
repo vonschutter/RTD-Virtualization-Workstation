@@ -25,6 +25,7 @@ ACTIONS = {
     "ssh": "SSH Terminal",
     "rdp": "Remote Desktop (RDP)",
     "serial": "Serial Terminal",
+    "iso": "Attach ISO",
     "shutdown": "Shut Down",
     "restart": "Restart",
     "off": "Force Power Off",
@@ -51,6 +52,7 @@ def machine_menu(target, activate, toggle):
                 "ssh",
                 "rdp",
                 "serial",
+                "iso",
                 "settings",
                 "clone",
                 "template-copy",
@@ -130,6 +132,7 @@ class Navigation:
                 ("Export Profile…", lambda: self.safe(self.export_profile)),
                 None,
                 ("Media Manager…", self.iso),
+                ("Attach ISO…", lambda: self.dispatch("iso", self.selected)),
                 ("Storage Locations…", self.storage_locations),
                 (
                     "Auto Unattend Editor…",
@@ -154,6 +157,12 @@ class Navigation:
             ],
         )
         self.macos_entry = self.app_menu.get_popup().get_children()[1]
+        self.iso_entry = next(
+            item
+            for item in self.app_menu.get_popup().get_children()
+            if item.get_label() == "Attach ISO…"
+        )
+        self.iso_entry.set_no_show_all(True)
         self.macos_process = None
         self.header.pack_end(self.app_menu)
         self.activity_button = describe(
@@ -290,6 +299,8 @@ class Navigation:
         self.macos_entry.set_tooltip_text("Requires a local qemu:///system connection")
         pair = self.selected
         vm = self.vm(*pair) if pair else None
+        self.iso_entry.set_visible(services.permitted(vm, "iso"))
+        self.iso_entry.set_sensitive(pair not in self.busy)
         self.machine_actions.set_visible(bool(pair))
         self.machine_actions.set_sensitive(bool(vm) and pair not in self.busy)
         if getattr(self, "menu_target", object()) != pair:

@@ -22,7 +22,64 @@ def filename(p):
     }[p.distribution]
 
 
+def suse_stage(p, tools):
+    """Like rtd-vm-tool, only write files in the installer, never download there."""
+    # No guest-exec, passwordless sudo, third-party repositories or weakening
+    # of SELinux is required. Leave a readable failure code for the host.
+    start_login = ""
+    if p.tools_profile in ("desktop", "vdi") and p.vdi and p.template_role == "none":
+        start_login = """phase=desktop
+echo "$phase" > "$status"
+systemctl daemon-reload
+systemctl start --no-block rtd-first-login.service"""
+    return f"""#!/bin/bash
+set -eu
+install -d -m 0755 /usr/local/lib/rtd-workstation /etc/systemd/system/multi-user.target.wants
+cat >/usr/local/lib/rtd-workstation/bootstrap <<'RTD_BOOT'
+#!/bin/bash
+# Run on the installed guest with networking, before the greeter starts.
+set -eu
+umask 022
+status=/etc/rtd-bootstrap-status
+phase=starting
+trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo "failed:$phase" > "$status"; fi' EXIT
+echo "$phase" > "$status"
+id {p.username} >/dev/null
+phase=prerequisites
+echo "$phase" > "$status"
+if ! command -v git >/dev/null; then
+    zypper --non-interactive install -y git-core
+fi
+if ! command -v python3 >/dev/null; then
+    zypper --non-interactive install -y /usr/bin/python3
+fi
+phase=tools
+echo "$phase" > "$status"
+{tools}
+{start_login}
+install -m 0644 /var/lib/rtd/components-ready /etc/rtd-installed
+echo complete > "$status"
+RTD_BOOT
+chmod 0755 /usr/local/lib/rtd-workstation/bootstrap
+cat >/etc/systemd/system/rtd-bootstrap.service <<'RTD_UNIT'
+[Unit]
+Description=Install RTD guest tools on the installed system
+Wants=network-online.target
+After=network-online.target nss-lookup.target
+Before=display-manager.service display-manager-legacy.service
+ConditionPathExists=!/etc/rtd-installed
+
+[Service]
+Type=oneshot
+TimeoutStartSec=20min
+ExecStart=/bin/bash /usr/local/lib/rtd-workstation/bootstrap
+RTD_UNIT
+ln -sfn ../rtd-bootstrap.service /etc/systemd/system/multi-user.target.wants/rtd-bootstrap.service
+"""
+
+
 def suse(p, hashed, packages, tools=""):
+    stage = suse_stage(p, tools) if tools else ""
     if filename(p) == "agama.json":
         user = dict(
             userName=p.username,
@@ -30,29 +87,47 @@ def suse(p, hashed, packages, tools=""):
             password=hashed,
             hashedPassword=True,
         )
-        if p.ssh_keys:
-            user["sshPublicKeys"] = p.ssh_keys
-        return json.dumps(
-            dict(
-                product={"id": "openSUSE_Leap"},
-                user=user,
-                localization=dict(
-                    language=p.locale, keyboard=p.keyboard, timezone=p.timezone
-                ),
-                hostname={"static": p.hostname},
-                software=dict(
-                    packages=packages,
-                    patterns=[
-                        p.recipe.environment
-                        if p.recipe
-                        else "gnome"
-                        if p.vdi
-                        else "minimal_base"
-                    ],
-                ),
+        data = dict(
+            product={"id": "openSUSE_Leap"},
+            user=user,
+            localization=dict(
+                language=p.locale,
+                keyboard=p.keyboard,
+                timezone="UTC" if p.timezone == "Etc/UTC" else p.timezone,
             ),
-            indent=2,
+            hostname={"static": p.hostname},
+            software=dict(
+                packages=packages,
+                patterns=[
+                    p.recipe.environment
+                    if p.recipe
+                    else "gnome"
+                    if p.vdi
+                    else "minimal_base"
+                ],
+            ),
         )
+        post = []
+        if p.ssh_keys:
+            # Leap 16.0's Agama rejects user.sshPublicKeys. Never substitute
+            # root.sshPublicKey: these keys belong to the initial user only.
+            keys = base64.b64encode(("\n".join(p.ssh_keys) + "\n").encode()).decode()
+            content = f"""#!/bin/bash
+set -eu
+home=$(getent passwd {p.username} | cut -d: -f6)
+test "$home" = /home/{p.username}
+group=$(id -gn {p.username})
+install -d -m 0700 -o {p.username} -g "$group" "$home/.ssh"
+echo {keys} | base64 -d >> "$home/.ssh/authorized_keys"
+chown {p.username}:"$group" "$home/.ssh/authorized_keys"
+chmod 0600 "$home/.ssh/authorized_keys"
+"""
+            post.append({"name": "rtd-user-keys", "chroot": True, "content": content})
+        if tools:
+            post.append({"name": "rtd-bootstrap", "chroot": True, "content": stage})
+        if post:
+            data["scripts"] = {"post": post}
+        return json.dumps(data, indent=2)
     keys = "".join(f"<listentry>{escape(k)}</listentry>" for k in p.ssh_keys)
     disk = "vda" if p.bus == "virtio" else "sda"
     items = "".join(
@@ -72,9 +147,31 @@ def suse(p, hashed, packages, tools=""):
 <ask_on_error config:type="boolean">false</ask_on_error>
 </listentry></add_on_others></add-on>"""
     pattern = p.recipe.environment if p.recipe else "gnome" if p.vdi else "base"
+    scripts = f"""<chroot-scripts config:type="list"><script>
+<filename>rtd-bootstrap.sh</filename><interpreter>shell</interpreter>
+<chrooted config:type="boolean">true</chrooted>
+<source><![CDATA[#!/bin/bash
+set -eu
+install -d -m 0750 /etc/sudoers.d
+printf '%s\\n' 'Defaults:{p.username} !targetpw' '{p.username} ALL=(ALL) ALL' > /etc/sudoers.d/rtd-user
+chmod 0440 /etc/sudoers.d/rtd-user
+{stage.removeprefix("#!/bin/bash")}
+]]></source></script></chroot-scripts>"""
+    if not tools:
+        scripts += f"""<post-scripts config:type="list"><script><filename>rtd-ready.sh</filename>
+<source><![CDATA[#!/bin/sh
+set -eu
+id {p.username} >/dev/null
+touch /etc/rtd-installed
+]]></source></script></post-scripts>"""
+    first_boot = (
+        '<second_stage config:type="boolean">false</second_stage><final_reboot config:type="boolean">true</final_reboot>'
+        if tools
+        else ""
+    )
     return f"""<?xml version="1.0"?>
 <profile xmlns="http://www.suse.com/1.0/yast2ns" xmlns:config="http://www.suse.com/1.0/configns">
-<general><mode><confirm config:type="boolean">false</confirm></mode></general>
+<general><mode><confirm config:type="boolean">false</confirm>{first_boot}</mode></general>
 {registration}{extra}
 <language><language>{p.locale.split(".")[0]}</language></language>
 <keyboard><keymap>{p.keyboard}</keymap></keyboard><timezone><timezone>{p.timezone}</timezone></timezone>
@@ -86,20 +183,7 @@ def suse(p, hashed, packages, tools=""):
 <encrypted config:type="boolean">true</encrypted><gid>100</gid><authorized_keys config:type="list">{keys}</authorized_keys></user></users>
 <groups config:type="list"><group><groupname>{p.group}</groupname><userlist>{p.username}</userlist></group></groups>
 <software>{product}<patterns config:type="list"><pattern>{pattern}</pattern></patterns><packages config:type="list">{items}</packages></software>
-<scripts><chroot-scripts config:type="list"><script><chrooted config:type="boolean">true</chrooted>
-<source><![CDATA[#!/bin/sh
-set -eu
-install -d -m 0750 /etc/sudoers.d
-printf '%s\\n' 'Defaults:{p.username} !targetpw' '{p.username} ALL=(ALL) ALL' > /etc/sudoers.d/rtd-user
-chmod 0440 /etc/sudoers.d/rtd-user
-]]></source></script></chroot-scripts>
-<post-scripts config:type="list"><script><filename>rtd-ready.sh</filename>
-<source><![CDATA[#!/bin/sh
-set -eu
-id {p.username} >/dev/null
-{tools}
-touch /etc/rtd-installed
-]]></source></script></post-scripts></scripts>
+<scripts>{scripts}</scripts>
 <services-manager><default_target>{"graphical" if p.vdi else "multi-user"}</default_target><services><enable config:type="list"><service>sshd</service><service>qemu-guest-agent</service></enable></services></services-manager>
 </profile>"""
 

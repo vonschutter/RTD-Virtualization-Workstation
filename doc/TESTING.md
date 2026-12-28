@@ -20,13 +20,25 @@ Debian 13.8.0 amd64 netinst was booted under KVM with the graphical installer, a
 
 ## RTD first desktop login
 
-Run `.venv/bin/python -m pytest -q tests/test_guest_setup.py tests/test_unattended.py`. The tests cover the generated hooks for Linux machines and templates, including Agama's late installation, and simulate display-manager configuration, desktop backends, isolated clone boots, the Zenity fallback and failure receipts. Static tests do not establish that a mirror, installer, policy agent or desktop works on every release.
+Run `.venv/bin/python -m pytest -q tests/test_guest_setup.py tests/test_unattended.py`. The tests cover the generated hooks for Linux machines and templates, including the AutoYaST and Agama first-boot service, and simulate display-manager configuration, desktop backends, isolated clone boots, the Zenity fallback and failure receipts. Static tests do not establish that a mirror, installer, policy agent or desktop works on every release.
+
+Checked 106 generated machine and template plans covering all 43 Linux presets and 10 additional release/desktop combinations. Parsed the installer answers, checked the shell hooks, ran debconf-set-selections in check-only mode for Preseed and used the matching pykickstart validators for Fedora and RHEL. Also checked the current RTD Setup headless, desktop and VDI component trees in isolated roots. These are not 106 boot tests.
+
+On Tumbleweed DVD Snapshot20261227, tested GNOME with an isolated KVM disk and a guest agent that disables command execution. Check `/etc/rtd-bootstrap-status` for `complete`, `/etc/rtd-installed` for the expected profile, and `/etc/rtd-desktop-status` for the account. The GNOME test exposed the SUSE sysconfig override: after updating the first-login helper on the test disk, verified automatic login, branded wallpaper, GTK Software Bundles, file-only host verification, a connected SPICE agent and normal password login on the following boot.
+
+Repeated the Tumbleweed workflow from an installed disk with no RTD service, tools or receipts. Mounted the repair CD read-only, ran the exported script with sudo as the test user and rebooted. Verified the complete setup and a normal greeter on the following boot. For Leap 16.0, used the offline ISO with an Agama KDE profile, a test SSH key and the UTC default. Compared the installed authorized key with the original, then verified Git installation, RTD setup, SDDM sign-in, Plasma wallpaper, GTK Software Bundles, file-only verification and SPICE.
 
 For a live check, build a disposable desktop with a non-default username. Inspect `journalctl -b -u rtd-first-login.service` in the guest and verify `/var/lib/rtd/workstation-desktop-ready` says `started:USERNAME`. Check the graphical session belongs to that account, both wallpaper modes where available, the interactive bundle chooser and the **RTD Plus! Theme Manager** launcher. Reboot without installing any bundles: the greeter must return. Verify that neither the login override nor new passwordless sudo permissions remain. A template should instead say `staged:USERNAME` until the clone's first ordinary boot, including when a guest-agent identity reset was selected.
 
 The Ubuntu 26.04 KVM check used a fresh Desktop installation with the pinned RTD suite, then staged the updated hook separately before graphical startup. The installer update step was interrupted for this lab run; this was not a full unattended install certification. GNOME/GDM, Xfce/LightDM and Plasma/SDDM were exercised on this Ubuntu base. Separate disposable overlays tested the template UUID guard, the isolation channel and a normal clone boot. The [desktop walkthrough](HELP.md#finish-setting-up-a-linux-desktop) shows the GNOME applications.
 
 The privileged first-login tests ran in isolated Ubuntu 26.04 GNOME/Wayland and Debian 13 Xfce/X11 guests built from cloud images with the pinned RTD suite. Use a user outside sudo and wheel, check the desktop and OEM process owners, and confirm the manager opens without authenticating. Verify that `sudo -n true` and an attempted repeat of the OEM command using `sudo -n` are denied and that the sudoers files match their pre-launch checksums. Close the picker or log out and check that `rtd-first-bundles.service` is inactive. Reboot and confirm a normal greeter. The Zenity-only path was also checked in the Debian guest.
+
+## Live optical media
+
+In an isolated session libvirt daemon, inserted, replaced and ejected a read-only ISO on running and paused Q35 guests. Checked the live XML and device list, including an image with spaces and an ampersand in its name. Hot-plugged USB and SCSI optical drives without a restart. Repeated upload, discovery, insert and eject through a loopback SSH server with a private known-hosts file.
+
+Exercised the system-pool staging path against that same private daemon and compared the staged bytes. Replacement and ejection removed the unused copies. Regression tests cover stale VM and tray selections, rejected data disks, a restart during upload, remote confirmation and the GTK menus. The [dialog screenshot](images/attach-iso.png) uses example media.
 
 ## SPICE blanking and GNOME display fit
 

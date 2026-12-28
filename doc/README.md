@@ -106,9 +106,9 @@ New drafts use available RTD account settings and one local SSH public key by de
 
 Use **Main Menu → Create macOS VM…** on the local system connection. Install RTD Core Admin Tools first. The launcher opens the existing GTK assistant as the desktop user and refreshes the inventory when it closes. It cannot target a remote or session libvirt connection. Defining a VM does not complete macOS Recovery.
 
-New Linux presets in the wizard select **Guest admin tools → RTD · match preset**. Review the chosen profile before launching. This downloads a checksum-verified RTD installer from GitHub and runs it as root in the guest. Choose **No RTD suite** to skip it. Existing profiles default to off. Minecraft presets retain their manager-only install when the suite is off. Custom answers, manual boot and Windows do not run the Linux installer.
+New Linux presets in the wizard select **Guest admin tools → RTD · match preset**. Review the chosen profile before launching. The guest downloads RTD Setup from the current GitHub `main` branch, checks the installer against the fetched Git content and runs it as root. Choose **No RTD suite** to skip it. Existing profiles default to off. Minecraft presets retain their manager-only install when the suite is off. Custom answers, manual boot and Windows do not run the Linux installer.
 
-On an automatic Linux desktop build with **Desktop** or **VDI** tools, Workstation signs in the configured account **once**, sets the RTD wallpaper and opens **RTD Software Bundles** as guest administrator without a password prompt. Anyone with console access can install software during that first session. Choose **Core only** or **No RTD suite** if that is inappropriate. Text servers never get automatic console login. Templates defer the interactive step until each clone starts normally. See [first login and desktop customization](HELP.md#finish-setting-up-a-linux-desktop).
+On an automatic Linux desktop build with **Desktop** or **VDI** tools, Workstation signs in the configured account **once**, sets the RTD wallpaper and opens **RTD Software Bundles** as guest administrator without a password prompt. Anyone with console access can install software during that first session. Choose **Core only** or **No RTD suite** if that is inappropriate. Text servers never get automatic console login. Templates defer the interactive step until each clone starts normally. See [first login and desktop customization](HELP.md#finish-setting-up-a-linux-desktop) or [repair an existing SUSE VM](HELP.md#repair-an-existing-suse-vm).
 
 ## Create and deploy templates
 
@@ -125,6 +125,8 @@ Choose **Processor Compatibility…** on a host or VM overview to [check Windows
 5. On the overview, select [Deploy Template](images/deployment.png). On **Installed**, select the source and click **Deploy**. Keep the suggested name (for example `ubuntu-server-lamp-01`) or enter a unique name that does not start with `template`. Explicitly choose an identity policy and size. Deployment makes a full clone on the source host. Leave the source stopped until Activity confirms completion or cancellation. To request cancellation, select the running clone in Activity and choose **Cancel clone…**. The worker finishes the current disk or identity operation before stopping. Identity customization does not change account passwords. Keep the source size or choose a preset: CPU and RAM change, but the first managed disk only grows. Expand partitions and filesystems in the clone as needed. **Unchanged** copies guest identity and credentials. Use the isolated Linux guest-agent or offline sysprep option where appropriate; review network settings and credentials before first use.
 
 6. To retire a stopped template, select **Installed → Remove** and confirm the host and name. This removes its definition and snapshot metadata, not disk files, existing clones or built-in recipes.
+
+To [insert, replace or eject an ISO while a VM is running](HELP.md#attach-an-iso-to-a-running-machine), right-click the VM and choose **Attach ISO…**. The live change does not alter its saved boot order or hardware.
 
 ## Choose an installation mode
 

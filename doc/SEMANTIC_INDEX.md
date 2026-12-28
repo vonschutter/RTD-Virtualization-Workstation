@@ -52,8 +52,10 @@ Each row adds the description on the left to the search context of the linked de
 | Generate Ubuntu cloud-config or Zorin Ubiquity installation answers | [ubuntu](../rtd_vw/providers.py) → [zorin](../rtd_vw/providers.py) |
 | Generate Fedora and RHEL Kickstart installation files | [fedora](../rtd_vw/providers.py) |
 | Generate openSUSE and SLES AutoYaST or Agama profiles | [suse](../rtd_vw/answers.py) |
+| Recover a SUSE guest missing RTD tools or track first-boot setup | [suse_repair](../rtd_vw/providers.py) → [suse_stage](../rtd_vw/answers.py) → [wait_for_install](../rtd_vw/target.py) |
 | Generate Windows unattended setup, edition selection and VirtIO drivers | [windows](../rtd_vw/answers.py) → [windows_agent_files](../rtd_vw/target.py) |
 | Launch a detached installer and verify first boot via the guest agent | [launch](../rtd_vw/transport.py) → [deploy](../rtd_vw/target.py) → [wait_for_install](../rtd_vw/target.py) |
+| Insert, replace or eject an ISO on a running VM | [Manager.change_disc](../rtd_vw/media.py) → [change_media](../rtd_vw/target.py) → [update_cdrom](../rtd_vw/target.py) |
 | Edit virtual hardware, CPU allocation, RAM and devices | [Hardware.edit](../rtd_vw/hardware.py) → [configure](../rtd_vw/hardware.py) → [resize](../rtd_vw/cloning.py) |
 | Choose a virtual CPU model, sockets, cores and threads | [ProcessorEditor.edit](../rtd_vw/hardware.py) → [edit_cpu](../rtd_vw/processors.py) → [cpu_options](../rtd_vw/target.py) |
 | Check Windows 11 processor requirements and compare hosts before migration | [Window.compare_processors](../rtd_vw/desktop.py) → [compatibility](../rtd_vw/processors.py) → [windows_check](../rtd_vw/processors.py) → [migration_check](../rtd_vw/processors.py) |

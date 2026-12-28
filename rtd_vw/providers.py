@@ -44,22 +44,21 @@ def desktop_setup(p):
 
 
 def packages(p):
-    desktop = []
+    extra = []
     if desktop_setup(p):
-        # The current picker needs YAD. Enterprise media may only ship Zenity,
-        # supported by the companion RTD bundle manager.
-        desktop = ["zenity", "jq"]
+        # Support current GTK and older YAD/Zenity bundle pickers.
+        extra = ["zenity", "jq"]
         if p.distribution in ("ubuntu", "debian", "zorin", "kali", "fedora"):
-            desktop.append("yad")
-        # The pinned Theme Manager needs GTK 3 and a libarchive reader.
+            extra.append("yad")
+        # The Theme Manager needs GTK 3 and a libarchive reader.
         # Let pkgsel/Anaconda supply them while the install sources are active.
         # SUSE's offline media omit bsdtar; resolve it on the target instead.
         if p.distribution in ("debian", "ubuntu", "kali", "zorin"):
-            desktop.extend(
+            extra.extend(
                 ("libarchive-tools", "python3-gi", "gir1.2-gtk-3.0", "libglib2.0-bin")
             )
         elif p.distribution in ("fedora", "rhel"):
-            desktop.extend(
+            extra.extend(
                 (
                     "python3-gobject",
                     "gtk3",
@@ -67,14 +66,34 @@ def packages(p):
                 )
             )
         if p.preset == "fedora-i3":
-            desktop.append("feh")
+            extra.append("feh")
+    if p.rtd_tools != "off" or p.preset.endswith("-minecraft"):
+        # Agama offline media may omit Git. Install it once networking is up.
+        if p.distribution in ("opensuse", "sles"):
+            # YaST accepts package names, not the python3 capability. The
+            # interpreter provider varies with Tumbleweed snapshots.
+            if answers.filename(p) != "agama.json":
+                extra.append("git-core")
+        else:
+            extra.extend(
+                [
+                    "git-core" if p.distribution in ("fedora", "rhel") else "git",
+                    "python3",
+                ]
+            )
+        if (
+            p.distribution in ("opensuse", "sles")
+            and p.version == "tumbleweed"
+            and desktop_setup(p)
+        ):
+            extra.extend(["bsdtar", "typelib-1_0-Gtk-3_0", "xhost"])
     if p.vdi and not p.recipe and p.distribution == "kali":
-        desktop.append("kali-desktop-xfce")
+        extra.append("kali-desktop-xfce")
     return sorted(
         set(
             [
                 "qemu-guest-agent",
-                *desktop,
+                *extra,
                 *p.packages,
                 *(p.recipe.packages if p.recipe else ()),
             ]
@@ -99,13 +118,33 @@ def packages(p):
     )
 
 
-# Install the pinned RTD manager, not an unattended server or license acceptance.
-MINECRAFT_MANAGER = (
-    "curl -fsSL --proto '=https' https://raw.githubusercontent.com/vonschutter/RTD-Core-Admin-Tools/"
-    "e6fec4679b66792b7b64a93f88adbd737629b1ab/modules/minecraft-server-manager.mod/rtd-minecraft-server "
-    "-o /tmp/rtd-minecraft-server && "
-    "echo 5f1d8d895029bcec8acc2b1291a525792660d57b426d95ba475dd1b826637a27'  '/tmp/rtd-minecraft-server "
-    "| sha256sum -c - && install -m 755 /tmp/rtd-minecraft-server /usr/local/bin/rtd-minecraft-server"
+def checkout_file(repo, relative, action):
+    """Run a guest action against the verified file from the current main."""
+    # Keep cleanup in a subshell: the SUSE parent has its own EXIT trap.
+    # The entire command must survive single-quoted d-i and Ubiquity hooks.
+    return (
+        'set -e; ( export TERM="${TERM:-dumb}" GIT_TERMINAL_PROMPT=0; '
+        'dir=$(mktemp -d); cleanup_checkout() { cd /; rm -rf -- "$dir"; }; '
+        'trap cleanup_checkout EXIT; cd "$dir"; '
+        "for attempt in 1 2 3; do "
+        "git -c fetch.fsckObjects=true clone -q --depth=1 --no-tags --single-branch "
+        f'--branch main -- https://github.com/vonschutter/{repo}.git "src$attempt" && break; '
+        'test "$attempt" != 3 || exit 1; sleep 5; done; '
+        'cd "src$attempt"; '
+        "branch=$(git rev-parse --verify refs/remotes/origin/main); "
+        'test "$(git rev-parse --verify HEAD)" = "$branch"; '
+        f"test -f {relative} && test ! -L {relative} || exit 1; "
+        f'git show refs/remotes/origin/main:{relative} > "$dir/original"; '
+        'checksum=$(sha256sum "$dir/original"); '
+        f'echo "${{checksum%% *}}  {relative}" | sha256sum -c -; '
+        f"{action} )"
+    )
+
+
+MINECRAFT_MANAGER = checkout_file(
+    "RTD-Core-Admin-Tools",
+    "modules/minecraft-server-manager.mod/rtd-minecraft-server",
+    "install -m 755 modules/minecraft-server-manager.mod/rtd-minecraft-server /usr/local/bin/rtd-minecraft-server",
 )
 
 
@@ -115,16 +154,15 @@ def desktop_install(p):
     payload = Path(guest_setup.__file__).read_bytes()
     encoded = base64.b64encode(gzip.compress(payload, mtime=0)).decode()
     kind = "template" if p.template_role != "none" else "machine"
-    phase = "live" if p.distribution in ("opensuse", "sles") else "installer"
     return (
         f"echo {encoded} | base64 -d | gzip -d > guest_setup.py; "
         f"install -Dm644 guest_setup.py {guest_setup.SCRIPT}; "
-        f"python3 -I {guest_setup.SCRIPT} stage {p.username} {p.preset or 'default'} {kind} {phase}; "
+        f"python3 -I {guest_setup.SCRIPT} stage {p.username} {p.preset or 'default'} {kind} installer; "
     )
 
 
 def tools_install(p):
-    """Fetch the release installer, never the developer's host checkout."""
+    """Fetch RTD Setup from main, never the developer's host checkout."""
     profile = p.tools_profile
     if profile == "off":
         return ""
@@ -137,16 +175,13 @@ def tools_install(p):
     if desktop_setup(p):
         configure += desktop_install(p)
     handoff = "oem" if profile == "headless" else "tools-only"
-    return (
-        'set -e; export TERM="${TERM:-dumb}"; dir=$(mktemp -d); cd "$dir"; '
-        'curl --retry 4 -fsSL --proto "=https" '
-        "https://raw.githubusercontent.com/vonschutter/RTD-Setup/72a065a297f6cbec408a4b41bf74f60b2a5bd486/rtd-me.sh.cmd "
-        "-o rtd-me.sh.cmd; "
-        'echo "c6b1bf1dace1c2ab56083fb686548f660e17da5aa09649bc155c624d1ee81495  rtd-me.sh.cmd" | sha256sum -c -; '
+    return checkout_file(
+        "RTD-Setup",
+        "rtd-me.sh.cmd",
         f"bash rtd-me.sh.cmd --noninteractive --handoff {handoff} --profile {profile}; "
         f'test "$(cat /var/lib/rtd/components-ready)" = {profile}; '
         "test -x /usr/local/bin/rtd-self-update; "
-        f'{configure}cd /; rm -rf -- "$dir"'
+        f"{configure}",
     )
 
 
@@ -286,9 +321,8 @@ def plan(
         data["tools_profile"] = p.tools_profile
         if desktop_setup(p):
             data["desktop_setup"] = True
-        if data["answer_name"] == "agama.json":
-            # Use installed-system networking, never the offline Agama installer.
-            data["tools_install"] = tools_install(p)
+        if data["answer_name"] in ("autoyast.xml", "agama.json"):
+            data["first_boot_setup"] = True
     data["seed" if p.distribution == "ubuntu" else "answer"] = document
     return data
 
@@ -313,15 +347,13 @@ def debian(p, secret=None):
     # Install bootstrap dependencies during pkgsel. In-target apt-get update
     # can still see the netinst CD-ROM and abort before Git is installed.
     required = {"sudo", "openssh-server", *packages(p)}
-    if p.rtd_tools != "off":
-        required.update(("git", "python3"))
     late = "set -e"
     if p.user_group:
         late += f"; in-target groupadd -f {p.group}; in-target usermod -aG {p.group} {p.username}"
     if p.rtd_tools != "off":
         late += f"; in-target /bin/bash -ec '{tools_install(p)}' || exit 1"
     elif p.preset == "debian-minecraft":
-        late += f'; in-target sh -c "{MINECRAFT_MANAGER}"'
+        late += f"; in-target /bin/bash -ec '{MINECRAFT_MANAGER}' || exit 1"
     # Kali's installer normally loads these from /simple-cdd/kali.preseed.
     # Direct kernel boot bypasses the DVD menu and its profile selection.
     kali = p.distribution == "kali"
@@ -459,6 +491,36 @@ touch /etc/rtd-installed
 
 def suse(p, secret=None):
     return answers.suse(p, password_hash(secret), packages(p), tools_install(p))
+
+
+def suse_repair(p):
+    """Export the same first-boot workflow, without disks or account creation."""
+    if (
+        p.distribution not in ("opensuse", "sles")
+        or p.tools_profile == "off"
+        or p.template_role != "none"
+    ):
+        raise ValueError("Choose an automatic SUSE machine with RTD tools")
+    stage = answers.suse_stage(p, tools_install(p))
+    return f"""#!/bin/bash
+# RTD Workstation: prepare missing RTD setup on an installed SUSE VM.
+# Run inside the guest as the intended account: sudo bash ./repair-rtd.sh
+# No partitions or passwords are changed. Reboot when ready for setup.
+set -eu
+[ "$EUID" = 0 ] || {{ echo "Run inside the guest with sudo bash $0" >&2; exit 1; }}
+systemd-detect-virt --vm --quiet && command -v zypper >/dev/null || {{
+    echo "This repair is for an installed SUSE virtual machine only." >&2; exit 1;
+}}
+[ "${{SUDO_USER:-{p.username}}}" = "{p.username}" ] && id {p.username} >/dev/null || {{
+    echo "Sign in as {p.username} or regenerate the script with the correct username." >&2; exit 1;
+}}
+if [ -e /etc/rtd-installed ] || [ -e /var/lib/rtd/workstation-login-used ]; then
+    echo "Setup has already run. No automatic sign-in was armed." >&2; exit 1
+fi
+{stage}
+systemctl daemon-reload
+echo "RTD setup for {p.username} is scheduled. Save your work and reboot the guest."
+"""
 
 
 def zorin(p, secret=None):

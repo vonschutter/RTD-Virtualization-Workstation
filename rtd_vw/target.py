@@ -913,7 +913,9 @@ def command(p, iso, seed=None, pw=None):
         # Do not let an unknown/new Linux osinfo ID select legacy QXL.
         # Virtio 2D requires neither host GL nor a render device.
         heads = p.get("monitors", 1)
-        if heads > 1 or (p["distribution"] != "windows" and p.get("install_mode") != "manual"):
+        if heads > 1 or (
+            p["distribution"] != "windows" and p.get("install_mode") != "manual"
+        ):
             args += ["--video", "virtio,heads=" + str(heads)]
     if p["autostart"]:
         args += ["--autostart"]
@@ -940,7 +942,7 @@ def command(p, iso, seed=None, pw=None):
         args += ["--disk", f"path={seed},device=cdrom,readonly=on"]
         if p["distribution"] == "windows":
             return args + ["--cdrom", str(iso)]
-        if builtin_autoyast(p):
+        if needs_yast_dvd(p):
             # virt-install ejects the installation DVD when defining the disk boot.
             # Restore it before starting YaST's second stage.
             args.append("--noreboot")
@@ -1032,6 +1034,12 @@ def builtin_autoyast(p):
     return p.get("answer_name") == "autoyast.xml" and not p.get("custom_answer")
 
 
+def needs_yast_dvd(p):
+    # The staged bootstrap runs on the installed disk. Only the traditional
+    # YaST second stage still needs the DVD after reboot.
+    return builtin_autoyast(p) and not p.get("first_boot_setup")
+
+
 def restore_install_dvd(dom, iso):
     """Populate the installer tray emptied by virt-install, never the answer CD."""
     flags = libvirt.VIR_DOMAIN_AFFECT_CONFIG
@@ -1049,9 +1057,18 @@ def restore_install_dvd(dom, iso):
     raise RuntimeError("Cannot restore installation DVD for YaST configuration")
 
 
+SUSE_BOOT_STEPS = {
+    b"starting": "Checking installed SUSE account",
+    b"prerequisites": "Preparing RTD dependencies",
+    b"tools": "Installing RTD tools on the installed SUSE system",
+    b"desktop": "Preparing the first desktop login",
+}
+
+
 def wait_for_install(dom, p, report):
     windows = p["distribution"] == "windows"
     report("Waiting for guest agent and installed system")
+    last_phase = None
     for _ in range(360):
         try:
             if windows:
@@ -1067,6 +1084,18 @@ def wait_for_install(dom, p, report):
                     )
                     == 0
                 )
+            elif p.get("first_boot_setup"):
+                phase = guest_file(dom, "/etc/rtd-bootstrap-status")
+                if phase.startswith(b"failed:"):
+                    step = SUSE_BOOT_STEPS.get(phase[7:], "RTD first boot")
+                    raise RuntimeError(
+                        f"Setup failed: {step}. Check journalctl -b -u rtd-bootstrap.service "
+                        "inside the guest. Correct the problem and reboot to retry setup."
+                    )
+                if phase in SUSE_BOOT_STEPS and phase != last_phase:
+                    report(SUSE_BOOT_STEPS[phase])
+                    last_phase = phase
+                ready = phase == b"complete"
             elif builtin_autoyast(p):
                 # Tumbleweed disables guest-exec. YaST checks the account and
                 # writes this marker in stage two, not during disk installation.
@@ -1098,15 +1127,24 @@ def wait_for_install(dom, p, report):
             pass
         time.sleep(5)
     else:
+        if p.get("first_boot_setup"):
+            raise RuntimeError(
+                "SUSE setup was not confirmed. Check the console, qemu-guest-agent "
+                "and journalctl -b -u rtd-bootstrap.service inside the guest."
+            )
         raise RuntimeError("Cannot verify installed OS: check guest agent and console")
 
 
 def guest_receipt(dom, name):
+    return guest_file(dom, "/var/lib/rtd/" + name)
+
+
+def guest_file(dom, path):
     # Even guests without guest-exec can report readiness via guest-file.
-    handle = agent(dom, "file-open", path="/var/lib/rtd/" + name, mode="r")
+    handle = agent(dom, "file-open", path=path, mode="r")
     try:
         result = agent(dom, "file-read", handle=handle, count=64)
-        return base64.b64decode(result["buf-b64"]).strip()
+        return base64.b64decode(result.get("buf-b64", "")).strip()
     finally:
         agent(dom, "file-close", handle=handle)
 
@@ -1122,7 +1160,12 @@ def verify_desktop(dom, p, report):
     # Allow for the greeter, wallpaper setup and OEM package checks.
     for _ in range(180):
         try:
-            if guest_receipt(dom, "workstation-desktop-ready") == expected.encode():
+            receipt = (
+                guest_file(dom, "/etc/rtd-desktop-status")
+                if p.get("first_boot_setup")
+                else guest_receipt(dom, "workstation-desktop-ready")
+            )
+            if receipt == expected.encode():
                 return
             break
         except libvirt.libvirtError:
@@ -1138,10 +1181,12 @@ def verify(dom, p, report, *, ready=False):
         wait_for_install(dom, p, report)
     if p.get("tools_profile"):
         report("Checking RTD guest tools: " + p["tools_profile"])
-        if p.get("tools_install"):
-            if execute(dom, "/bin/bash", ["-ec", p["tools_install"]], 1800) != 0:
-                raise RuntimeError("RTD installation failed on the installed guest")
-        if guest_receipt(dom, "components-ready") != p["tools_profile"].encode():
+        installed = (
+            guest_file(dom, "/etc/rtd-installed")
+            if p.get("first_boot_setup")
+            else guest_receipt(dom, "components-ready")
+        )
+        if installed != p["tools_profile"].encode():
             raise RuntimeError("RTD guest profile does not match the deployment")
         if p.get("desktop_setup"):
             verify_desktop(dom, p, report)
@@ -1266,6 +1311,8 @@ def stage_media(conn, pool, p, source, kind, root):
             uuid=p["uuid"],
             size=stat.st_size,
         )
+        if kind == "live":
+            receipt["image"] = source.name
         with tempfile.TemporaryDirectory(dir=root) as folder:
             temp = Path(folder) / "receipt"
             temp.write_text(json.dumps(receipt))
@@ -1277,7 +1324,7 @@ def stage_media(conn, pool, p, source, kind, root):
 
 
 def staged_volume(conn, root, token):
-    if not re.fullmatch(r"[a-f0-9]{32}-(installer|answer)", token):
+    if not re.fullmatch(r"[a-f0-9]{32}-(installer|answer|live)", token):
         raise ValueError("Invalid media receipt")
     file = root / f"stage-{token}.json"
     if file.is_symlink():
@@ -1384,12 +1431,213 @@ def staged_media(uri, token=None):
                 raise ValueError(
                     "Installation still running; keep its media attached."
                 ) from None
-            check_references(conn, record, eject=True)
+            # A temporary live attachment must never edit a saved definition.
+            check_references(conn, record, eject=not token.endswith("-live"))
             check_references(conn, record)
             _, volume = staged_volume(conn, root, token)
             volume.delete(0)
             (root / f"stage-{token}.json").unlink()
+            if token.endswith("-live"):
+                Path(log.name).unlink()
     return []
+
+
+def live_guest(conn, guest, instance=None):
+    """Bind the picker to this boot, not just a reusable name or persistent UUID."""
+    dom = deployment_domain(conn, guest)
+    if dom.info()[0] not in (libvirt.VIR_DOMAIN_RUNNING, libvirt.VIR_DOMAIN_PAUSED):
+        raise ValueError("Start or resume the machine before inserting a disc.")
+    if instance is not None and dom.ID() != instance:
+        raise ValueError("The machine restarted. Refresh its CD/DVD drives and retry.")
+    xml = ET.fromstring(dom.XMLDesc(0))
+    if xml.find("metadata/{urn:rtd:workstation:clone:1}pending") is not None:
+        raise ValueError("Wait for the clone to finish before changing media.")
+    return dom, xml
+
+
+def cdroms(xml):
+    """Only file-backed optical drives can be changed to another file here."""
+    return {
+        disk.find("target").get("dev"): disk
+        for disk in xml.findall("./devices/disk[@device='cdrom'][@type='file']")
+        if disk.find("target") is not None
+    }
+
+
+def disc_path(disk):
+    source = disk.find("source")
+    return source.get("file", "") if source is not None else ""
+
+
+def live_token(path):
+    match = re.fullmatch(r"rtd-([0-9a-f]{32}-live)\.iso", Path(path).name)
+    return match[1] if match else None
+
+
+def live_media(uri, guest, directory=None):
+    """Return only the current optical trays and images on the selected VM host."""
+    drives = []
+    with closing(libvirt.open(uri)) as conn:
+        dom, xml = live_guest(conn, guest)
+        instance = dom.ID()
+        for dev, disk in cdroms(xml).items():
+            path = disc_path(disk)
+            label = Path(path).name
+            token = live_token(path)
+            if token:
+                with suppress(OSError, ValueError, KeyError, libvirt.libvirtError):
+                    receipt, _ = staged_volume(conn, state_root(create=False), token)
+                    if receipt["path"] == path:
+                        label = receipt["image"]
+            drives.append(dict(dev=dev, path=path, label=label))
+    images = [r for r in media_inventory(uri, directory) if not live_token(r["path"])]
+    return dict(instance=instance, drives=drives, images=images)
+
+
+def live_pool(conn, xml, size):
+    """Prefer a guest disk's directory, then the standard image and boot pools."""
+    folders = [
+        str(Path(src.get("file")).parent)
+        for src in xml.findall("./devices/disk[@device='disk']/source[@file]")
+    ] + ["/var/lib/libvirt/images", str(BOOT)]
+    eligible = {}
+    for pool in conn.listAllStoragePools(libvirt.VIR_CONNECT_LIST_STORAGE_POOLS_ACTIVE):
+        definition = ET.fromstring(pool.XMLDesc(0))
+        folder = definition.findtext("target/path")
+        if definition.get("type") == "dir" and pool.info()[3] >= size:
+            if folder in folders or pool.name() == "default":
+                eligible[folder] = pool
+    for folder in folders:
+        if folder in eligible:
+            return eligible[folder]
+    return next(iter(eligible.values()), None)
+
+
+def selected_cdrom(xml, dev, previous):
+    disk = cdroms(xml).get(dev)
+    if disk is None or disc_path(disk) != previous:
+        raise ValueError("The CD/DVD drive changed. Refresh and select it again.")
+    return disk
+
+
+def update_cdrom(dom, xml, dev, previous, path):
+    """Change one live tray without force, or hot-plug a read-only optical drive."""
+    live = libvirt.VIR_DOMAIN_AFFECT_LIVE
+    if dev:
+        disk = selected_cdrom(xml, dev, previous)
+        if path == previous:
+            raise ValueError("That disc is already in the selected drive.")
+        for child in list(disk):
+            if child.tag in ("source", "backingStore"):
+                disk.remove(child)
+        disk.find("target").attrib.pop("tray", None)
+        driver = disk.find("driver")
+        if driver is None:
+            driver = ET.SubElement(disk, "driver", name="qemu")
+        driver.set("type", "raw")
+        if disk.find("readonly") is None:
+            ET.SubElement(disk, "readonly")
+        if path:
+            ET.SubElement(disk, "source", file=path)
+        try:
+            dom.updateDeviceFlags(ET.tostring(disk, encoding="unicode"), live)
+        except libvirt.libvirtError as exc:
+            if previous:
+                raise ValueError(
+                    "Could not change the disc. Unmount it in the guest, refresh "
+                    "and try again. " + str(exc)
+                ) from exc
+            raise
+        return
+    if not path or previous:
+        raise ValueError("Select an occupied CD/DVD drive to eject.")
+    used = {node.get("dev") for node in xml.findall("./devices/disk/target")}
+    target = next(
+        ("sd" + c for c in "abcdefghijklmnopqrstuvwxyz" if "sd" + c not in used), None
+    )
+    if not target:
+        raise ValueError("No free CD/DVD device name. Select an existing drive.")
+    # IDE and SATA cannot be hot-plugged. Prefer an existing controller.
+    buses = {
+        c.get("type")
+        for c in xml.findall("./devices/controller")
+        if c.get("model") != "none"
+    }
+    bus = "usb" if "usb" in buses else "scsi"
+    disk = ET.Element("disk", type="file", device="cdrom")
+    ET.SubElement(disk, "driver", name="qemu", type="raw")
+    ET.SubElement(disk, "source", file=path)
+    ET.SubElement(disk, "target", dev=target, bus=bus)
+    ET.SubElement(disk, "readonly")
+    try:
+        dom.attachDeviceFlags(ET.tostring(disk, encoding="unicode"), live)
+    except libvirt.libvirtError as exc:
+        raise ValueError(
+            "Cannot add a temporary CD/DVD drive. Use an existing tray or shut down "
+            "and add CD/DVD in Machine Settings. " + str(exc)
+        ) from exc
+
+
+def change_media(uri, guest, instance, dev, previous, path):
+    """Insert/eject on the VM host. Only private system copies need staging."""
+    source = Path(path) if path else None
+    if source and (
+        not source.is_absolute()
+        or source.suffix.lower() != ".iso"
+        or source.is_symlink()
+        or not source.is_file()
+        or not source.stat().st_size
+        or not os.access(source, os.R_OK)
+    ):
+        raise ValueError("Choose a readable, nonempty ISO file on this host.")
+    job = None
+    with closing(libvirt.open(uri)) as conn, ExitStack() as stack:
+        dom, xml = live_guest(conn, guest, instance)
+        if dev:
+            selected_cdrom(xml, dev, previous)
+        # A system QEMU process normally cannot traverse the user's home.
+        # Never chmod the original or grant access to its parent directories.
+        if source and uri == "qemu:///system" and source.parent != BOOT:
+            pool = live_pool(conn, xml, source.stat().st_size)
+            if pool:
+                root = state_root()
+                job = os.urandom(16).hex()
+                plan = dict(guest, id=job, pool=pool.name())
+                guard = stack.enter_context((root / (job + ".jsonl")).open("x"))
+                fcntl.flock(guard, fcntl.LOCK_EX)
+                try:
+                    volume = stage_media(conn, pool, plan, source, "live", root)
+                except Exception:
+                    Path(guard.name).unlink()
+                    raise
+                path = volume.path()
+        try:
+            # A large upload may outlive a reboot or another viewer's change.
+            if job:
+                dom, xml = live_guest(conn, guest, instance)
+            update_cdrom(dom, xml, dev, previous, path)
+        except Exception:
+            if job:
+                stack.close()
+                # Never remove a volume if libvirt attached it before returning
+                # an error. Retain the receipt for Media Manager in that case.
+                with suppress(
+                    OSError, ValueError, KeyError, libvirt.libvirtError, ET.ParseError
+                ):
+                    staged_media(uri, job + "-live")
+            raise
+    token = live_token(previous)
+    if token and uri == "qemu:///system":
+        try:
+            with closing(libvirt.open(uri)) as conn:
+                receipt, _ = staged_volume(conn, state_root(create=False), token)
+            if receipt["path"] == previous and receipt["uuid"] == guest["uuid"]:
+                staged_media(uri, token)
+        except (OSError, ValueError, KeyError, libvirt.libvirtError, ET.ParseError):
+            return (
+                "A staging copy remains. Check Media Manager → Clean Up Staged Media."
+            )
+    return ""
 
 
 def deployment_domain(conn, p):
@@ -1524,10 +1772,10 @@ def deploy(p, root, report):
         if manual:
             return dom
         # Windows specialize and YaST configuration need media across reboot.
-        staged = bool(p.get("virtio_iso")) or builtin_autoyast(p)
+        staged = bool(p.get("virtio_iso")) or needs_yast_dvd(p)
         try:
             if not dom.isActive():
-                if builtin_autoyast(p):
+                if needs_yast_dvd(p):
                     restore_install_dvd(dom, iso)
                 dom.create()
             if staged:
