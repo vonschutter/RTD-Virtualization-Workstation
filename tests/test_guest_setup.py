@@ -61,7 +61,7 @@ def test_linux_handoffs(key, tmp_path, monkeypatch):
             gzip.decompress(base64.b64decode(encoded))
             == Path(setup.__file__).read_bytes()
         )
-        assert {"zenity", "yad"} & set(providers.packages(p))
+        assert "zenity" in providers.packages(p) and "yad" not in providers.packages(p)
 
 
 @pytest.mark.parametrize(
@@ -182,13 +182,10 @@ def guest(tmp_path, monkeypatch):
         "/bin/bash\0" + setup.OEM + "\0--first-login-bundle-manager\0",
     )
     setup.write("/proc/4321/task/4321/children", "4322 ")
-    setup.write("/proc/4322/comm", "bash\n")
-    setup.write(
-        "/proc/4322/cmdline",
-        "bash\0/opt/rtd/modules/oem-bundle-manager.mod/rtd-oem-bundle-manager\0",
-    )
+    setup.write(setup.GTK_PICKER, "# GTK bundle manager")
+    setup.write("/proc/4322/cmdline", "python3\0-I\0-B\0" + setup.GTK_PICKER + "\0")
     setup.write("/proc/4322/task/4322/children", "4323 ")
-    setup.write("/proc/4323/comm", "yad\n")
+    setup.write("/proc/4323/cmdline", "zenity\0--question\0")
     monkeypatch.setattr(setup, "subprocess", commands)
     return commands
 
@@ -373,15 +370,11 @@ def test_running_guest_does_not_displace_a_session(guest):
     assert not any("restart" in c.args[0] for c in guest.run.call_args_list)
 
 
-def test_zenity_bundle_picker_for_enterprise_media(guest, monkeypatch):
-    monkeypatch.setattr(
-        setup.shutil, "which", lambda name: None if name == "yad" else name
-    )
-    setup.write("/proc/4323/comm", "zenity\n")
-    setup.launch_oem("alice", 1000)
-    (launch,) = oem_launches(guest)
-    assert launch[-2:] == [setup.OEM, "--first-login-bundle-manager"]
-    assert any("BindReadOnlyPaths=" in a and "manager-legacy:" in a for a in launch)
+def test_missing_gtk_manager_cannot_fall_back_to_old_picker(guest):
+    setup.Path(setup.GTK_PICKER).unlink()
+    with pytest.raises(RuntimeError, match="Software Bundles GTK"):
+        setup.stage("alice", "opensuse-gnome", "machine", "installer")
+    assert not oem_launches(guest)
 
 
 @pytest.mark.parametrize(
@@ -508,7 +501,7 @@ def test_suse_modern_picker_needs_no_legacy_bind_mount(guest, monkeypatch):
         setup.shutil, "which", lambda name: None if name == "yad" else name
     )
     setup.write("/proc/4322/cmdline", "python3\0-I\0-B\0" + setup.GTK_PICKER + "\0")
-    setup.Path("/proc/4323/comm").unlink()
+    setup.Path("/proc/4323/cmdline").unlink()
     setup.stage("alice", "opensuse-gnome", "machine", "installer")
     setup.launch_oem("alice", 1000)
     (launch,) = oem_launches(guest)
@@ -517,10 +510,12 @@ def test_suse_modern_picker_needs_no_legacy_bind_mount(guest, monkeypatch):
 
 def test_theme_studio_replaces_retired_manager_and_suse_keeps_readable_status(guest):
     setup.write("/usr/local/bin/rtd-theme-studio", "# installed")
+    setup.write("/usr/share/applications/rtd-theme-studio.desktop", "[Desktop Entry]\nIcon=/test/studio.svg\n")
     setup.write("/etc/rtd-bootstrap-status", "tools")
     setup.stage("alice", "opensuse-gnome", "template", "installer")
     launcher = setup.Path("/usr/local/share/applications/rtd-theme-studio.desktop")
     assert "plus-themes.sh --studio" in launcher.read_text()
+    assert "Icon=/test/studio.svg" in launcher.read_text()
     assert not setup.Path(
         "/usr/local/share/applications/rtd-theme-manager.desktop"
     ).exists()
@@ -543,6 +538,9 @@ def test_repair_uses_the_same_bootstrap_without_installing_an_os():
     assert "systemd-detect-virt --vm" in script and "SUDO_USER" in script
     assert "workstation-login-used" in script and "rtd-bootstrap.service" in script
     assert providers.tools_install(p) in script
+    refresh = script.split("if [ -e /etc/rtd-installed ]", 1)[1].split("exit 0", 1)[0]
+    assert "--update --handoff tools-only" in refresh and "unix-user:alice" in refresh
+    assert "rtd-first-login" not in refresh and "rtd-bootstrap.service" not in refresh
     for term in (
         "<partitioning",
         "user_password",

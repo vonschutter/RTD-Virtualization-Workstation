@@ -22,6 +22,21 @@ def filename(p):
     }[p.distribution]
 
 
+def suse_admin(p):
+    """Choose the installation account for local admin challenges, not locked root."""
+    return f"""mkdir -p /etc/polkit-1/rules.d
+cat > /etc/polkit-1/rules.d/40-rtd-workstation.rules <<'RTD_ADMIN'
+// RTD Workstation: choose the local administrator's identity, never grant access.
+polkit.addAdminRule(function(action, subject) {{
+    if (subject.local && subject.active && subject.user === "{p.username}") {{
+        return ["unix-user:{p.username}"];
+    }}
+}});
+RTD_ADMIN
+chmod 0644 /etc/polkit-1/rules.d/40-rtd-workstation.rules
+"""
+
+
 def suse_stage(p, tools):
     """Like rtd-vm-tool, only write files in the installer, never download there."""
     # No guest-exec, passwordless sudo, third-party repositories or weakening
@@ -123,10 +138,15 @@ chown {p.username}:"$group" "$home/.ssh/authorized_keys"
 chmod 0600 "$home/.ssh/authorized_keys"
 """
             post.append({"name": "rtd-user-keys", "chroot": True, "content": content})
-        if tools:
-            post.append({"name": "rtd-bootstrap", "chroot": True, "content": stage})
-        if post:
-            data["scripts"] = {"post": post}
+        admin = "#!/bin/bash\nset -eu\n" + suse_admin(p)
+        post.append(
+            {
+                "name": "rtd-bootstrap" if tools else "rtd-admin",
+                "chroot": True,
+                "content": admin + stage.removeprefix("#!/bin/bash\n"),
+            }
+        )
+        data["scripts"] = {"post": post}
         return json.dumps(data, indent=2)
     keys = "".join(f"<listentry>{escape(k)}</listentry>" for k in p.ssh_keys)
     disk = "vda" if p.bus == "virtio" else "sda"
@@ -155,6 +175,7 @@ set -eu
 install -d -m 0750 /etc/sudoers.d
 printf '%s\\n' 'Defaults:{p.username} !targetpw' '{p.username} ALL=(ALL) ALL' > /etc/sudoers.d/rtd-user
 chmod 0440 /etc/sudoers.d/rtd-user
+{suse_admin(p)}
 {stage.removeprefix("#!/bin/bash")}
 ]]></source></script></chroot-scripts>"""
     if not tools:

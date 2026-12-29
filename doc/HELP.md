@@ -71,6 +71,8 @@ On an automatic Linux desktop build with **Desktop** or **VDI** tools, Workstati
 
 ![The Software Bundle Manager on Ubuntu with Install Bundles at the bottom left](images/guest-bundles.png)
 
+To configure the desktop, choose **OEM setup** in RTD Software Bundles. Choose one system action, select **Review changes**, read the effects and choose **Apply**. Pending software selections, including failed packages, stay in the software tab. You do not need to discard them. OEM changes cannot be uninstalled like applications.
+
 4. To change the appearance, search the guest’s application overview for **RTD Theme Studio**, **plus-themes** or the older **RTD Plus! Theme Manager**, or open the **RTD** menu. Launch it as the desktop user, not with sudo. In GNOME choose **Plus! Themes**, select a theme and check which parts to apply. On Plasma the manager offers the KDE themes and opens System Settings.
 
 **If a theme needs additional software:** Desktop builds prepare the GTK bindings and an archive reader inside the guest. If Theme Manager offers to install a missing package, review its name and approve the installation to continue. Shell and layout extensions may require signing out and back in. With an older manager that only reports a missing reader, repair RTD Setup inside the guest, then retry **Apply selected parts**. Do not run Theme Manager itself with sudo.
@@ -83,13 +85,16 @@ On an automatic Linux desktop build with **Desktop** or **VDI** tools, Workstati
 
 ### Repair an existing SUSE VM
 
-If Tumbleweed or Leap reached the desktop but RTD tools are missing, you do not have to reinstall the OS. Use this only on your own VM, not a template or the virtualization host.
+If Tumbleweed or Leap reached the desktop but RTD tools are missing, shortcuts are absent or GNOME asks for a locked Administrator account, you do not have to reinstall the OS. Use this only on your own VM, not a template or the virtualization host.
 
-1. In the **guest**, check `cat /etc/rtd-bootstrap-status`. If it shows a failed step, read `sudo journalctl -b -u rtd-bootstrap.service`. Restore repository or network access and reboot to retry. If it says `complete`, use the first-login troubleshooting steps above instead.
-2. If the file does **not** exist and RTD setup never ran, take a snapshot. On the workstation open **☰ → Auto Unattend Editor**. Choose the guest's SUSE release, matching desktop preset, **RTD · match preset** and the existing username (check with `id -un` in the guest).
+1. In the **guest**, check `cat /etc/rtd-bootstrap-status`. If it shows a failed step, read `sudo journalctl -b -u rtd-bootstrap.service`. Restore repository or network access and reboot to retry. If it says `complete`, the repair updates the managed suite without repeating automatic login.
+2. Take a snapshot before repairing the guest. On the workstation open **☰ → Auto Unattend Editor**. Choose the guest's SUSE release, matching desktop preset, **RTD · match preset** and the existing username (check with `id -un` in the guest).
 3. In **Preview** choose **repair-rtd.sh → Save Repair Script…**. Save it as `repair-rtd.sh`. Transfer just this script to the guest. If you have a repair ISO, [attach it to the running VM](#attach-an-iso-to-a-running-machine) instead and open the disc in the guest. The script contains no password, disk setup or custom post-install commands.
-4. Sign in as the intended guest user, open a terminal in the folder containing the script and run `sudo bash ./repair-rtd.sh`. It schedules setup without changing partitions or restarting the machine.
-5. Save your work and reboot the guest with network access. A desktop preset signs in **once** and opens the privileged bundle picker. Keep the console private. The next boot should return to normal sign-in.
+4. Sign in as the intended guest user, open a terminal in the folder containing the script and run `sudo bash ./repair-rtd.sh`. Enter that account’s login password. The repair does not change passwords, partitions or boot order.
+5. **If RTD was already installed**, the script updates the suite from GitHub and repairs graphical administrator prompts. Sign out and back in. Press **Super+A** and look for the **RTD** folder, or search for **RTD Software Bundles**. If needed, run `bash /opt/rtd/core/_rtd_library --app-folder` as the GNOME desktop user, without sudo. Later authentication prompts should name that user, not root.
+6. **If setup never ran**, save your work and reboot the guest with network access. A desktop preset signs in **once** and opens the privileged bundle picker. Keep the console private. The next boot should return to normal sign-in.
+
+The optional **Arc GTK theme** is separate from the Arc icons supplied by Theme Studio. Tumbleweed uses `gtk3-metatheme-arc` when available. Choose **RAR extraction** for Unarchiver, and **Extension Manager** for the SUSE package. If AppIndicator came from GNOME Extensions, sign out and back in before enabling it in Extensions.
 
 ![Tumbleweed GNOME after repair, showing RTD Software Bundles next to the openSUSE welcome window](images/guest-tumbleweed.png)
 
@@ -104,7 +109,7 @@ If you want the complete first-login experience on a previously built **Ubuntu G
 3. In the **guest** terminal, run:
 
 ```bash
-sudo apt install yad zenity jq
+sudo apt install python3-gi gir1.2-gtk-3.0 zenity jq
 sudo bash /opt/rtd/core/rtd-oem-enable-config.sh headless oem
 sudo install -Dm644 guest_setup.py /usr/local/lib/rtd-workstation/guest_setup.py
 sudo python3 -I /usr/local/lib/rtd-workstation/guest_setup.py stage "$(id -un)" ubuntu-gnome machine installer
@@ -638,7 +643,7 @@ If no compatible font is found, install a monospace Nerd Font on the workstation
 
 ![The same prompt in the default terminal font and SauceCodePro Nerd Font](images/prompt-fonts.png)
 
-A login banner containing Bash code is a separate guest-side issue. Fedora displays files in `/etc/motd.d` as text. For an older RTD guest, copy the updated RTD-Setup helper `core/rtd-login-setup.sh` to the guest. As the affected account, run `bash rtd-login-setup.sh --user` to repair the legacy X11 startup command, then `sudo bash rtd-login-setup.sh --system` to repair the greeting. Log out and reconnect. Do not rerun full OEM setup or execute a script copied from a login banner.
+A login banner containing Bash code is a separate guest-side issue. Fedora displays files in `/etc/motd.d` as text. For an older RTD guest, update Core as a unit and run `cd /opt/rtd/core`. The login entry point requires the adjacent library and configuration. As the affected account, run `bash rtd-login-setup.sh --user` to repair the legacy X11 startup command, then `sudo bash rtd-login-setup.sh --system` to repair the greeting. Log out and reconnect. Do not rerun full OEM setup or execute a script copied from a login banner.
 
 ### Return to an open SSH session
 

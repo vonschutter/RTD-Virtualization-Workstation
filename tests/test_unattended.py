@@ -375,7 +375,14 @@ def test_suse_tools_run_after_boot_not_during_install(
             "spice-vdagent",
         } <= selected
         assert not {"python3", "python3-gobject-Gdk"} & selected
+        if release == "tumbleweed" and preset == "opensuse-gnome":
+            assert {"sassc", "glib2-tools", "glib2-devel"} <= selected
+            assert "arc-theme" not in selected
     assert not target.needs_yast_dvd(plan)
+    assert "polkit.addAdminRule(" in script
+    assert 'subject.local && subject.active && subject.user === "tester"' in script
+    assert 'return ["unix-user:tester"]' in script
+    assert "polkit.Result.YES" not in script and "NOPASSWD" not in script
     before, boot = script.split("<<'RTD_BOOT'\n")
     bootstrap, after = boot.split("\nRTD_BOOT\n")
     for code in (script, bootstrap):

@@ -161,6 +161,9 @@ def test_staged_install_and_upgrade(tmp_path):
             "Exec=/opt/rtd-virtualization-workstation/rtd-workstation\n"
             in menu.read_text()
         )
+        assert "Icon=/opt/rtd-virtualization-workstation/rtd_vw/rtd-vw.svg" in menu.read_text()
+        assert (app / "rtd_vw/rtd-vw.svg").is_file()
+        assert "rtd_vw/rtd-vw.svg" in (app / ".rtd-files").read_text()
         for asset in (
             "doc/HELP.md",
             "doc/images/desktop.png",

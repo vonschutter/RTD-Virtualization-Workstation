@@ -44,7 +44,7 @@ from .widgets import (
 )
 
 FORMATS = {
-    "repair-rtd.sh": "SUSE repair · Save as repair-rtd.sh, run with sudo inside the existing guest and reboot. No disk setup.",
+    "repair-rtd.sh": "Run with sudo inside the SUSE guest. Update installed RTD tools and administrator prompts, or schedule missing setup. No disk setup.",
     "user-data": "Cloud-config",
     "preseed.cfg": "Preseed",
     "kickstart.cfg": "Kickstart",

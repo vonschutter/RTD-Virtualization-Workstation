@@ -352,7 +352,9 @@ def test_native_answers(dist, version, filename, tmp_path, monkeypatch):
         data = json.loads(doc)
         assert "sshPublicKeys" not in data["user"] and "root" not in data
         assert data["localization"]["timezone"] == "UTC"
-        (keys,) = data["scripts"]["post"]
+        keys, admin = data["scripts"]["post"]
+        assert admin["name"] == "rtd-admin" and admin["chroot"]
+        assert "unix-user:alice" in admin["content"]
         assert keys["chroot"] and keys["name"] == "rtd-user-keys"
         assert "/home/alice" in keys["content"]
         assert base64.b64encode(b"ssh-ed25519 AAAA test\n").decode() in keys["content"]

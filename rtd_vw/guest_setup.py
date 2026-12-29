@@ -125,14 +125,17 @@ def stage(user, preset, kind, phase):
     for path in (THEMES, OEM, BUNDLES, "/usr/local/bin/" + launcher, LIGHT, DARK):
         if not os.access(path, os.R_OK if path.endswith(".jpg") else os.X_OK):
             raise RuntimeError("Missing RTD desktop component: " + path)
-    if (
-        not Path(GTK_PICKER).is_file()
-        and not shutil.which("yad")
-        and not (shutil.which("zenity") and os.access(BUNDLES + "-legacy", os.X_OK))
-    ):
-        raise RuntimeError("RTD Software Bundles requires YAD or Zenity")
+    if not Path(GTK_PICKER).is_file():
+        raise RuntimeError(
+            "Missing RTD Software Bundles GTK application. Repair the Core installation."
+        )
 
     prepare_themes()
+    # Follow the application owner's artwork even for this cross-desktop shortcut.
+    icon = "preferences-desktop-theme"
+    managed = Path("/usr/share/applications") / (launcher + ".desktop")
+    if managed.is_file():
+        icon = next((line[5:] for line in managed.read_text().splitlines() if line.startswith("Icon=")), icon)
     # Same desktop ID as the Core-managed entry: one searchable launcher, no
     # GNOME/KDE-only filter, no changes to the updater's managed files.
     write(
@@ -144,7 +147,7 @@ Comment=Choose a desktop theme with RTD Plus!
 Keywords=plus-themes;Themes;Wallpaper;Appearance;
 Exec={THEMES} {"--studio" if studio else "--manager"}
 TryExec={THEMES}
-Icon=preferences-desktop-theme
+Icon={icon}
 Terminal=false
 Categories=Settings;DesktopSettings;X-RTD;
 """,
@@ -461,23 +464,17 @@ def desktop_environment(user, uid):
 
 def picker_running(pid):
     """Do not confuse package preparation or a failed shell with an open picker."""
-    pending = [(str(pid), False)]
+    pending = [str(pid)]
     while pending:
-        current, in_manager = pending.pop()
+        current = pending.pop()
         process = Path("/proc") / current
         try:
-            if in_manager and (process / "comm").read_text().strip() in (
-                "yad",
-                "zenity",
-            ):
-                return True
             args = (process / "cmdline").read_bytes().split(b"\0")
             if GTK_PICKER.encode() in args:
-                # The GTK launcher execs Python instead of spawning YAD.
                 return True
-            in_manager = in_manager or BUNDLES.encode() in args
-            children = (process / "task" / current / "children").read_text().split()
-            pending.extend((child, in_manager) for child in children)
+            pending.extend(
+                (process / "task" / current / "children").read_text().split()
+            )
         except (FileNotFoundError, ProcessLookupError):
             continue
     return False
@@ -510,10 +507,6 @@ def launch_oem(user, uid):
         "--setenv=SUDO_USER=" + user,
         "--setenv=DEBIAN_FRONTEND=noninteractive",
     ]
-    if not Path(GTK_PICKER).is_file() and not shutil.which("yad"):
-        # The release calls a fixed module name. On Zenity-only media select
-        # its companion in this unit's private mount namespace, not on disk.
-        args.append(f"--property=BindReadOnlyPaths={BUNDLES}-legacy:{BUNDLES}")
     args.extend("--setenv=" + k + "=" + v for k, v in env.items())
     # No shell interpolation, caller-selected arguments or persistent grant.
     subprocess.run(

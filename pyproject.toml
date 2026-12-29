@@ -19,6 +19,7 @@ rtd_vw = ["ssh-strict","*.css"]
 "share/doc/rtd-vw" = ["doc/HELP.md"]
 "share/doc/rtd-vw/images" = ["doc/images/*.png"]
 "share/applications" = ["rtd-vw.desktop"]
+"share/icons/hicolor/scalable/apps" = ["rtd_vw/rtd-vw.svg"]
 
 [tool.setuptools]
 packages = ["rtd_vw"]

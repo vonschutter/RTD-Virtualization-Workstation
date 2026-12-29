@@ -119,7 +119,7 @@ legacy_files() {
         image/README/1797540654759.png doc/images/{1797540654759.png,installer.svg} "${screenshots[@]/#/docs/}" "${screenshots[@]/#/doc/images/}" \
         examples/{debian-lab,interactive,server-template,ubuntu-dev}.yaml tests/test_{console,core,desktop,guest_setup,hardening,index,install,presets,processors,rdp,unattended}.py \
         rtd_vw/{__init__,__main__,answers,background,cli,cloning,console,defaults,desktop,guest_address,guest_display,guest_setup,hardware,help_viewer,icons,inventory,legacy,media,metrics,navigation,presets,processors,profile,providers,rdp,resources,rtd,services,ssh_terminal,store,target,templates,terminal_fonts,transport,unattend,widgets,wizard,workspace}.py \
-        rtd_vw/ssh-strict rtd_vw/workstation.css rtd_vw/classic.css
+        rtd_vw/ssh-strict rtd_vw/workstation.css rtd_vw/classic.css rtd_vw/rtd-vw.svg
 }
 
 remove_workstation() {
@@ -365,7 +365,7 @@ bootstrap() {
         legacy_files > "$app/.rtd-files"
     fi
     for file in .gitignore ./*.md doc/*.md pyproject.toml profile.schema.json rtd-vw.desktop packaging/{ubuntu-cd.asc,installer.css} \
-        rtd_vw/*.py rtd_vw/*.css doc/images/*.png doc/images/installer.svg examples/*.yaml tests/*.py; do
+        rtd_vw/*.py rtd_vw/*.css rtd_vw/rtd-vw.svg doc/images/*.png doc/images/installer.svg examples/*.yaml tests/*.py; do
         install -D -m 644 -- "$file" "$app/$file"
         printf '%s\n' "${file#./}" >> "$app/.rtd-files"
     done
@@ -379,7 +379,7 @@ bootstrap() {
     # One XDG desktop entry serves both GNOME and KDE. Leave the packaged
     # desktop template in the installation unchanged.
     entry=$(mktemp "$applications/.rtd-vw.XXXXXX.desktop")
-    sed "s|^Exec=.*|Exec=$prefix/rtd-workstation|" "$app/rtd-vw.desktop" > "$entry"
+    sed "s|^Exec=.*|Exec=$prefix/rtd-workstation|; s|^Icon=.*|Icon=$prefix/rtd_vw/rtd-vw.svg|" "$app/rtd-vw.desktop" > "$entry"
     if command -v desktop-file-validate >/dev/null; then
         desktop-file-validate "$entry"
     fi

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" stroke-linecap="round" stroke-linejoin="round">
+  <title>RTD Virtualization Workstation</title>
+  <defs>
+    <linearGradient id="steel" x2="0.28" y2="1">
+      <stop offset="0" stop-color="#f0f9ff"/>
+      <stop offset="1" stop-color="#9bb6de"/>
+    </linearGradient>
+    <linearGradient id="aqua" x2="0.28" y2="1">
+      <stop offset="0" stop-color="#19cede"/>
+      <stop offset="1" stop-color="#2581c8"/>
+    </linearGradient>
+    <linearGradient id="violet" x2="0.28" y2="1">
+      <stop offset="0" stop-color="#825af3"/>
+      <stop offset="1" stop-color="#4437a4"/>
+    </linearGradient>
+  </defs>
+  <rect x="33" y="12" width="88" height="67" rx="10" fill="url(#steel)" stroke="#1a3055" stroke-width="4"/>
+  <rect x="40" y="19" width="74" height="47" rx="5" fill="url(#aqua)" stroke="#1a3055" stroke-width="3"/>
+  <path fill="none" stroke="#befff9" stroke-width="4" d="M86 29H102M93 39H102"/>
+  <path fill="url(#steel)" stroke="#1a3055" stroke-width="4" d="M39 92H69L73 111H35Z"/>
+  <rect x="22" y="109" width="65" height="8" rx="4" fill="#a9bfe5" stroke="#1a3055" stroke-width="4"/>
+  <rect x="6" y="35" width="94" height="64" rx="10" fill="url(#steel)" stroke="#1a3055" stroke-width="4"/>
+  <rect x="13" y="42" width="80" height="46" rx="5" fill="url(#violet)" stroke="#1a3055" stroke-width="3"/>
+  <circle cx="51" cy="93" r="2.5" fill="#1a3055"/>
+  <g transform="translate(53 65) scale(1.036)">
+  <path fill="#6cf1d2" d="M0 -28 26 -14V14L0 28 -26 14V-14Z"/>
+  <path fill="#27b8ba" d="M0 0 26 -14V14L0 28Z"/>
+  <path fill="#d9fff6" d="M-26 -14 0 -28 26 -14 0 0Z"/>
+  <path fill="none" stroke="#1a3055" stroke-width="3.5" d="M0 28V0L-26 -14M0 0 26 -14M0 -28 26 -14V14L0 28 -26 14V-14Z"/>
+  </g>
+</svg>

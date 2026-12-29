@@ -46,10 +46,9 @@ def desktop_setup(p):
 def packages(p):
     extra = []
     if desktop_setup(p):
-        # Support current GTK and older YAD/Zenity bundle pickers.
+        # Zenity can ask for desktop dependency repairs; the bundle
+        # picker itself uses GTK 3 and no longer requires YAD.
         extra = ["zenity", "jq"]
-        if p.distribution in ("ubuntu", "debian", "zorin", "kali", "fedora"):
-            extra.append("yad")
         # The Theme Manager needs GTK 3 and a libarchive reader.
         # Let pkgsel/Anaconda supply them while the install sources are active.
         # SUSE's offline media omit bsdtar; resolve it on the target instead.
@@ -87,6 +86,10 @@ def packages(p):
             and desktop_setup(p)
         ):
             extra.extend(["bsdtar", "typelib-1_0-Gtk-3_0", "xhost"])
+            if p.preset in ("", "opensuse-gnome"):
+                # Theme Studio builds GTK resources with glib2-devel; the
+                # runtime tools only provide GSettings and the schema compiler.
+                extra.extend(["sassc", "glib2-tools", "glib2-devel"])
     if p.vdi and not p.recipe and p.distribution == "kali":
         extra.append("kali-desktop-xfce")
     return sorted(
@@ -494,7 +497,7 @@ def suse(p, secret=None):
 
 
 def suse_repair(p):
-    """Export the same first-boot workflow, without disks or account creation."""
+    """Update an installed suite or stage missing setup without repeating login."""
     if (
         p.distribution not in ("opensuse", "sles")
         or p.tools_profile == "off"
@@ -502,10 +505,14 @@ def suse_repair(p):
     ):
         raise ValueError("Choose an automatic SUSE machine with RTD tools")
     stage = answers.suse_stage(p, tools_install(p))
+    update = checkout_file(
+        "RTD-Setup", "rtd-me.sh.cmd", "bash rtd-me.sh.cmd --update --handoff tools-only"
+    )
     return f"""#!/bin/bash
-# RTD Workstation: prepare missing RTD setup on an installed SUSE VM.
+# RTD Workstation: repair administration and refresh the installed RTD suite
+# or schedule missing setup on a SUSE guest. Never repeat the original login.
 # Run inside the guest as the intended account: sudo bash ./repair-rtd.sh
-# No partitions or passwords are changed. Reboot when ready for setup.
+# No partitions or passwords are changed. Review the instructions on completion.
 set -eu
 [ "$EUID" = 0 ] || {{ echo "Run inside the guest with sudo bash $0" >&2; exit 1; }}
 systemd-detect-virt --vm --quiet && command -v zypper >/dev/null || {{
@@ -515,8 +522,22 @@ systemd-detect-virt --vm --quiet && command -v zypper >/dev/null || {{
     echo "Sign in as {p.username} or regenerate the script with the correct username." >&2; exit 1;
 }}
 if [ -e /etc/rtd-installed ] || [ -e /var/lib/rtd/workstation-login-used ]; then
-    echo "Setup has already run. No automatic sign-in was armed." >&2; exit 1
+    test -f /opt/rtd/.rtd-install.json && test -f /var/lib/rtd/components-ready || {{
+        echo "No managed RTD suite found. Automatic login was not rearmed." >&2; exit 1
+    }}
+    test "${{SUDO_USER:-}}" = "{p.username}" || {{
+        echo "Run the repair with sudo from the original administrator account." >&2; exit 1
+    }}
+    if [ -f /etc/rtd-desktop-status ] && ! grep -Fxq 'started:{p.username}' /etc/rtd-desktop-status; then
+        echo "This is not the original desktop account or this guest is a template." >&2; exit 1
+    fi
+    echo "Restoring desktop administrator prompts and updating RTD applications…"
+{answers.suse_admin(p)}
+    {update}
+    echo "Update complete. Sign out and back in to refresh the application menu."
+    exit 0
 fi
+{answers.suse_admin(p)}
 {stage}
 systemctl daemon-reload
 echo "RTD setup for {p.username} is scheduled. Save your work and reboot the guest."

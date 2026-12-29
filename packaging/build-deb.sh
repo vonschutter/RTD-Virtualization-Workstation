@@ -1,5 +1,7 @@
 #!/bin/sh
 # Stage an isolated Debian package so builds never modify the live installation.
+# Run sh packaging/build-deb.sh as a regular user with dpkg-deb and coreutils.
+# The resulting package in dist/ includes the launcher and scalable application icon.
 set -eu
 cd "$(dirname "$0")/.."
 stage=$(mktemp -d)
@@ -15,6 +17,7 @@ sed -i 's|](../examples/|](examples/|g;s|](../profile.schema.json)|](profile.sch
 mkdir -p "$docs/images"
 cp doc/images/*.png doc/images/installer.svg "$docs/images/"
 cp rtd-vw.desktop "$stage/usr/share/applications/"
+install -D -m 644 rtd_vw/rtd-vw.svg "$stage/usr/share/icons/hicolor/scalable/apps/rtd-vw.svg"
 printf '#!/usr/bin/python3\nfrom rtd_vw.cli import main\nraise SystemExit(main())\n' >"$stage/usr/bin/rtd-vw"
 chmod 755 "$stage/usr/bin/rtd-vw"
 install -D -m 755 rtd-workstation "$stage/usr/lib/rtd-vw/rtd-workstation"

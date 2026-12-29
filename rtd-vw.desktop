@@ -2,6 +2,7 @@
 Type=Application
 Name=RTD Virtualization Workstation
 Exec=rtd-workstation
-Icon=computer
+Icon=rtd-vw
+StartupWMClass=rtd-vw
 Terminal=false
 Categories=X-RTD;

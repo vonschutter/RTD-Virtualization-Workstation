@@ -1,4 +1,8 @@
-"""Coordinate GTK workspaces and async host work to keep the console responsive."""
+"""Coordinate GTK workspaces and async host work to keep the console responsive.
+
+Run rtd-workstation as the desktop user. The GTK 3 frontend uses the bundled
+artwork, PyGObject, libvirt and the configured local or remote host connection.
+"""
 
 import json
 import os
@@ -350,6 +354,7 @@ class InstallProgress(Gtk.Dialog):
 
 class Window(Navigation, Gtk.Window):
     def __init__(self):
+        GLib.set_prgname("rtd-vw")
         super().__init__(title=TITLE)
         self.get_style_context().add_class("rtd")
         self.base_css = self._stylesheet(
@@ -359,7 +364,8 @@ class Window(Navigation, Gtk.Window):
         self.classic = False
         self.connect("destroy", self._remove_styles)
         fit_window(self, *store.get("size", [1270, 825]))
-        self.set_icon_name("computer")
+        Gtk.IconTheme.get_default().prepend_search_path(str(Path(__file__).parent))
+        self.set_icon_name("rtd-vw")
         self.hosts = store.hosts()
         self.host_labels = store.host_labels()
         self.host = store.get("last", "local")
