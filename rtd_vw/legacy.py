@@ -1,3 +1,16 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  legacy.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Read RTD build defaults as data only; never execute shell or copy secrets to
+#::               profiles.
+#:: Value:        Migrate earlier setup choices without executing user configuration.
+#:: Usage:        Use through the installed rtd-vw command as a regular user.
+#:: Examples:     rtd-vw profile validate examples/ubuntu-dev.yaml
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Read RTD build defaults as data only; never execute shell or copy secrets to profiles."""
 
 import base64
@@ -14,6 +27,7 @@ LABEL = "RTD defaults"
 
 
 def read_user_file(path, *, defaults=False):
+    """Read only regular files owned and protected by the current account."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as stream:
@@ -40,6 +54,7 @@ def read_user_file(path, *, defaults=False):
 
 
 def preferences():
+    """Import supported RTD values without evaluating shell code."""
     root = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     path = Path(
         os.environ.get("_OEM_USER_VM_PREFERENCES") or root / "rtd/build_defaults.inf"
@@ -60,6 +75,7 @@ def preferences():
         for field, name in fields.items()
         if os.environ.get(name)
     }
+
     for line in read_user_file(path, defaults=True).splitlines():
         key, sep, value = line.partition("=")
         if (
@@ -68,6 +84,7 @@ def preferences():
             and key.removeprefix("Preference_") in fields
         ):
             result[key.removeprefix("Preference_")] = value
+
     return result
 
 
@@ -76,6 +93,7 @@ class CryptHash(str):
 
 
 def password():
+    """Resolve the legacy password only when needed."""
     value = preferences().get("InitialUserPassword", "")
     if not value or value.startswith("*") or value.startswith("!"):
         raise ValueError(
@@ -94,10 +112,12 @@ def public_keys():
     keys = {}
     if folder.is_symlink():
         return []
+
     for path in sorted(
         folder.glob("*.pub"),
         key=lambda f: (f.name != "id_ed25519.pub", f.name != "id_rsa.pub", f.name),
     ):
+
         for line in read_user_file(path).splitlines():
             fields = line.split()
             if len(fields) < 2:
@@ -116,12 +136,15 @@ def public_keys():
             except (ValueError, OverflowError):
                 continue
             keys.setdefault(blob, key)
+
     return list(keys.values())
 
 
 def account(base):
+    """Read compatible account defaults."""
     data = preferences()
     values = dict(base)
+
     for field, key in [
         ("username", "InitialUser"),
         ("full_name", "InitialUserFullName"),
@@ -135,7 +158,9 @@ def account(base):
             except ValueError:
                 continue
             values[field] = value
+
     # Some older RTD forms shifted the zone into the encoding column.
+
     for key in ("InitialTimeZone", "InitialLanguageEncoding"):
         zone = data.get(key, "")
         if not zone:
@@ -146,6 +171,7 @@ def account(base):
             continue
         values["timezone"] = zone
         break
+
     language = data.get("InitialLanguage", "")
     if re.fullmatch(r"[a-z]{2,3}(_[A-Z]{2})?(\.[A-Za-z0-9-]+)?", language):
         encoding = data.get("InitialLanguageEncoding", "")
@@ -163,8 +189,10 @@ def account(base):
 
 
 def credential_label(ref):
+    """Format a credential reference for display."""
     return LABEL if ref == REFERENCE else ref.removeprefix("keyring://rtd/")
 
 
 def credential_ref(name):
+    """Return the indirect reference rather than the password."""
     return REFERENCE if name == LABEL else "keyring://rtd/" + name

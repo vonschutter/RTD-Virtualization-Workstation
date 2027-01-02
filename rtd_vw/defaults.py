@@ -1,3 +1,16 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  defaults.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Global desktop defaults. Store only credential names, never passwords or answer
+#::               files.
+#:: Value:        Reuse host settings without persisting secrets in profile files.
+#:: Usage:        Use through the Workstation launcher as the desktop user.
+#:: Examples:     rtd-workstation
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Global desktop defaults. Store only credential names, never passwords or answer files."""
 
 import tempfile
@@ -38,6 +51,7 @@ ACCOUNT = dict(
 
 
 def settings():
+    """Build the workstation preferences dialog."""
     saved = store.get("installation", {})
     account = (
         ACCOUNT | saved["account"] if "account" in saved else legacy.account(ACCOUNT)
@@ -63,11 +77,13 @@ def os_options(prefs, system, preset=""):
         "disk_layout": "default",
         "firmware": "secure" if win else "bios",
         "packages": [],
-        "rtd_tools": "auto" if recipe and not win else "off",
+        # New Linux answers use Setup even without a preset. Saved choices win.
+        "rtd_tools": "off" if win else "auto",
     } | prefs["unattend"].get(system, {})
 
 
 def choices():
+    """Populate a selector from the available settings."""
     return {
         f"{k}  ·  {cpu} vCPU / {ram / 1024:g} GiB / {disk} GiB disk": [cpu, ram, disk]
         for k, (cpu, ram, disk) in settings()["sizes"].items()
@@ -75,6 +91,7 @@ def choices():
 
 
 def choose_folder(parent, title, current):
+    """Pick a directory for the requested preference."""
     chooser = Gtk.FileChooserNative.new(
         title, parent, Gtk.FileChooserAction.SELECT_FOLDER, "Select", "Cancel"
     )
@@ -115,11 +132,13 @@ def local_host_tab(area, dialog, parent):
     )
 
     def folder(key, title):
+        """Read the folder chooser result."""
         field = Gtk.Entry(text=paths[key], width_chars=34)
         field.get_accessible().set_name(title)
         folders[key] = field
 
         def browse():
+            """Open the appropriate path chooser."""
             selected = choose_folder(dialog, title, read(field))
             if selected:
                 field.set_text(selected)
@@ -157,8 +176,10 @@ def local_host_tab(area, dialog, parent):
     network.append("user", "User networking")
     saved = store.get("local-network")
     networks = [n["name"] for n in info["networks"] if n["active"]] if online else []
+
     for name in networks:
         network.append("net:" + name, name)
+
     if saved and saved not in networks:
         network.append("net:" + saved, saved + " (unavailable)")
     network.set_active_id(
@@ -173,6 +194,7 @@ def local_host_tab(area, dialog, parent):
         )
 
     def register(folder):
+        """Register a location for later use."""
         access = (
             " QEMU will receive traversal access where needed on private folders you own."
             if uri.endswith("/system")
@@ -188,12 +210,14 @@ def local_host_tab(area, dialog, parent):
             return
 
         def create():
+            """Start creation of the selected resource."""
             directory = Path(folder)
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             name = target.local_disk_pool(uri, folder)
             return name, services.inventory(uri)["pools"]
 
         def created(result):
+            """Reflect the newly created resource in the form."""
             name, items = result
             if isinstance(parent.info.get("local"), dict):
                 parent.info["local"]["pools"] = items
@@ -203,6 +227,7 @@ def local_host_tab(area, dialog, parent):
                 dialog.response(1)
 
         def failed(reason):
+            """Report why resource creation failed."""
             if dialog.get_visible():
                 dialog.set_sensitive(True)
                 message(dialog, reason)
@@ -211,7 +236,9 @@ def local_host_tab(area, dialog, parent):
         parent.async_call(create, created, failed)
 
     def validate():
+        """Check entered defaults before saving."""
         selected = {}
+
         for key, field in folders.items():
             raw = read(field).strip()
             path = Path(raw).expanduser()
@@ -228,6 +255,7 @@ def local_host_tab(area, dialog, parent):
                 with tempfile.TemporaryFile(dir=path):
                     pass
             selected[key] = str(path)
+
         folder = selected["disks"]
         if folder != paths["disks"]:
             if not online:
@@ -249,6 +277,7 @@ def local_host_tab(area, dialog, parent):
         return selected
 
     def local_values(selected):
+        """Collect values for the local host."""
         values = {"local-paths": selected}
         if online:
             if selected["disks"] != paths["disks"]:
@@ -268,6 +297,7 @@ def local_host_tab(area, dialog, parent):
 
 
 def preferences(parent):
+    """Build the preferences model from current inputs."""
     import keyring
 
     values = settings()
@@ -280,6 +310,7 @@ def preferences(parent):
     dialog.get_content_area().pack_start(tabs, True, True, 0)
 
     def page(title):
+        """Create a labeled preferences section."""
         area = box(True, 12, 18)
         tabs.append_page(scroll(area), Gtk.Label(label=title))
         return area
@@ -287,6 +318,7 @@ def preferences(parent):
     fields = {}
 
     def entry(area, key, title, value, secret=False):
+        """Add a text setting to the form."""
         w = Gtk.Entry(text=value, visibility=not secret, width_chars=25)
         w.get_accessible().set_name(title)
         fields[key] = w
@@ -300,6 +332,7 @@ def preferences(parent):
             button("Load RTD Defaults", lambda: load_rtd()),
         ),
     )
+
     for k, title in [
         ("username", "Username"),
         ("full_name", "Full name"),
@@ -320,6 +353,7 @@ def preferences(parent):
             else values["account"].get(k, ""),
             k in ("password", "repeat"),
         )
+
     pack(
         account,
         detail(
@@ -328,6 +362,7 @@ def preferences(parent):
     )
     setup = page("Keys & Commands")
     areas = {}
+
     for k, title, value in [
         (
             "keys",
@@ -347,6 +382,7 @@ def preferences(parent):
         frame = scroll(w)
         frame.set_size_request(-1, 85)
         pack(setup, label(title, "heading"), frame)
+
     pack(
         setup,
         detail(
@@ -355,12 +391,14 @@ def preferences(parent):
     )
 
     def load_rtd():
+        """Import compatible RTD defaults without copying credentials."""
         if not legacy.preferences():
             return message(
                 dialog,
                 "No readable RTD build_defaults.inf found in your configuration directory.",
             )
         data = legacy.account(ACCOUNT)
+
         for key, value in data.items():
             if key == "ssh_keys":
                 areas["keys"].get_buffer().set_text("\n".join(value))
@@ -368,10 +406,12 @@ def preferences(parent):
                 fields[key].set_text(
                     legacy.credential_label(value) if key == "password_ref" else value
                 )
+
         for k in ("password", "repeat"):
             fields[k].set_text("")
 
     def add_public_keys():
+        """Append selected SSH public keys."""
         keys = legacy.public_keys()
         if not keys:
             return message(dialog, "No supported public keys found in ~/.ssh/*.pub.")
@@ -397,12 +437,16 @@ def preferences(parent):
             "New machines use all three values. Clones grow the first virtual disk if needed, never shrink it. Expand partitions inside the guest."
         ),
     )
+
     for i, title in enumerate(["Size", "vCPUs", "Memory (MiB)", "Disk (GiB)"]):
         grid.attach(label(title, "heading"), i, 0, 1, 1)
+
     spins = {}
+
     for row, (name, limits) in enumerate(values["sizes"].items(), 1):
         grid.attach(label(name), 0, row, 1, 1)
         spins[name] = []
+
         for col, (value, (lo, hi)) in enumerate(
             zip(limits, [(1, 512), (1024, 4194304), (8, 65536)]), 1
         ):
@@ -413,6 +457,7 @@ def preferences(parent):
             )
             grid.attach(w, col, row, 1, 1)
             spins[name].append(w)
+
     validate_local, local_values = local_host_tab(page("Local VM Host"), dialog, parent)
     saved_theme = store.get("theme", "System")
     if saved_theme not in THEMES:
@@ -434,6 +479,7 @@ def preferences(parent):
     font = terminal_fonts.settings(appearance)
     dialog.show_all()
     try:
+
         while dialog.run() == 1:
             try:
                 data = {k: read(w) for k, w in fields.items()}
@@ -480,10 +526,12 @@ def preferences(parent):
                 break
             except Exception as exc:
                 message(dialog, str(exc))
+
     finally:
         dialog.destroy()
         parent.theme(saved_theme)
 
 
 def lines(text):
+    """Convert multiline input to individual entries."""
     return [s.strip() for s in text.splitlines() if s.strip()]

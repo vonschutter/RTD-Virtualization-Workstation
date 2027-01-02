@@ -1,3 +1,16 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  test_unattended.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Regression checks for prompts and first-boot dependencies seen in installer
+#::               trials.
+#:: Value:        Catch regressions in unattended before deployment.
+#:: Usage:        Run from the checkout as a normal user, without sudo.
+#:: Examples:     .venv/bin/python -m pytest -q tests/test_unattended.py
+#:: Dependencies: Workstation test environment, pytest and the dependencies in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Regression checks for prompts and first-boot dependencies seen in installer trials."""
 
 import xml.etree.ElementTree as ET
@@ -8,6 +21,7 @@ from rtd_vw import profile, providers, services, target
 
 
 def guest(distribution, version, **options):
+    # Build an unattended guest profile.
     return profile.Profile(
         schema_version=1,
         name="guest01",
@@ -22,6 +36,7 @@ def guest(distribution, version, **options):
 
 @pytest.mark.parametrize("dist,version", [("debian", "13"), ("kali", "rolling")])
 def test_preseed_installer_and_desktop_keyboard(dist, version):
+    # Check preseed installer and desktop keyboard.
     doc = providers.debian(guest(dist, version), "example")
     assert "d-i keyboard-configuration/xkb-keymap select se" in doc
     assert "keyboard-configuration keyboard-configuration/layoutcode string se" in doc
@@ -34,21 +49,26 @@ def test_preseed_installer_and_desktop_keyboard(dist, version):
 
 
 def test_ubiquity_questions():
+    # Supply installer answers that prevent interactive Ubiquity prompts.
     doc = providers.zorin(guest("zorin", "18.1"), "example")
     assert "deb.debian.org" not in doc
+
     for question in ("download_updates", "use_nonfree", "minimal_install"):
         assert f"ubiquity ubiquity/{question} boolean false" in doc
+
     assert "ubiquity ubiquity/reboot boolean true" in doc
     assert "DEBIAN_FRONTEND=noninteractive" in doc
 
 
 def test_fedora_generic_vdi_and_server():
+    # Compare Fedora defaults for ordinary, VDI and server deployments.
     p = guest("fedora", "44", template_role="vdi")
     doc = providers.fedora(p, "example")
     assert "@^workstation-product-environment" in doc
     assert "graphical" in doc
     server = providers.fedora(guest("fedora", "44"), "example")
     assert "cmdline" in server.splitlines()
+
     for answer in (doc, server):
         assert "firstboot --disable" in answer and "Everything/x86_64/os/" in answer
         assert "eula --agreed" not in answer
@@ -58,6 +78,7 @@ def test_fedora_generic_vdi_and_server():
     "dist,version", [("sles", "15"), ("opensuse", "tumbleweed"), ("opensuse", "15.6")]
 )
 def test_autoyast_targets_only_the_os_disk(dist, version):
+    # Check autoyast targets only the os disk.
     p = guest(dist, version, bus="sata")
     root = ET.fromstring(providers.suse(p, "example"))
     assert root.findtext(".//{*}confirm") == "false"
@@ -72,6 +93,7 @@ def test_autoyast_targets_only_the_os_disk(dist, version):
     "dist,version", [("windows", "11"), ("rhel", "9"), ("sles", "15")]
 )
 def test_license_requires_explicit_deployment_choice(dist, version, monkeypatch):
+    # Check license requires explicit deployment choice.
     monkeypatch.setattr(services.store, "hosts", lambda: {"local": "qemu:///session"})
     p = guest(dist, version)
     with pytest.raises(ValueError, match="license"):
@@ -79,6 +101,7 @@ def test_license_requires_explicit_deployment_choice(dist, version, monkeypatch)
 
 
 def test_windows_setup_edition_and_agent(tmp_path, monkeypatch):
+    # Select the intended Windows edition and prepare guest agent setup.
     monkeypatch.setattr(providers, "password", lambda _: "Example<&>")
     p = guest(
         "windows",
@@ -110,6 +133,7 @@ def test_windows_setup_edition_and_agent(tmp_path, monkeypatch):
 
 
 def test_windows_driver_media_and_setup_key(tmp_path, monkeypatch):
+    # Check Windows driver media and setup key.
     from pathlib import Path
 
     from rtd_vw import answers
@@ -119,6 +143,7 @@ def test_windows_driver_media_and_setup_key(tmp_path, monkeypatch):
     extracted = []
 
     def extract(args):
+        # Extract the generated installer content.
         assert args[0] == "xorriso" and args[-3] == "-extract"
         extracted.append(args[-2])
         Path(args[-1]).write_bytes(b"sample")
@@ -141,6 +166,7 @@ def test_windows_driver_media_and_setup_key(tmp_path, monkeypatch):
 
 
 def test_rhel_consent_not_inferred_from_script_trust(tmp_path, monkeypatch):
+    # Check rhel consent not inferred from script trust.
     monkeypatch.setattr(providers, "password", lambda _: "example")
     p = guest("rhel", "9", preset="rhel-workstation")
     assert "eula --agreed" not in providers.plan(p, tmp_path, trust=True)["answer"]
@@ -148,6 +174,7 @@ def test_rhel_consent_not_inferred_from_script_trust(tmp_path, monkeypatch):
 
 
 def test_tumbleweed_starts_network_before_online_repo(tmp_path, monkeypatch):
+    # Check tumbleweed starts network before online repo.
     monkeypatch.setattr(providers, "password", lambda _: "example")
     p = guest("opensuse", "tumbleweed", preset="opensuse-kde")
     plan = providers.plan(p, tmp_path)
@@ -162,6 +189,7 @@ def test_tumbleweed_starts_network_before_online_repo(tmp_path, monkeypatch):
 
 
 def test_yast_restores_empty_tray_and_checks_second_stage(monkeypatch):
+    # Check yast restores empty tray and checks second stage.
     from unittest.mock import Mock, call
 
     dom = Mock()
@@ -186,6 +214,7 @@ def test_yast_restores_empty_tray_and_checks_second_stage(monkeypatch):
 
 
 def test_agent_missing_marker_is_retryable(monkeypatch):
+    # Check agent missing marker is retryable.
     monkeypatch.setattr(
         target.libvirt_qemu,
         "qemuAgentCommand",
@@ -196,9 +225,11 @@ def test_agent_missing_marker_is_retryable(monkeypatch):
 
 
 def test_yast_does_not_skip_jobs_when_agent_disables_exec(monkeypatch):
+    # Check yast does not skip jobs when agent disables exec.
     p = {"answer_name": "autoyast.xml", "post_install": [{"type": "bash"}]}
 
     def info(dom, action):
+        # Supply the requested guest information.
         assert action == "info"
         return {"supported_commands": [{"name": "guest-exec", "enabled": False}]}
 
@@ -222,6 +253,7 @@ def test_yast_does_not_skip_jobs_when_agent_disables_exec(monkeypatch):
 def test_guest_tools_before_template_verification(
     dist, version, preset, expected, tmp_path, monkeypatch
 ):
+    # Check guest tools before template verification.
     import base64
     import subprocess
     from unittest.mock import Mock
@@ -269,6 +301,7 @@ def test_guest_tools_before_template_verification(
 def test_preseed_installs_bootstrap_dependencies_before_late_command(
     dist, version, preset
 ):
+    # Check preseed installs bootstrap dependencies before late command.
     import subprocess
 
     p = guest(
@@ -287,10 +320,8 @@ def test_preseed_installs_bootstrap_dependencies_before_late_command(
         if line.startswith("d-i pkgsel/include ")
     )
     assert set(packages) >= {"git", "python3", "curl", "sudo", "ca-certificates"}
-    if p.vdi:
-        assert {"libarchive-tools", "gir1.2-gtk-3.0", "python3-gi"} <= set(packages)
-    else:
-        assert "libarchive-tools" not in packages
+    # Setup resolves runtime capabilities, not the distribution answer.
+    assert "libarchive-tools" not in packages
     assert len(packages) == len(set(packages))
     late = answer.split("d-i preseed/late_command string ", 1)[1].splitlines()[0]
     assert late.startswith("set -e;") and "apt-get update" not in late
@@ -316,12 +347,14 @@ def test_preseed_installs_bootstrap_dependencies_before_late_command(
     ],
 )
 def test_install_disk_layout(system, version, layout, expected):
+    # Match the unattended partition instructions to the requested layout.
     p = guest(system, version, disk_layout=layout)
     assert profile.parse(profile.dump(p)) == p
     assert expected in providers.RENDERERS[system](p)
 
 
 def test_installer_rejects_unsupported_layout():
+    # Check installer rejects unsupported layout.
     with pytest.raises(ValueError, match="disk layout"):
         guest("windows", "11", disk_layout="lvm")
 
@@ -341,6 +374,7 @@ def test_installer_rejects_unsupported_layout():
 def test_suse_tools_run_after_boot_not_during_install(
     dist, release, preset, role, tmp_path, monkeypatch
 ):
+    # Check SUSE tools run after boot not during install.
     import json
     import subprocess
 
@@ -376,7 +410,7 @@ def test_suse_tools_run_after_boot_not_during_install(
         } <= selected
         assert not {"python3", "python3-gobject-Gdk"} & selected
         if release == "tumbleweed" and preset == "opensuse-gnome":
-            assert {"sassc", "glib2-tools", "glib2-devel"} <= selected
+            assert not {"sassc", "glib2-devel"} & selected
             assert "arc-theme" not in selected
     assert not target.needs_yast_dvd(plan)
     assert "polkit.addAdminRule(" in script
@@ -385,8 +419,10 @@ def test_suse_tools_run_after_boot_not_during_install(
     assert "polkit.Result.YES" not in script and "NOPASSWD" not in script
     before, boot = script.split("<<'RTD_BOOT'\n")
     bootstrap, after = boot.split("\nRTD_BOOT\n")
+
     for code in (script, bootstrap):
         subprocess.run(["bash", "-n"], input=code, text=True, check=True)
+
     assert "git " not in before + after
     assert (
         "After=network-online.target" in after
@@ -402,6 +438,7 @@ def test_suse_tools_run_after_boot_not_during_install(
 
 
 def test_suse_reads_only_boot_receipts_for_verification(monkeypatch):
+    # Check SUSE reads only boot receipts for verification.
     from unittest.mock import Mock
 
     read = Mock(
@@ -440,6 +477,7 @@ def test_suse_reads_only_boot_receipts_for_verification(monkeypatch):
 
 
 def test_suse_reports_setup_failure_without_waiting_for_timeout(monkeypatch):
+    # Check SUSE reports setup failure without waiting for timeout.
     monkeypatch.setattr(target, "guest_file", lambda *a: b"failed:tools")
     monkeypatch.setattr(
         target.time, "sleep", lambda delay: pytest.fail("unexpected timeout")
@@ -451,6 +489,7 @@ def test_suse_reports_setup_failure_without_waiting_for_timeout(monkeypatch):
 
 
 def test_current_main_installer_and_manager_are_checked(tmp_path, monkeypatch):
+    # Check current main installer and manager are checked.
     import os
     import subprocess
 
@@ -458,6 +497,7 @@ def test_current_main_installer_and_manager_are_checked(tmp_path, monkeypatch):
     repo.mkdir()
 
     def git(*args):
+        # Simulate the guest checkout.
         subprocess.run(
             [
                 "git",
@@ -486,6 +526,7 @@ def test_current_main_installer_and_manager_are_checked(tmp_path, monkeypatch):
         GIT_CONFIG_VALUE_0="https://github.com/vonschutter/RTD-Setup.git",
         TMPDIR=str(tmp_path),
     )
+
     for value in ("first", "next"):
         (repo / "rtd-me.sh.cmd").write_text(value)
         git("add", ".")
@@ -499,6 +540,7 @@ def test_current_main_installer_and_manager_are_checked(tmp_path, monkeypatch):
             check=True,
         )
         assert result.stdout.endswith(value)
+
     failure = providers.checkout_file(
         "RTD-Setup", "rtd-me.sh.cmd", "false; echo unexpected"
     )

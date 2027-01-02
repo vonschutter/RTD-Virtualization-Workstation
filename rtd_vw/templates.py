@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  templates.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Browse RTD recipes and manage actual libvirt templates separately from recipes.
+#:: Value:        Distinguish reusable recipes from existing guest disks.
+#:: Usage:        Use through the Workstation launcher as the desktop user.
+#:: Examples:     rtd-workstation
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Browse RTD recipes and manage actual libvirt templates separately from recipes."""
 
 from gi.repository import GdkPixbuf
@@ -24,6 +36,7 @@ WORKLOADS = {
 
 
 def description(key, recipe):
+    """Describe the selected template recipe."""
     if recipe.role == "server":
         return WORKLOADS[key.partition("-")[2]]
     if recipe.distribution == "windows":
@@ -36,6 +49,7 @@ class Manager(Gtk.Dialog):
     CREATE, CUSTOM, DEPLOY, REMOVE, REPAIR = range(1, 6)
 
     def __init__(self, parent, host=None, installed=False):
+        """Initialize the template browser."""
         super().__init__(title="Template Manager", transient_for=parent, modal=True)
         self.parent_window = parent
         self.host = host or parent.host
@@ -46,12 +60,14 @@ class Manager(Gtk.Dialog):
         area.pack_start(self.tabs, True, True, 0)
         self.views = []
         self.targets = {}
+
         for role, title in (("server", "Servers"), ("vdi", "Desktops (VDI)")):
             tree = self.page(
                 title,
                 ("Template", "Installation", "Details"),
                 "Choose a preset to review its unattended setup, or start with a custom template.",
             )
+
             for key, recipe in presets.CATALOG.items():
                 if recipe.role != role:
                     continue
@@ -64,6 +80,7 @@ class Manager(Gtk.Dialog):
                         key,
                     )
                 )
+
             tree.get_selection().select_path(0)
 
         tree = self.page(
@@ -71,9 +88,11 @@ class Manager(Gtk.Dialog):
             ("Template", "Host", "Status"),
             "Deploy a stopped template or remove its definition. Disks are retained.",
         )
+
         for h, data in parent.info.items():
             if not isinstance(data, dict) or (host and host != h):
                 continue
+
             for vm in data["vms"]:
                 if not vm.get("is_template"):
                     continue
@@ -85,6 +104,7 @@ class Manager(Gtk.Dialog):
                 tree.get_model().append(
                     (icons.guest(vm.get("os"), True), vm["name"], h, status, key)
                 )
+
         if self.targets:
             tree.get_selection().select_path(0)
         else:
@@ -101,20 +121,26 @@ class Manager(Gtk.Dialog):
         self.remove.get_style_context().add_class("destructive-action")
         self.deploy = self.add_button("Deploy…", self.DEPLOY)
         self.create = self.add_button("Create Template…", self.CREATE)
+
         for action in (self.create, self.deploy):
             action.get_style_context().add_class("suggested-action")
+
         self.show_all()
         self.tabs.set_current_page(2 if installed else 0)
         self.tabs.connect("switch-page", lambda _, page, index: self.update(index))
+
         for view in self.views:
             view.get_selection().connect(
                 "changed", lambda *_: self.update(self.tabs.get_current_page())
             )
+
         self.update(self.tabs.get_current_page())
 
     def page(self, title, columns, hint):
+        """Build a category of template choices."""
         model = Gtk.ListStore(GdkPixbuf.Pixbuf, str, str, str, str)
         tree = Gtk.TreeView(model=model, search_column=1)
+
         for i, heading in enumerate(columns, 1):
             col = Gtk.TreeViewColumn(heading)
             if i == 1:
@@ -131,6 +157,7 @@ class Manager(Gtk.Dialog):
             col.set_resizable(True)
             col.set_sort_column_id(i)
             tree.append_column(col)
+
         tree.set_tooltip_column(1 if title == "Installed" else 3)
         tree.connect(
             "row-activated",
@@ -146,10 +173,12 @@ class Manager(Gtk.Dialog):
         return tree
 
     def selected(self, index):
+        """Resolve the selected template row."""
         model, it = self.views[index].get_selection().get_selected()
         return model[it][4] if it is not None else None
 
     def update(self, index):
+        """Refresh the template details."""
         installed = index == 2
         key = self.selected(index)
         pair = self.targets.get(key)
@@ -169,6 +198,7 @@ class Manager(Gtk.Dialog):
         self.remove.set_sensitive(services.permitted(vm, "undefine"))
 
     def present_manager(self):
+        """Open the template manager for this host."""
         try:
             response = self.run()
             index = self.tabs.get_current_page()

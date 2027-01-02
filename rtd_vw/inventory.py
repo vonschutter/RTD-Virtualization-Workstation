@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  inventory.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Desktop-only libvirt connection lifetime, event invalidation and reconciliation.
+#:: Value:        Release stale connections when an inventory changes.
+#:: Usage:        Use through the installed rtd-vw command as a regular user.
+#:: Examples:     rtd-vw host list
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Desktop-only libvirt connection lifetime, event invalidation and reconciliation."""
 
 import threading
@@ -35,6 +47,7 @@ class HostSession:
     """One reader per host. Call read and close off the main loop."""
 
     def __init__(self, uri):
+        """Initialize the per-host connection and event state."""
         self.uri = uri
         self.lock = threading.Lock()
         self.closed = False
@@ -46,6 +59,7 @@ class HostSession:
         self.due = self.reconcile = self.failures = 0
 
     def changed(self, connection=None, domain=None, *_):
+        """Invalidate cached inventory after a libvirt event."""
         # UUIDString uses the handle's local identity; never fetch XML in the callback.
         uid = domain.UUIDString() if domain is not None else None
         with self.changes_lock:
@@ -53,9 +67,11 @@ class HostSession:
             self.dirty.set()
 
     def ready(self):
+        """Check whether the host connection is reusable."""
         return self.dirty.is_set() or time.monotonic() >= self.due
 
     def read(self, force=False, foreground=False):
+        """Read the guest inventory from the active connection."""
         with self.lock:
             if self.closed:
                 raise RuntimeError("Host disconnected")
@@ -96,6 +112,7 @@ class HostSession:
                 raise
 
     def _release(self):
+        """Release event hooks and the connection handle."""
         if self.connection:
             if self.handler is not None:
                 with suppress(libvirt.libvirtError):
@@ -108,6 +125,7 @@ class HostSession:
         self.reconcile = 0
 
     def close(self):
+        """Stop tracking this host."""
         with self.lock:
             self.closed = True
             self._release()

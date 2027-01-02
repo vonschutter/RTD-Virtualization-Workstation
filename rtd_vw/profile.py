@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  profile.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      One strict document for the editor, CLI and deployment service.
+#:: Value:        Reject unsupported guest combinations before allocating storage.
+#:: Usage:        Use through the installed rtd-vw command as a regular user.
+#:: Examples:     rtd-vw profile validate examples/ubuntu-dev.yaml
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """One strict document for the editor, CLI and deployment service."""
 
 import re
@@ -14,6 +26,7 @@ Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")]
 
 
 def disk_layouts(system):
+    """List partition layouts supported by the selected system."""
     if system in ("debian", "kali"):
         return {
             "default": "All files in one partition",
@@ -51,6 +64,7 @@ class Script(Model):
 
     @model_validator(mode="after")
     def location(self):
+        """Allow HTTPS sources only for Ansible Pull jobs."""
         if self.source.startswith("https:") != (self.type == "ansible-pull"):
             raise ValueError("Only Ansible Pull uses an HTTPS repository")
         return self
@@ -64,6 +78,7 @@ class Device(Model):
 
     @model_validator(mode="after")
     def check(self):
+        """Validate the value against the selected device kind."""
         if self.kind == "disk":
             if not self.value.isdecimal() or not 1 <= int(self.value) <= 65536:
                 raise ValueError("Disk size must be 1–65536 GiB")
@@ -76,6 +91,15 @@ class Device(Model):
 
 
 class Profile(Model):
+    """Describe a Workstation v1 guest profile for YAML editors and validation tools.
+
+    rtd_vw/profile.py generates this schema. The CLI and deployment wizard use
+    the same Profile model for cross-field checks. Run rtd-vw profile validate
+    examples/ubuntu-dev.yaml before deployment. Use credential references, not
+    plaintext secrets. Change the model and regenerate profile.schema.json
+    together; editing the schema alone cannot change provisioning behavior.
+    """
+
     schema_version: Literal[1]
     name: Name
     host: Name = "local"
@@ -150,16 +174,19 @@ class Profile(Model):
 
     @property
     def recipe(self):
+        """Resolve the selected preset in the recipe catalog."""
         return CATALOG.get(self.preset)
 
     @property
     def vdi(self):
+        """Identify desktop templates by role or preset."""
         return self.template_role == "vdi" or bool(
             self.recipe and self.recipe.role == "vdi"
         )
 
     @property
     def ubuntu_desktop(self):
+        """Check whether this profile requests an Ubuntu desktop."""
         # The Desktop ISO installs GNOME. Other flavours need a clean server
         # base so they don't inherit a second desktop and login manager.
         return (
@@ -172,6 +199,7 @@ class Profile(Model):
 
     @property
     def tools_profile(self):
+        """Resolve the guest tools selection."""
         if self.rtd_tools != "auto":
             return self.rtd_tools
         if self.vdi:
@@ -182,11 +210,13 @@ class Profile(Model):
 
     @property
     def hostname(self):
+        """Derive a hostname from the profile."""
         # Libvirt permits RTD's underscores; unattended guest hostnames do not.
         return re.sub(r"[_.]+", "-", self.name).rstrip("-")
 
     @property
     def group(self):
+        """Choose the distribution’s default administrator group."""
         rpm = self.distribution in ("fedora", "rhel", "opensuse", "sles")
         if self.user_group in ("", "sudo", "wheel"):
             return "wheel" if rpm else "sudo"
@@ -194,6 +224,7 @@ class Profile(Model):
 
     @model_validator(mode="after")
     def supported(self):
+        """Check cross-field constraints before deployment."""
         if self.disk_layout not in disk_layouts(self.distribution):
             raise ValueError("Choose a disk layout supported by this installer")
         if (self.cpu == "custom") != bool(self.cpu_model):
@@ -296,6 +327,7 @@ class Profile(Model):
 
 
 def parse(data, base=None, seen=()):
+    """Resolve inheritance and validate the merged document."""
     try:
         obj = yaml.safe_load(data)
     except yaml.YAMLError:
@@ -319,9 +351,11 @@ def parse(data, base=None, seen=()):
 
 
 def load(path):
+    """Read a profile relative to its containing directory."""
     path = Path(path)
     return parse(path.read_text(), path.parent)
 
 
 def dump(profile):
+    """Serialize the validated profile as portable YAML."""
     return yaml.safe_dump(profile.model_dump(), sort_keys=False)

@@ -1,4 +1,16 @@
 #!/usr/bin/env python3
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  index.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Find repository files and Python definitions without loading the application.
+#:: Value:        Locate definitions before opening large files.
+#:: Usage:        Run from the checkout; updates the local search cache.
+#:: Examples:     python3 tools/index.py --show Window.open_vm
+#:: Dependencies: Python 3 and Git.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Find repository files and Python definitions without loading the application."""
 
 import argparse
@@ -15,6 +27,8 @@ CACHE = ROOT / ".repo-index.json"
 
 
 def symbols(nodes, prefix=""):
+    """Collect Python declarations with their source positions."""
+
     for node in nodes:
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             name = prefix + node.name
@@ -23,6 +37,7 @@ def symbols(nodes, prefix=""):
 
 
 def index():
+    """Refresh the local path and symbol cache."""
     try:
         old = json.loads(CACHE.read_text())
     except (OSError, ValueError):
@@ -32,6 +47,7 @@ def index():
         cwd=ROOT,
     )
     result = {}
+
     for name in sorted(os.fsdecode(files).split("\0")):
         path = ROOT / name
         if not path.is_file() or path.is_symlink() or path == CACHE:
@@ -49,6 +65,7 @@ def index():
                 print(f"{name}:{exc.lineno}: {exc.msg}")
                 continue
         result[name] = {"stamp": stamp, "symbols": definitions}
+
     if result != old:
         with tempfile.NamedTemporaryFile("w", dir=ROOT, delete=False) as tmp:
             json.dump(result, tmp, separators=(",", ":"))
@@ -57,6 +74,7 @@ def index():
 
 
 def main():
+    """Display matching files or the requested definition."""
     if "--semantic" in sys.argv[1:]:
         script = Path(__file__).with_name("semantic_index.py")
         sys.argv.remove("--semantic")
@@ -81,9 +99,11 @@ def main():
         return
     query = args.query.casefold()
     matches = []
+
     for path, entry in files.items():
         if query in path.casefold() and not args.show:
             matches.append((1, path, 0, 0, ""))
+
         for name, start, end in entry["symbols"]:
             qualified = name.casefold()
             if query in qualified:
@@ -95,6 +115,7 @@ def main():
                     else 2
                 )
                 matches.append((rank, path, start, end, name))
+
     matches.sort()
     if not matches and not args.show:
         print("No file or definition matched. Try rg -in for text or call sites.")
@@ -110,8 +131,10 @@ def main():
             "".join((ROOT / path).read_text().splitlines(True)[start - 1 : end]), end=""
         )
         return
+
     for _, path, start, end, name in matches[: max(0, args.limit)]:
         print(f"{path}:{start}-{end} {name}" if name else path)
+
     if len(matches) > args.limit:
         print(f"{len(matches)} matches; narrow the query or increase -n.")
 

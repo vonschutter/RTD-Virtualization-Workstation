@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  presets.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      RTD-Setup 8c2b20a VM menu recipes, expressed as guest packages, not host shell.
+#:: Value:        Offer repeatable provisioning choices without configuring the host.
+#:: Usage:        Use through the installed rtd-vw command as a regular user.
+#:: Examples:     rtd-vw profile validate examples/ubuntu-dev.yaml
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """RTD-Setup 8c2b20a VM menu recipes, expressed as guest packages, not host shell."""
 
 import re
@@ -29,6 +41,7 @@ def add(
     environment="",
     version="",
 ):
+    """Register a provisioning recipe with its supported guest defaults."""
     CATALOG[key] = Preset(
         title, distribution, role, tuple(packages.split()), size, environment, version
     )
@@ -57,6 +70,7 @@ for key, title, packages in [
         packages,
         size="M" if key in ("docker", "minecraft", "graphical") else "S",
     )
+
 add("debian-print", "Debian · Print", "debian", "cups cups-client")
 add("debian-minimal", "Debian · Minimal", "debian", "openssh-server")
 add("fedora-minimal", "Fedora · Minimal", "fedora")
@@ -99,6 +113,7 @@ for title, package in [
         role="vdi",
         size="M",
     )
+
 for title in ("GNOME", "Cinnamon", "KDE", "LXDE"):
     add(
         "debian-" + title.lower(),
@@ -107,6 +122,7 @@ for title in ("GNOME", "Cinnamon", "KDE", "LXDE"):
         "task-" + title.lower() + "-desktop",
         role="vdi",
     )
+
 for title in ("Workstation", "KDE", "MATE", "Cinnamon", "Budgie", "i3", "Sway"):
     env = (
         "workstation-product" if title == "Workstation" else title.lower() + "-desktop"
@@ -119,6 +135,7 @@ for title in ("Workstation", "KDE", "MATE", "Cinnamon", "Budgie", "i3", "Sway"):
         size="M",
         environment="@^" + env + "-environment",
     )
+
 for title in ("KDE", "GNOME", "Xfce", "LXDE", "MATE", "Cinnamon"):
     add(
         "opensuse-" + title.lower(),
@@ -128,6 +145,7 @@ for title in ("KDE", "GNOME", "Xfce", "LXDE", "MATE", "Cinnamon"):
         environment=title.lower(),
         version="tumbleweed",
     )
+
 for version in ("10", "11"):
     add(
         "windows-" + version,
@@ -137,6 +155,7 @@ for version in ("10", "11"):
         size="M",
         version=version,
     )
+
 add("zorin-core", "Zorin OS · Core", "zorin", role="vdi")
 add(
     "kali-standard",
@@ -191,6 +210,7 @@ def suggest(base, used, *, clone=False):
         if base.startswith("template"):
             base = "guest-" + base
     index = 1
+
     while True:
         suffix = f"-{index:02}" if clone else (f"-{index}" if index > 1 else "")
         name = base[: 63 - len(suffix)].rstrip("-_") + suffix

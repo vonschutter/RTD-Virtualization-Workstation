@@ -1,4 +1,5 @@
 {
+  "description": "Describe a Workstation v1 guest profile for YAML editors and validation tools.\n\nrtd_vw/profile.py generates this schema. The CLI and deployment wizard use\nthe same Profile model for cross-field checks. Run rtd-vw profile validate\nexamples/ubuntu-dev.yaml before deployment. Use credential references, not\nplaintext secrets. Change the model and regenerate profile.schema.json\ntogether; editing the schema alone cannot change provisioning behavior.",
   "$defs": {
     "Device": {
       "additionalProperties": false,

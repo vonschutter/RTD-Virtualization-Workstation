@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  rtd.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Read-only interoperability with RTD-Setup metadata v1.
+#:: Value:        List existing RTD templates without changing their metadata.
+#:: Usage:        Use through the installed rtd-vw command as a regular user.
+#:: Examples:     rtd-vw host list
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Read-only interoperability with RTD-Setup metadata v1."""
 
 import json
@@ -35,6 +47,7 @@ print(json.dumps([out,cpu]))
 
 
 def snapshot(uri):
+    """Read an RTD metadata snapshot without modifying it."""
     result = subprocess.run(
         transport.python(uri, READ),
         text=True,
@@ -46,4 +59,5 @@ def snapshot(uri):
 
 
 def templates(uri):
+    """Enumerate templates found in the metadata directory."""
     return snapshot(uri)[0]

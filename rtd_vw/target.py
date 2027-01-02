@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  target.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Run deployment and media jobs on the target libvirt host.
+#:: Value:        Let a job continue after the initiating client disconnects.
+#:: Usage:        Sent by Workstation; do not run directly on the desktop host.
+#:: Examples:     rtd-workstation  # Submit a deployment after reviewing the target
+#:: Dependencies: Python 3.6+, libvirt bindings, virt-install and permission to manage guests.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Self-contained worker. Keep this entire file parseable on Python 3.6:
 SSH media operations compile it on older hosts, including openSUSE Leap 15.6.
 """
@@ -22,6 +34,7 @@ import libvirt_qemu
 
 
 def run(args, timeout=120, *, env=None):
+    """Run a target utility with an explicit timeout."""
     result = subprocess.run(
         args,
         stdout=subprocess.PIPE,
@@ -44,6 +57,7 @@ def run(args, timeout=120, *, env=None):
 
 class SecureRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, url):
+        """Validate redirects used for image retrieval."""
         if not url.startswith("https://"):
             raise ValueError("Refused insecure redirect")
         return super().redirect_request(req, fp, code, msg, headers, url)
@@ -58,11 +72,13 @@ class DownloadCancelled(Exception):
 
 
 def fetch(url, path, report):
+    """Read the requested installer resource."""
     opener = urllib.request.build_opener(SecureRedirect)
     with opener.open(url, timeout=60) as src, path.open("xb") as out:
         total = int(src.headers.get("Content-Length", 0))
         size = 0
         start = last = time.monotonic()
+
         for chunk in iter(lambda: src.read(1024**2), b""):
             out.write(chunk)
             size += len(chunk)
@@ -75,6 +91,7 @@ def fetch(url, path, report):
                     + eta
                 )
                 last = now
+
         if total and size != total:
             raise ValueError("Incomplete download")
 
@@ -83,11 +100,14 @@ DEBIAN_BASE = "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/"
 
 
 def debian_official(version, tmp, report):
+    """Locate an official Debian installer."""
     base = DEBIAN_BASE
     sums = tmp / "SHA256SUMS"
     sig = tmp / "SHA256SUMS.sign"
+
     for f in (sums, sig):
         fetch(base + f.name, f, report)
+
     fingerprint = "DF9B9C49EAA9298432589D76DA87E80D6294BE9B"
     key = tmp / "cd.asc"
     ring = tmp / "cd.gpg"
@@ -111,14 +131,17 @@ def debian_official(version, tmp, report):
 
 
 def official(version, tmp, report, edition="live-server"):
+    """Resolve trusted installation media for this distribution."""
     ring = Path("/usr/share/keyrings/ubuntu-archive-keyring.gpg")
     if not ring.is_file():
         ring = Path("/opt/rtd-virtualization-workstation/ubuntu-cd.gpg")
     base = f"https://releases.ubuntu.com/{version}/"
     sums = tmp / "SHA256SUMS"
     sig = tmp / "SHA256SUMS.gpg"
+
     for f in (sums, sig):
         fetch(base + f.name, f, report)
+
     run(
         [
             "gpgv",
@@ -163,6 +186,7 @@ PINNED = {
 
 
 def media_metadata(p):
+    """Describe the media source for inventory."""
     entry = dict(
         distribution=p["distribution"],
         version=p["version"],
@@ -178,16 +202,20 @@ FEDORA_FEED = "https://fedoraproject.org/releases.json"
 
 
 def download_directory():
+    """Resolve the host download directory."""
     return Path.home() / "Virtual-DVDs" / "Downloaded"
 
 
 def catalog_text(url):
+    """Read a distribution image listing."""
     with urllib.request.build_opener(SecureRedirect).open(url, timeout=12) as response:
         return response.read(8 * 1024**2).decode()
 
 
 def fedora_images():
+    """Identify available Fedora installation images."""
     result = {}
+
     for item in json.loads(catalog_text(FEDORA_FEED)):
         version = item.get("version", "")
         url = item.get("link", "")
@@ -204,6 +232,7 @@ def fedora_images():
             and re.fullmatch("[a-f0-9]{64}", item.get("sha256", ""))
         ):
             result[version] = (url, item["sha256"])
+
     return result
 
 
@@ -212,6 +241,7 @@ def releases(system):
     if system == "ubuntu":
         data = catalog_text("https://changelogs.ubuntu.com/meta-release")
         versions = []
+
         for block in data.split("\n\n"):
             match = re.search(r"^Version: (\d{2}\.\d{2})", block, re.M)
             if (
@@ -220,6 +250,7 @@ def releases(system):
                 and re.search(r"^Supported: 1$", block, re.M)
             ):
                 versions.append(match[1])
+
     elif system == "debian":
         versions = re.findall(
             r"debian-(\d+)\.\d+\.\d+-amd64-netinst\.iso", catalog_text(DEBIAN_BASE)
@@ -272,6 +303,7 @@ def directory_images(directory, uri=None):
 
 
 def media_dirs(cache, directory=None):
+    """Enumerate target image locations."""
     home = download_directory()
     return list(
         dict.fromkeys(
@@ -288,6 +320,7 @@ def media_dirs(cache, directory=None):
 
 def media_identity(name):
     """Recognize common installer filenames for the picker, not for trust."""
+
     for distribution, pattern in (
         ("ubuntu", r"ubuntu-(\d{2}\.\d{2})(?:\.\d+)*-(desktop|live-server)-amd64"),
         ("debian", r"debian-(\d+)\.[0-9.]+-amd64-netinst"),
@@ -302,13 +335,17 @@ def media_identity(name):
                 version=match[1].lower(),
                 edition=match[2] if match.lastindex == 2 else "",
             )
+
     return {}
 
 
 def media_inventory(uri, iso_directory=None):
+    """Collect media available on the target."""
     cache = state_root(create=False) / "iso"
     rows = []
+
     for directory in media_dirs(cache, iso_directory):
+
         for path in directory_images(directory, uri):
             meta = media_identity(path.name)
             if directory == cache and re.fullmatch("[0-9a-f]{64}", path.stem):
@@ -327,10 +364,12 @@ def media_inventory(uri, iso_directory=None):
                     edition=meta.get("edition", ""),
                 )
             )
+
     return rows
 
 
 def media_digest(uri, path):
+    """Calculate an image digest for verification."""
     return checksum(Path(path))
 
 
@@ -364,6 +403,7 @@ def local_disk_pool(uri, folder):
     name = "rtd-disks-" + hashlib.sha256(os.fsencode(path)).hexdigest()[:12]
     # Only adjust traversal on the selected folder and private user-owned parents.
     traversal = [path]
+
     for parent in path.parents:
         if parent == Path("/"):
             break
@@ -372,11 +412,14 @@ def local_disk_pool(uri, folder):
             traversal.append(parent)
         if parent == home:
             break
+
     return register_disk_pool(uri, name, path, reversed(traversal), selected=True)
 
 
 def register_disk_pool(uri, name, path, traversal, *, selected=False):
+    """Register the disk directory with libvirt."""
     with closing(libvirt.open(uri)) as conn, ExitStack() as rollback:
+
         for pool in conn.listAllStoragePools():
             xml = ET.fromstring(pool.XMLDesc(0))
             location = xml.findtext("target/path")
@@ -392,6 +435,7 @@ def register_disk_pool(uri, name, path, traversal, *, selected=False):
                 if not pool.isActive():
                     pool.create()
                 return pool.name()
+
         if selected:
             if path.stat().st_uid != os.getuid() or not os.access(
                 path, os.W_OK | os.X_OK
@@ -423,6 +467,7 @@ def register_disk_pool(uri, name, path, traversal, *, selected=False):
                 )
             uid = int(match[1])
             if uid not in (0, os.getuid()):
+
                 for directory in traversal:
                     entries = run(["getfacl", "-cpn", str(directory)]).splitlines()
                     prefix = f"user:{uid}:"
@@ -439,6 +484,7 @@ def register_disk_pool(uri, name, path, traversal, *, selected=False):
                     rollback.callback(
                         run, ["setfacl", "-x", f"user:{uid}", str(directory)]
                     )
+
         xml = ET.Element("pool", type="dir")
         ET.SubElement(xml, "name").text = name
         ET.SubElement(ET.SubElement(xml, "target"), "path").text = str(path)
@@ -456,6 +502,7 @@ def register_disk_pool(uri, name, path, traversal, *, selected=False):
 
 
 def checksum(path, algorithm="sha256"):
+    """Resolve the expected checksum for the selected image."""
     if (
         path.is_symlink()
         or path.resolve() != path.absolute()
@@ -465,12 +512,15 @@ def checksum(path, algorithm="sha256"):
         raise ValueError(f"Unsafe ISO path or permissions: {path.name}")
     with path.open("rb") as stream:
         digest = hashlib.new(algorithm)
+
         for chunk in iter(lambda: stream.read(1024**2), b""):
             digest.update(chunk)
+
         return digest.hexdigest()
 
 
 def remember_media(p, cache, path, digest):
+    """Save the verified media record."""
     # Keep a small receipt instead of another multi-gigabyte copy. Only allow
     # paths relative to our known ISO directories when reading the receipt.
     receipt = dict(media_metadata(p), filename=path.name)
@@ -481,6 +531,8 @@ def remember_media(p, cache, path, digest):
 
 
 def cached_offline(p, cache, report):
+    """Look for a reusable offline installer."""
+
     for meta in sorted(
         cache.glob("*.json"), key=lambda f: f.lstat().st_mtime, reverse=True
     ):
@@ -502,6 +554,7 @@ def cached_offline(p, cache, report):
             or not name.lower().endswith(".iso")
         ):
             continue
+
         for directory in media_dirs(cache, p.get("iso_directory")):
             path = directory / name
             if path.is_file() and os.access(path, os.R_OK):
@@ -509,10 +562,12 @@ def cached_offline(p, cache, report):
                     "Offline · using previously verified ISO; latest build not confirmed"
                 )
                 return str(path), meta.stem
+
     return None
 
 
 def resolve_media(p, cache, tmp, report):
+    """Resolve the selected source to installation media."""
     if p["media"] != "official":
         return p["media"], p["sha256"].lower()
     report("Checking current official installer checksum")
@@ -526,6 +581,7 @@ def resolve_media(p, cache, tmp, report):
 
 
 def vendor_media(p, tmp, report):
+    """Locate installer media supplied by the vendor."""
     pair = (p["distribution"], p["version"])
     if pair in PINNED:
         return PINNED[pair]
@@ -560,6 +616,7 @@ def vendor_media(p, tmp, report):
 
 
 def acquire(p, cache, report):
+    """Acquire and verify installation media for this job."""
     cache.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.TemporaryDirectory(dir=cache) as folder:
         url, digest = resolve_media(p, cache, Path(folder), report)
@@ -573,6 +630,7 @@ def acquire(p, cache, report):
     official = p["media"] == "official"
     name = Path(url).name if official else digest + ".iso"
     if official:
+
         for directory in media_dirs(cache, p.get("iso_directory")):
             # Try canonical names even without directory listing permission.
             candidates = [directory / name, directory / (digest + ".iso")]
@@ -584,6 +642,7 @@ def acquire(p, cache, report):
                     p["distribution"] in path.name.lower() and p["version"] in path.name
                 )
             )
+
             for path in dict.fromkeys(candidates):
                 if not path.is_file() or not os.access(path, os.R_OK):
                     continue
@@ -596,6 +655,7 @@ def acquire(p, cache, report):
                     report(f"Using verified installer from {directory}")
                     remember_media(p, cache, path, digest)
                     return path
+
     dest = Path(p.get("iso_directory") or (download_directory() if official else cache))
     if not official and dest != cache and (cache / name).is_file():
         if checksum(cache / name) == digest:
@@ -639,6 +699,7 @@ def windows_agent_files(p, tmp):
             "Choose a supported Windows version for the virtio-win driver."
         )
     files = []
+
     for name in ("vioser.inf", "vioser.sys", "vioser.cat", "qemu-ga-x86_64.msi"):
         src = (
             "/guest-agent/" if name.endswith(".msi") else f"/vioserial/{version}/amd64/"
@@ -664,6 +725,7 @@ def windows_agent_files(p, tmp):
         if dest.is_symlink() or not dest.is_file() or not dest.stat().st_size:
             raise ValueError("Invalid virtio-win driver media")
         files.append(str(dest))
+
     script = tmp / "rtd-agent.cmd"
     script.write_text(
         "@echo off\r\n"
@@ -676,6 +738,7 @@ def windows_agent_files(p, tmp):
 
 
 def seed_iso(p, tmp):
+    """Build the guest’s configuration seed image."""
     if "answer" in p:
         answer = tmp / p["answer_name"]
         answer.write_text(p["answer"])
@@ -716,6 +779,7 @@ def seed_iso(p, tmp):
 
 
 def upload(conn, pool, path, name):
+    """Transfer the image to the target store."""
     size = path.stat().st_size
     vol = pool.createXML(
         f"<volume><name>{name}</name><capacity unit='bytes'>{size}</capacity><target><format type='raw'/><permissions><owner>{os.getuid()}</owner><mode>0600</mode></permissions></target></volume>",
@@ -751,11 +815,13 @@ def template_metadata(dom, role, distribution, stage, version=None):
 
 
 def disk_name(name, index, fmt):
+    """Choose the guest disk name."""
     suffix = f"-{index}" if index > 1 else ""
     return f"{name}{suffix}.{fmt}"
 
 
 def template_disks(p):
+    """Collect the disks referenced by a template."""
     if p.get("template_role", "none") == "none":
         return []
     if not re.fullmatch(r"Template_[A-Za-z0-9_.-]{1,54}", p["name"]):
@@ -770,6 +836,7 @@ def template_disks(p):
 
 def create_template_disks(pool, disks, fmt, created):
     """Create exclusive sparse volumes; never adopt a retained template disk."""
+
     for name, size in disks:
         xml = ET.Element("volume")
         ET.SubElement(xml, "name").text = name
@@ -808,6 +875,7 @@ def cpu_options(conn, arch="x86_64", machine=None, virt_type="kvm"):
 
 
 def cpu_argument(p):
+    """Render the processor option for virt-install."""
     if p["cpu"] != "custom":
         return p["cpu"]
     model = p.get("cpu_model", "")
@@ -817,9 +885,11 @@ def cpu_argument(p):
 
 
 def command(p, iso, seed=None, pw=None):
+    """Build the guest installation argument vector."""
     disks = iter(template_disks(p))
 
     def disk(size):
+        """Prepare the requested guest disk."""
         if p.get("template_role", "none") != "none":
             name, _ = next(disks)
             return f"vol={p['pool']}/{name},bus={p['bus']}"
@@ -875,6 +945,7 @@ def command(p, iso, seed=None, pw=None):
             "--metadata",
             f"title={p['name']},description=RTD:{role}:{p['distribution']}:{stage}",
         ]
+
     for device in p.get("devices", []):
         kind, value = device["kind"], device["value"]
         if kind == "disk":
@@ -897,6 +968,7 @@ def command(p, iso, seed=None, pw=None):
             args += ["--watchdog", "model=i6300esb,action=reset"]
         elif kind == "controller":
             args += ["--controller", "type=scsi,model=virtio-scsi"]
+
     if p["display"] == "spice":
         args += [
             "--channel",
@@ -1010,6 +1082,7 @@ def command(p, iso, seed=None, pw=None):
 
 
 def agent(dom, action, **kw):
+    """Send a request through the QEMU guest agent."""
     data = {"execute": "guest-" + action, "arguments": kw}
     reply = json.loads(libvirt_qemu.qemuAgentCommand(dom, json.dumps(data), 10, 0))
     if "error" in reply:
@@ -1020,21 +1093,26 @@ def agent(dom, action, **kw):
 
 
 def execute(dom, path, args, timeout):
+    """Run a guest command and wait for its result."""
     pid = agent(dom, "exec", path=path, arg=args, **{"capture-output": True})["pid"]
     end = time.monotonic() + timeout
+
     while time.monotonic() < end:
         result = agent(dom, "exec-status", pid=pid)
         if result["exited"]:
             return result.get("exitcode", -1)
         time.sleep(2)
+
     raise TimeoutError("Guest command timeout; process may still be running")
 
 
 def builtin_autoyast(p):
+    """Check whether the built-in AutoYaST workflow applies."""
     return p.get("answer_name") == "autoyast.xml" and not p.get("custom_answer")
 
 
 def needs_yast_dvd(p):
+    """Determine whether the installer needs the full YaST DVD."""
     # The staged bootstrap runs on the installed disk. Only the traditional
     # YaST second stage still needs the DVD after reboot.
     return builtin_autoyast(p) and not p.get("first_boot_setup")
@@ -1044,6 +1122,7 @@ def restore_install_dvd(dom, iso):
     """Populate the installer tray emptied by virt-install, never the answer CD."""
     flags = libvirt.VIR_DOMAIN_AFFECT_CONFIG
     xml = ET.fromstring(dom.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE))
+
     for disk in xml.findall("./devices/disk[@device='cdrom']"):
         source = disk.find("source")
         if source is not None and source.get("file") == str(iso):
@@ -1054,6 +1133,7 @@ def restore_install_dvd(dom, iso):
             source.set("file", str(iso))
             dom.updateDeviceFlags(ET.tostring(disk, encoding="unicode"), flags)
             return
+
     raise RuntimeError("Cannot restore installation DVD for YaST configuration")
 
 
@@ -1066,9 +1146,11 @@ SUSE_BOOT_STEPS = {
 
 
 def wait_for_install(dom, p, report):
+    """Monitor guest installation and report progress."""
     windows = p["distribution"] == "windows"
     report("Waiting for guest agent and installed system")
     last_phase = None
+
     for _ in range(360):
         try:
             if windows:
@@ -1136,10 +1218,12 @@ def wait_for_install(dom, p, report):
 
 
 def guest_receipt(dom, name):
+    """Read the guest provisioning receipt."""
     return guest_file(dom, "/var/lib/rtd/" + name)
 
 
 def guest_file(dom, path):
+    """Retrieve a file through the guest agent."""
     # Even guests without guest-exec can report readiness via guest-file.
     handle = agent(dom, "file-open", path=path, mode="r")
     try:
@@ -1150,6 +1234,7 @@ def guest_file(dom, path):
 
 
 def verify_desktop(dom, p, report):
+    """Check the expected desktop provisioning result."""
     template = p.get("template_role", "none") != "none"
     report(
         "Checking first login for clones"
@@ -1157,8 +1242,9 @@ def verify_desktop(dom, p, report):
         else "Waiting for RTD desktop and Software Bundles"
     )
     expected = ("staged:" if template else "started:") + p["username"]
-    # Allow for the greeter, wallpaper setup and OEM package checks.
-    for _ in range(180):
+    # Allow the guest service its extension download budget plus greeter startup.
+
+    for _ in range(540):
         try:
             receipt = (
                 guest_file(dom, "/etc/rtd-desktop-status")
@@ -1170,6 +1256,7 @@ def verify_desktop(dom, p, report):
             break
         except libvirt.libvirtError:
             time.sleep(2)
+
     raise RuntimeError(
         "RTD desktop setup not confirmed. Check the console and "
         "journalctl -b -u rtd-first-login.service -u rtd-first-bundles.service inside the guest."
@@ -1177,6 +1264,7 @@ def verify_desktop(dom, p, report):
 
 
 def verify(dom, p, report, *, ready=False):
+    """Verify the installed guest against the deployment request."""
     if not ready:
         wait_for_install(dom, p, report)
     if p.get("tools_profile"):
@@ -1197,6 +1285,7 @@ def verify(dom, p, report, *, ready=False):
                 "YaST finished, but the guest agent disables guest-exec. "
                 "Post-install scripts were not run."
             )
+
     for job in p["post_install"]:
         kind = job["type"]
         if kind == "ansible-pull":
@@ -1215,6 +1304,7 @@ def verify(dom, p, report, *, ready=False):
                 ("/bin/bash" if kind == "bash" else "/usr/bin/python3"),
                 ["-c", job["content"]],
             )
+
         for attempt in range(job["retries"] + 1):
             report(f"Guest script {job['name']} · attempt {attempt + 1}")
             started = time.monotonic()
@@ -1226,6 +1316,7 @@ def verify(dom, p, report, *, ready=False):
                 break
         else:
             raise RuntimeError(f"Guest script {job['name']} exited {code}")
+
     if p["baseline_snapshot"]:
         report("Creating baseline")
         dom.snapshotCreateXML(
@@ -1255,6 +1346,7 @@ def discard_unattached(conn, name, volumes, *, uuid=None, root=None, pool=None):
     lookups = [(conn.lookupByName, name)]
     if uuid:
         lookups.append((conn.lookupByUUIDString, uuid))
+
     for lookup, key in lookups:
         try:
             lookup(key)
@@ -1262,6 +1354,7 @@ def discard_unattached(conn, name, volumes, *, uuid=None, root=None, pool=None):
         except libvirt.libvirtError as exc:
             if exc.get_error_code() != libvirt.VIR_ERR_NO_DOMAIN:
                 return
+
     for vol in volumes:
         try:
             if root is not None:
@@ -1324,6 +1417,7 @@ def stage_media(conn, pool, p, source, kind, root):
 
 
 def staged_volume(conn, root, token):
+    """Resolve staged storage from its recorded token."""
     if not re.fullmatch(r"[a-f0-9]{32}-(installer|answer|live)", token):
         raise ValueError("Invalid media receipt")
     file = root / f"stage-{token}.json"
@@ -1351,6 +1445,7 @@ def check_references(conn, receipt, *, eject=False):
     """Fail closed on unknown usage. Only eject the owner's stopped CD tray."""
     path = Path(receipt["path"])
     trays = []
+
     for guest in conn.listAllDomains():
         active = guest.isActive()
         definitions = []
@@ -1365,8 +1460,11 @@ def check_references(conn, receipt, *, eject=False):
         definitions.extend(
             (snap.getXMLDesc(), False) for snap in guest.listAllSnapshots()
         )
+
         for xml, stopped in definitions:
+
             for disk in ET.fromstring(xml).iter("disk"):
+
                 for src in disk.iter("source"):
                     file = src.get("file") or src.get("dev")
                     if file:
@@ -1393,6 +1491,7 @@ def check_references(conn, receipt, *, eject=False):
                         )
                     disk.remove(src)
                     trays.append((guest, ET.tostring(disk, encoding="unicode")))
+
     for guest, xml in trays:
         if guest.isActive():
             raise ValueError("Guest started during cleanup")
@@ -1407,6 +1506,7 @@ def staged_media(uri, token=None):
     if token is None:
         items = []
         with closing(libvirt.open(uri)) as conn:
+
             for file in sorted(root.glob("stage-*.json")):
                 key = file.stem[len("stage-") :]
                 try:
@@ -1421,6 +1521,7 @@ def staged_media(uri, token=None):
                         path=record["path"],
                     )
                 )
+
         return items
     with closing(libvirt.open(uri)) as conn:
         record, _ = staged_volume(conn, root, token)
@@ -1465,11 +1566,13 @@ def cdroms(xml):
 
 
 def disc_path(disk):
+    """Read the inserted disc path from the domain XML."""
     source = disk.find("source")
     return source.get("file", "") if source is not None else ""
 
 
 def live_token(path):
+    """Derive the identifier for live installation media."""
     match = re.fullmatch(r"rtd-([0-9a-f]{32}-live)\.iso", Path(path).name)
     return match[1] if match else None
 
@@ -1480,6 +1583,7 @@ def live_media(uri, guest, directory=None):
     with closing(libvirt.open(uri)) as conn:
         dom, xml = live_guest(conn, guest)
         instance = dom.ID()
+
         for dev, disk in cdroms(xml).items():
             path = disc_path(disk)
             label = Path(path).name
@@ -1490,6 +1594,7 @@ def live_media(uri, guest, directory=None):
                     if receipt["path"] == path:
                         label = receipt["image"]
             drives.append(dict(dev=dev, path=path, label=label))
+
     images = [r for r in media_inventory(uri, directory) if not live_token(r["path"])]
     return dict(instance=instance, drives=drives, images=images)
 
@@ -1501,19 +1606,23 @@ def live_pool(conn, xml, size):
         for src in xml.findall("./devices/disk[@device='disk']/source[@file]")
     ] + ["/var/lib/libvirt/images", str(BOOT)]
     eligible = {}
+
     for pool in conn.listAllStoragePools(libvirt.VIR_CONNECT_LIST_STORAGE_POOLS_ACTIVE):
         definition = ET.fromstring(pool.XMLDesc(0))
         folder = definition.findtext("target/path")
         if definition.get("type") == "dir" and pool.info()[3] >= size:
             if folder in folders or pool.name() == "default":
                 eligible[folder] = pool
+
     for folder in folders:
         if folder in eligible:
             return eligible[folder]
+
     return next(iter(eligible.values()), None)
 
 
 def selected_cdrom(xml, dev, previous):
+    """Check that the requested drive still contains the expected disc."""
     disk = cdroms(xml).get(dev)
     if disk is None or disc_path(disk) != previous:
         raise ValueError("The CD/DVD drive changed. Refresh and select it again.")
@@ -1527,9 +1636,11 @@ def update_cdrom(dom, xml, dev, previous, path):
         disk = selected_cdrom(xml, dev, previous)
         if path == previous:
             raise ValueError("That disc is already in the selected drive.")
+
         for child in list(disk):
             if child.tag in ("source", "backingStore"):
                 disk.remove(child)
+
         disk.find("target").attrib.pop("tray", None)
         driver = disk.find("driver")
         if driver is None:
@@ -1649,6 +1760,7 @@ def deployment_domain(conn, p):
 
 
 def deploy(p, root, report):
+    """Run the deployment stages with progress reporting."""
     report("Checking virtualization access and installation workspace")
     try:
         conn = libvirt.open(p["uri"])
@@ -1675,11 +1787,13 @@ def deploy(p, root, report):
     if disks:
         pool.refresh(0)
         existing = set(pool.listVolumes())
+
         for filename, _ in disks:
             if filename in existing:
                 raise ValueError(
                     f"{filename} already exists. Choose a different template name or storage folder."
                 )
+
     required = p["disk_gib"] + sum(
         int(d["value"]) for d in p.get("devices", []) if d["kind"] == "disk"
     )
@@ -1723,6 +1837,7 @@ def deploy(p, root, report):
                     raise ValueError(
                         "Insufficient pool space for disks and staged installation media"
                     )
+
                 for src in media:
                     kind = "installer" if src == iso else "answer"
                     vol = stage_media(conn, pool, p, src, kind, root)
@@ -1731,6 +1846,7 @@ def deploy(p, root, report):
                         iso = vol.path()
                     else:
                         seed = vol.path()
+
             if disks:
                 create_template_disks(pool, disks, p["format"], created)
             report("Installing · follow progress in the console")
@@ -1783,6 +1899,7 @@ def deploy(p, root, report):
         finally:
             dom = deployment_domain(conn, p)
             report("Removing installer media")
+
             for flags in (
                 libvirt.VIR_DOMAIN_AFFECT_CONFIG,
                 libvirt.VIR_DOMAIN_AFFECT_LIVE,
@@ -1794,6 +1911,7 @@ def deploy(p, root, report):
                     if flags == libvirt.VIR_DOMAIN_AFFECT_CONFIG
                     else 0
                 )
+
                 for disk in ET.fromstring(xml).findall(
                     "./devices/disk[@device='cdrom']"
                 ):
@@ -1803,18 +1921,21 @@ def deploy(p, root, report):
                         dom.updateDeviceFlags(
                             ET.tostring(disk, encoding="unicode"), flags
                         )
+
             for vol in volumes:
                 token = Path(vol.path()).stem[len("rtd-") :]
                 record, owned = staged_volume(conn, root, token)
                 check_references(conn, record)
                 owned.delete(0)
                 (root / f"stage-{token}.json").unlink()
+
     verify(deployment_domain(conn, p), p, report, ready=staged)
     if p.get("template_role", "none") != "none":
         dom = deployment_domain(conn, p)
         report("Shutting down verified template")
         if dom.isActive():
             dom.shutdown()
+
         for _ in range(120):
             if not dom.isActive():
                 break
@@ -1823,6 +1944,7 @@ def deploy(p, root, report):
             raise RuntimeError(
                 "Template did not shut down. Check its console before cloning."
             )
+
         template_metadata(
             dom, p["template_role"], p["distribution"], "ready", p["version"]
         )
@@ -1830,6 +1952,7 @@ def deploy(p, root, report):
 
 
 def state_root(*, create=True):
+    """Resolve the target’s private job state directory."""
     root = (
         Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "rtd-vw"
     )
@@ -1839,6 +1962,7 @@ def state_root(*, create=True):
 
 
 def worker(p, clone_job=None):
+    """Coordinate a detached deployment or clone request."""
     os.umask(0o077)
     root = state_root()
     log = root / (p["id"] + ".jsonl")
@@ -1849,16 +1973,20 @@ def worker(p, clone_job=None):
     control = root / (p["id"] + ".control")
 
     def write_event(message, state):
+        """Append a state transition to the worker journal."""
         with log.open("a") as f:
             f.write(json.dumps([time.time(), state, message]) + "\n")
 
     def check_clone_cancel():
+        """Honor cancellation before the next clone operation."""
         if control.exists() and control.read_text() == "cancel":
             raise CloneCancelled
 
     def report(message, state="running"):
+        """Record a progress update for the workstation."""
         if p.get("download") and control.exists():
             paused = False
+
             while control.exists():
                 op = control.read_text()
                 if op == "cancel":
@@ -1869,6 +1997,7 @@ def worker(p, clone_job=None):
                     write_event("Download paused", "running")
                 paused = True
                 time.sleep(1)
+
         write_event(message, state)
 
     try:
@@ -1941,11 +2070,13 @@ def personalize(p, report):
     root = ET.fromstring(xml)
     if root.findall("./devices/hostdev"):
         raise ValueError("Cannot isolate passthrough devices")
+
     for nic in root.findall("./devices/interface"):
         link = nic.find("link")
         if link is None:
             link = ET.SubElement(nic, "link")
         link.set("state", "down")
+
     # Do not consume a template's one-shot login while resetting identity.
     # This marker is only in the isolated boot XML; the original is restored.
     channel = ET.SubElement(root.find("devices"), "channel", type="null")
@@ -1953,6 +2084,7 @@ def personalize(p, report):
     report("Starting clone with network links down")
     conn.defineXML(ET.tostring(root, encoding="unicode"))
     d.create()
+
     for _ in range(120):
         try:
             agent(d, "ping")
@@ -1961,6 +2093,7 @@ def personalize(p, report):
             time.sleep(2)
     else:
         raise RuntimeError("No guest agent; clone left isolated")
+
     machine = uuid.uuid4().hex
     report("Generating guest identity and SSH host keys")
     script = """set -eu
@@ -1982,12 +2115,14 @@ sync
     if execute(d, "/bin/sh", ["-c", script, "rtd", d.name(), machine], 120) != 0:
         raise RuntimeError("Guest identity setup failed; clone left isolated")
     d.shutdownFlags(libvirt.VIR_DOMAIN_SHUTDOWN_GUEST_AGENT)
+
     for _ in range(180):
         if not d.isActive():
             break
         time.sleep(2)
     else:
         raise RuntimeError("Shutdown timed out; clone left isolated")
+
     conn.defineXML(xml)
     report(
         "Identity verified · network configuration restored · clone stopped",

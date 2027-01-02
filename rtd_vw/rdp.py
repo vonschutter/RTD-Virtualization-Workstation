@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  rdp.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Check one guest endpoint on demand and hand the session to Remmina.
+#:: Value:        Avoid scanning unrelated hosts when opening a guest session.
+#:: Usage:        Use through the Workstation launcher as the desktop user.
+#:: Examples:     rtd-workstation
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Check one guest endpoint on demand and hand the session to Remmina."""
 
 import os
@@ -29,6 +41,7 @@ from .widgets import (
 
 
 def preference_key(uri, uid):
+    """Derive the per-guest connection preference key."""
     return f"rdp:{uri}/{uid}"
 
 
@@ -48,6 +61,7 @@ def client_ready():
 def package_command(release):
     """Only allow fixed system package transactions, never guest-provided input."""
     family = (release.get("ID", "") + " " + release.get("ID_LIKE", "")).lower().split()
+
     for distro in family:
         if distro in ("debian", "ubuntu", "linuxmint", "pop", "raspbian"):
             return [
@@ -68,6 +82,7 @@ def package_command(release):
                 "remmina",
                 "remmina-plugin-rdp",
             ]
+
     raise ValueError(
         "Install Remmina with its RDP plugin using your distribution’s package manager."
     )
@@ -106,6 +121,7 @@ def install_client(parent):
     status.set_margin_start(10)
 
     def finished(error=None):
+        """Handle completion of the RDP handoff."""
         if close.get_sensitive():
             return
         status.set_text(
@@ -120,6 +136,7 @@ def install_client(parent):
         close.set_sensitive(True)
 
     def started(term, pid, error, *_):
+        """Track the launched desktop client."""
         if error:
             finished(str(error))
 
@@ -165,6 +182,7 @@ def endpoint(host, port):
 
 
 def check_port(uri, host, port, tunnel):
+    """Probe the chosen Remote Desktop endpoint."""
     if tunnel and not transport.address(uri):
         raise ValueError("Select an SSH host to use a tunnel.")
     route = uri if tunnel else "qemu:///system"
@@ -213,6 +231,7 @@ def profile(uri, host, port, tunnel):
 
 
 def launch(owner, uri, host, port, tunnel):
+    """Open the guest connection with Remmina."""
     client = shutil.which("remmina")
     if not client:
         raise ValueError(
@@ -234,6 +253,7 @@ def launch(owner, uri, host, port, tunnel):
     GLib.timeout_add_seconds(60, folder.cleanup)
 
     def finished(proc, result):
+        """Report the result of the launch request."""
         try:
             proc.wait_check_finish(result)
         except GLib.Error as exc:
@@ -249,6 +269,7 @@ class RemoteDesktop(Gtk.Dialog):
     """Only enable Connect after the selected address, port and route respond."""
 
     def __init__(self, owner, pair, name):
+        """Initialize the connection form from guest settings."""
         h, uid = pair
         super().__init__(
             title="Remote Desktop (RDP)",
@@ -313,9 +334,11 @@ class RemoteDesktop(Gtk.Dialog):
         self.picker.lookup()
 
     def _closed(self, *_):
+        """Cancel work when the connection window closes."""
         self.closed = True
 
     def install_support(self):
+        """Offer installation of missing RDP support."""
         try:
             if not client_ready() and not install_client(self):
                 return
@@ -327,6 +350,7 @@ class RemoteDesktop(Gtk.Dialog):
             self.check()
 
     def current(self):
+        """Read the current endpoint selection."""
         h, _ = self.pair
         vm = self.owner.vm(*self.pair)
         return (
@@ -337,6 +361,7 @@ class RemoteDesktop(Gtk.Dialog):
         )
 
     def suggest(self, addresses):
+        """Suggest a discovered guest address."""
         if self.closed or self.pending or self.edited:
             return
         value = self.address.get_text().strip()
@@ -346,6 +371,7 @@ class RemoteDesktop(Gtk.Dialog):
             self.status.set_text("Confirm the guest address and check the port.")
 
     def changed(self, *_):
+        """Invalidate previous connection checks after an edit."""
         if self.picker.updating:
             return
         self.edited = True
@@ -354,12 +380,14 @@ class RemoteDesktop(Gtk.Dialog):
         self.status.set_text("Check this address and port before connecting.")
 
     def values(self):
+        """Validate and collect the connection fields."""
         return (
             *endpoint(self.address.get_text(), self.port.get_text()),
             self.jump.get_active(),
         )
 
     def check(self, connect=False):
+        """Request a reachability check."""
         if self.pending or self.closed:
             return
         if not self.current():
@@ -375,21 +403,27 @@ class RemoteDesktop(Gtk.Dialog):
         self.accept.set_sensitive(False)
         self.status.set_text(f"Checking TCP port {target[1]}…")
         fields = (self.picker, self.port, self.jump, self.retry)
+
         for field in fields:
             field.set_sensitive(False)
+
         uri, name, uid = self.uri, self.name_, self.pair[1]
 
         def work():
+            """Probe the endpoint outside the GTK thread."""
             with closing(transport.connect(uri)) as conn:
                 services.domain(conn, name, uid, "rdp")
             check_port(uri, *target)
 
         def finish(error=None):
+            """Display the connection result."""
             if self.closed:
                 return
             self.pending = False
+
             for field in fields:
                 field.set_sensitive(True)
+
             if not self.current():
                 self.status.set_text(
                     "Guest or host changed. Close this window and retry."
@@ -410,7 +444,9 @@ class RemoteDesktop(Gtk.Dialog):
         )
 
     def present_connection(self):
+        """Open the guest’s Remote Desktop dialog."""
         try:
+
             while self.run() == Gtk.ResponseType.OK:
                 if not self.current():
                     self.status.set_text(
@@ -438,5 +474,6 @@ class RemoteDesktop(Gtk.Dialog):
                 host, port, tunnel = target
                 store.put(self.key, {"host": host, "port": port, "tunnel": tunnel})
                 return
+
         finally:
             self.destroy()

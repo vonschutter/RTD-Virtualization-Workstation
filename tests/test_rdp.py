@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  test_rdp.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Check the RDP handoff without contacting real guests or starting desktop clients.
+#:: Value:        Catch regressions in Remote Desktop handoff before deployment.
+#:: Usage:        Run from the checkout as a normal user, without sudo.
+#:: Examples:     .venv/bin/python -m pytest -q tests/test_rdp.py
+#:: Dependencies: Workstation test environment, pytest and the dependencies in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Check the RDP handoff without contacting real guests or starting desktop clients."""
 
 import json
@@ -12,6 +24,7 @@ from rtd_vw import rdp, transport
 
 
 def test_port_gate_uses_one_connection_without_credentials():
+    # Check port gate uses one connection without credentials.
     with socket.socket() as server:
         server.bind(("127.0.0.1", 0))
         port = server.getsockname()[1]
@@ -26,6 +39,7 @@ def test_port_gate_uses_one_connection_without_credentials():
 
 
 def test_remote_port_gate_uses_the_selected_ssh_host(monkeypatch):
+    # Check remote port gate uses the selected SSH host.
     uri = "qemu+ssh://alex@lab:2202/system"
     run = Mock(return_value=subprocess.CompletedProcess([], 0, b'["rdp"]\n'))
     monkeypatch.setattr(subprocess, "run", run)
@@ -60,15 +74,18 @@ def test_remote_port_gate_uses_the_selected_ssh_host(monkeypatch):
     ],
 )
 def test_bad_rdp_endpoints(host, port):
+    # Reject invalid addresses and ports before launching the RDP client.
     with pytest.raises(ValueError):
         rdp.endpoint(host, port)
 
 
 def test_remmina_tunnel_and_direct_profiles():
+    # Check remmina tunnel and direct profiles.
     uri = "qemu+ssh://admin@[2001:db8::1]:2201/system"
     direct = rdp.profile(uri, "2001:db8::10", 3390, False)
     assert "server=[2001:db8::10]:3390" in direct and "ssh_tunnel" not in direct
     tunneled = rdp.profile(uri, "vm.example", 3389, True)
+
     for line in [
         "protocol=RDP",
         "server=vm.example:3389",
@@ -80,11 +97,13 @@ def test_remmina_tunnel_and_direct_profiles():
         "disablepasswordstoring=1",
     ]:
         assert line in tunneled.splitlines()
+
     assert "password=" not in tunneled and "cert_ignore=1" not in tunneled
     assert "username=admin" not in tunneled.splitlines()
 
 
 def test_remmina_launch_private_profile_and_cleanup(monkeypatch):
+    # Check remmina launch private profile and cleanup.
     owner = Mock()
     monkeypatch.setattr(rdp.shutil, "which", lambda _: None)
     with pytest.raises(ValueError, match="Remmina"):
@@ -105,6 +124,7 @@ def test_remmina_launch_private_profile_and_cleanup(monkeypatch):
 
 
 def test_missing_plugin_detected_with_multiarch_install(tmp_path, monkeypatch):
+    # Check missing plugin detected with multiarch install.
     client = tmp_path / "bin/remmina"
     monkeypatch.setattr(rdp.shutil, "which", lambda _: str(client))
     assert not rdp.client_ready()

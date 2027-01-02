@@ -1,4 +1,17 @@
 #!/usr/bin/env python3
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  semantic_index.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Build and search a private, incremental code and documentation index using local
+#::               MiniLM embeddings.
+#:: Value:        Find related code even when a query uses different terminology.
+#:: Usage:        Run through the local index after model setup.
+#:: Examples:     python3 tools/index.py --semantic --scope code "guest console"
+#:: Dependencies: Python 3 and the encoder described in doc/SEMANTIC_INDEX.md.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Build and search a private, incremental code and documentation index using local MiniLM embeddings."""
 
 import argparse
@@ -66,6 +79,7 @@ def setup():
         ],
         check=True,
     )
+
     for name, digest in ASSETS.items():
         dest = MODEL / Path(name).name
         if dest.exists() and hashlib.sha256(dest.read_bytes()).hexdigest() == digest:
@@ -87,6 +101,7 @@ def documents():
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
         cwd=ROOT,
     )
+
     for name in sorted(set(os.fsdecode(names).split("\0"))):
         path = ROOT / name
         if path.suffix not in {
@@ -117,6 +132,7 @@ def documents():
 
 
 def kind(path):
+    """Classify a repository path for scoped searches."""
     if path.startswith("tests/"):
         return "tests"
     if path.endswith(".md"):
@@ -140,10 +156,12 @@ def sections(path, source):
             tree = None  # Still index work in progress as text.
 
         def visit(node, parent=""):
+            """Walk nested declarations while retaining qualified names."""
             if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
                 parent = parent + "." + node.name if parent else node.name
                 first = min([node.lineno] + [d.lineno for d in node.decorator_list]) - 1
                 labels[first : node.end_lineno] = [parent] * (node.end_lineno - first)
+
             for child in ast.iter_child_nodes(node):
                 visit(child, parent)
 
@@ -151,12 +169,15 @@ def sections(path, source):
             visit(tree)
     elif path.endswith(".md"):
         title = ""
+
         for i, line in enumerate(lines):
             if line.startswith("#"):
                 title = line.lstrip("# ").strip()
             labels[i] = title
+
     elif kind(path) == "code":
         title = ""
+
         for i, line in enumerate(lines):
             match = re.match(r"^(\w+)\(\)\s*\{", line)
             if match:
@@ -164,6 +185,7 @@ def sections(path, source):
             labels[i] = title
             if line.rstrip() == "}":
                 title = ""
+
     for title, indices in groupby(range(len(lines)), key=labels.__getitem__):
         positions = [i for i in indices if lines[i].strip()]
         if positions:
@@ -181,15 +203,20 @@ def concepts():
     guide = ROOT / "doc/SEMANTIC_INDEX.md"
     result = {}
     if guide.is_file() and guide.resolve() == guide:
+
         for line in guide.read_text().splitlines():
             if line.startswith("| ") and line.count("|") == 3:
                 _, topic, links, _ = line.split("|")
+
                 for symbol, path in re.findall(r"\[([\w.]+)\]\(([^)]+)\)", links):
                     result.setdefault(path.removeprefix("../"), {})[symbol] = topic.strip()
+
     return result
 
 
 def chunks(path, source, tokenizer, hints):
+    """Split source sections into searchable passages."""
+
     for title, lines in sections(path, source):
         prefix = words(f"{Path(path).stem} {title}")[:120]
         if title in hints:
@@ -197,12 +224,14 @@ def chunks(path, source, tokenizer, hints):
         first = last = 0
         body = []
         count = 0
+
         for line_no, line in lines:
             text = words(line)
             if not text:
                 continue
             # Keep long functions searchable beyond the model's first window.
             ids = tokenizer.encode(text, add_special_tokens=False).ids
+
             for offset in range(0, len(ids), 180):
                 piece = ids[offset : offset + 180]
                 if body and count + len(piece) > 180:
@@ -214,12 +243,14 @@ def chunks(path, source, tokenizer, hints):
                 last = line_no
                 body.append(text if len(ids) <= 180 else tokenizer.decode(piece))
                 count += len(piece)
+
         if body:
             yield title, first, last, prefix + ": " + " ".join(body)
 
 
 class Encoder:
     def __init__(self):
+        """Load the local tokenizer and model."""
         import onnxruntime as ort
         from tokenizers import Tokenizer
 
@@ -229,6 +260,7 @@ class Encoder:
                 != digest
             ):
                 raise SystemExit(f"Model checksum mismatch. Run {SETUP}")
+
         self.tokenizer = Tokenizer.from_file(str(MODEL / "tokenizer.json"))
         self.tokenizer.no_padding()
         self.tokenizer.no_truncation()
@@ -241,12 +273,15 @@ class Encoder:
         )
 
     def encode(self, texts):
+        """Encode search text into comparable vectors."""
         import numpy as np
 
         encoded = [self.tokenizer.encode(text).ids[:256] for text in texts]
         ids = np.zeros((len(encoded), max(map(len, encoded))), dtype=np.int64)
+
         for i, tokens in enumerate(encoded):
             ids[i, : len(tokens)] = tokens
+
         mask = (ids != 0).astype(np.int64)
         hidden = self.session.run(
             None,
@@ -272,6 +307,7 @@ def refresh(db, encoder, rebuild=False):
     old = dict(db.execute("select path,digest from files"))
     changed = 0
     topics = concepts()
+
     for path, source in documents():
         hints = topics.get(path, {})
         digest = hashlib.sha256(
@@ -285,6 +321,7 @@ def refresh(db, encoder, rebuild=False):
         parts = sorted(
             chunks(path, source, encoder.tokenizer, hints), key=lambda c: len(c[-1])
         )
+
         for i in range(0, len(parts), 16):
             batch = parts[i : i + 16]
             vectors = encoder.encode([c[-1] for c in batch])
@@ -295,6 +332,7 @@ def refresh(db, encoder, rebuild=False):
                     for part, v in zip(batch, vectors, strict=True)
                 ],
             )
+
     db.executemany("delete from files where path=?", [(path,) for path in old])
     return {
         "files": db.execute("select count(*) from files").fetchone()[0],
@@ -324,6 +362,7 @@ def search(db, encoder, query, scope, limit):
     weights = {t: math.log((1 + len(rows)) / (1 + n)) for t, n in df.items()}
     total = sum(weights.values()) or 1
     ranked = []
+
     for row, similarity, match in zip(rows, similarities, hits, strict=True):
         path, title, start, end, _, _ = row
         exact = bool(title) and title.casefold() == query.casefold()
@@ -333,8 +372,10 @@ def search(db, encoder, query, scope, limit):
             + int(exact)
         )
         ranked.append((score, path, title, start, end))
+
     seen = set()
     results = []
+
     for score, path, title, start, end in sorted(ranked, reverse=True):
         if (path, title) in seen:
             continue
@@ -344,10 +385,12 @@ def search(db, encoder, query, scope, limit):
         )
         if len(results) >= limit:
             break
+
     return results
 
 
 def main():
+    """Update the semantic index and run the requested search."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("query", nargs="?")
     parser.add_argument(
@@ -391,6 +434,7 @@ def main():
     elif results is None:
         print(", ".join(f"{n} {k}" for k, n in stats.items()))
     else:
+
         for row in results:
             print(f"{row['path']}:{row['start']}-{row['end']} {row['title']}".rstrip())
 

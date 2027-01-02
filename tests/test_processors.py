@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  test_processors.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      CPU policy, compatibility and migration checks with isolated domain definitions.
+#:: Value:        Catch regressions in processors before deployment.
+#:: Usage:        Run from the checkout as a normal user, without sudo.
+#:: Examples:     .venv/bin/python -m pytest -q tests/test_processors.py
+#:: Dependencies: Workstation test environment, pytest and the dependencies in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """CPU policy, compatibility and migration checks with isolated domain definitions."""
 
 import json
@@ -33,6 +45,7 @@ XML = """<domain type="kvm"><name>Template_Windows11_VDI</name><uuid>identity</u
 
 
 def test_host_specific_choices_and_unknown_fallback():
+    # Check host specific choices and unknown fallback.
     conn = Mock()
     caps = "<capabilities><host><cpu><arch>x86_64</arch><vendor>Intel</vendor><model>Haswell</model></cpu></host></capabilities>"
     conn.getDomainCapabilities.return_value = """<domainCapabilities><vcpu max="128"/><cpu>
@@ -52,6 +65,7 @@ def test_host_specific_choices_and_unknown_fallback():
 
 
 def test_processor_draft_and_topology_do_not_change_source():
+    # Check processor draft and topology do not change source.
     root = ET.fromstring(XML)
     before = ET.tostring(root)
     draft = processors.edit_cpu(root, HOST, "custom", "Haswell", 2, 2, 2)
@@ -77,11 +91,13 @@ def test_processor_draft_and_topology_do_not_change_source():
 
 @pytest.mark.parametrize("topo", [(0, 2, 1), (1, 3, 3), (1, 1, 9)])
 def test_bad_topology_or_host_limit(topo):
+    # Reject inconsistent CPU geometry and allocations above host limits.
     with pytest.raises(ValueError):
         processors.edit_cpu(ET.fromstring(XML), HOST, "host-model", "", *topo)
 
 
 def test_cpu_policy_guards():
+    # Reject processor combinations unsupported by the selected policy.
     root = ET.fromstring(XML)
     with pytest.raises(ValueError, match="usable"):
         processors.edit_cpu(root, HOST, "custom", "EPYC", 1, 2, 2)
@@ -99,6 +115,7 @@ def test_cpu_policy_guards():
 
 
 def test_custom_profile_round_trip_and_command():
+    # Check custom profile round trip and command.
     p = profile.Profile(
         schema_version=1,
         name="unit",
@@ -133,11 +150,13 @@ def test_custom_profile_round_trip_and_command():
     ],
 )
 def test_bad_cpu_profile(fields):
+    # Stop invalid processor settings at profile validation.
     with pytest.raises(ValueError):
         profile.Profile(schema_version=1, name="unit", **fields)
 
 
 def test_template_metadata_and_compatibility_warnings():
+    # Check template metadata and compatibility warnings.
     guest = processors.guest_info(ET.fromstring(XML))
     assert guest["windows11"] and guest["tpm2"] and guest["secure"]
     assert processors.clone_check(NEW, guest, None)[1]  # Unknown disk capacity.
@@ -159,6 +178,7 @@ def test_template_metadata_and_compatibility_warnings():
 
 
 def test_clone_growth_and_model_features():
+    # Preserve required CPU features while increasing clone resources.
     guest = processors.guest_info(ET.fromstring(XML)) | {"disk_gib": 40}
     assert processors.clone_check(NEW, guest, None)[1]
     assert not processors.clone_check(NEW, guest, [4, 4096, 80])[1]
@@ -171,6 +191,7 @@ def test_clone_growth_and_model_features():
 
 
 def test_clone_checks_topology_before_copying():
+    # Check clone checks topology before copying.
     source = processors.edit_cpu(ET.fromstring(XML), HOST, "host-model", None, 2, 1, 2)
     xml = ET.tostring(source, encoding="unicode")
     plan = {"size": [6, 4096, 100], "identity": False, "id": "clone"}
@@ -188,6 +209,7 @@ def test_clone_checks_topology_before_copying():
 
 @pytest.mark.parametrize("model,cores", [("unsupported", 2), ("Haswell", 9)])
 def test_deploy_rechecks_cpu_before_storage(monkeypatch, model, cores):
+    # Check deploy rechecks CPU before storage.
     conn = Mock()
     monkeypatch.setattr(target.libvirt, "open", lambda uri: conn)
     monkeypatch.setattr(target, "cpu_options", lambda _: HOST)
@@ -205,6 +227,7 @@ def test_deploy_rechecks_cpu_before_storage(monkeypatch, model, cores):
 
 
 def test_migration_uses_exact_guest_machine_and_no_mutations():
+    # Check migration uses exact guest machine and no mutations.
     conn = Mock()
     root = ET.fromstring(XML)
     text = processors.migration_check(conn, root, HOST, NEW)
@@ -226,6 +249,7 @@ def test_migration_uses_exact_guest_machine_and_no_mutations():
 
 
 def test_read_only_report_and_cli(monkeypatch):
+    # Compare CLI processor output with the read-only inspection report.
     conn = Mock()
     guest = conn.lookupByName.return_value
     guest.name.return_value = "Template_Windows11_VDI"

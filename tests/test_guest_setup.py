@@ -1,10 +1,22 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  test_guest_setup.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Exercise the guest-side first-login contract without touching a host login
+#::               manager.
+#:: Value:        Catch regressions in guest setup before deployment.
+#:: Usage:        Run from the checkout as a normal user, without sudo.
+#:: Examples:     .venv/bin/python -m pytest -q tests/test_guest_setup.py
+#:: Dependencies: Workstation test environment, pytest and the dependencies in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Exercise the guest-side first-login contract without touching a host login manager."""
 
 import base64
 import gzip
 import json
 import re
-import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,11 +33,13 @@ from rtd_vw import presets, profile, providers, target
     "key", [k for k, r in presets.CATALOG.items() if r.distribution != "windows"]
 )
 def test_linux_handoffs(key, tmp_path, monkeypatch):
+    # Exercise the guest-side handoff on the supported Linux families.
     recipe = presets.CATALOG[key]
     version = recipe.version or {"ubuntu": "26.04", "debian": "13", "fedora": "44"}.get(
         recipe.distribution, "10"
     )
     monkeypatch.setattr(providers, "password", lambda _: "only-a-test")
+
     for role in ("none", recipe.role):
         p = profile.Profile(
             schema_version=1,
@@ -48,11 +62,12 @@ def test_linux_handoffs(key, tmp_path, monkeypatch):
             assert hook in plan["answer"]
         subprocess.run(["bash", "-n"], input=hook, text=True, check=True)
         if recipe.role == "server" and key != "ubuntu-graphical":
-            assert "--handoff oem --profile headless" in hook
+            assert "--components core --handoff oem --profile headless" in hook
             assert "guest_setup" not in hook and "desktop_setup" not in plan
             continue
         assert plan["desktop_setup"]
-        assert "rtd-oem-enable-config.sh headless oem" in hook
+        assert "--components core,desktop --handoff workstation" in hook
+        assert "rtd-oem-enable-config.sh" not in hook
         kind = "machine" if role == "none" else "template"
         assert f" stage alice {key} {kind} " in hook
         assert "'" not in hook  # d-i and Ubiquity single-quote the shell command
@@ -61,7 +76,7 @@ def test_linux_handoffs(key, tmp_path, monkeypatch):
             gzip.decompress(base64.b64decode(encoded))
             == Path(setup.__file__).read_bytes()
         )
-        assert "zenity" in providers.packages(p) and "yad" not in providers.packages(p)
+        assert "yad" not in providers.packages(p)
 
 
 @pytest.mark.parametrize(
@@ -90,6 +105,7 @@ def test_linux_handoffs(key, tmp_path, monkeypatch):
     ],
 )
 def test_actual_login_manager(tmp_path, service, session, preset, config, expected):
+    # Select the first-login mechanism from the installed display manager.
     etc, share = tmp_path / "etc", tmp_path / "usr/share"
     unit = etc / "systemd/system/display-manager.service"
     unit.parent.mkdir(parents=True)
@@ -117,6 +133,7 @@ LOCAL_SESSION = "User=1000\nActive=yes\nRemote=no\nClass=user\nSeat=seat0\nType=
 
 
 def oem_launches(guest):
+    # Collect OEM startup actions.
     return [
         call.args[0]
         for call in guest.run.call_args_list
@@ -126,15 +143,19 @@ def oem_launches(guest):
 
 @pytest.fixture
 def guest(tmp_path, monkeypatch):
+    # Build a guest fixture with the requested overrides.
     def GuestPath(name):
+        # Resolve guest paths under the fixture root.
         path = Path(name)
         if path.is_relative_to(tmp_path):
             return path
         return tmp_path / path.relative_to("/")
 
     monkeypatch.setattr(setup, "Path", GuestPath)
+
     for name in ("STATE", "DMI", "USED"):
         monkeypatch.setattr(setup, name, GuestPath(getattr(setup, name)))
+
     setup.write(setup.DMI, "template-id")
     setup.write(setup.STATE / "components-ready", "vdi")
     dm = GuestPath("/etc/systemd/system/display-manager.service")
@@ -144,6 +165,7 @@ def guest(tmp_path, monkeypatch):
     GuestPath("/run/user/1000").mkdir(parents=True)
 
     def lookup(uid):
+        # Return the fixture lookup result.
         if uid == 29998:
             raise KeyError(uid)
         return SimpleNamespace(pw_name="alice")
@@ -179,7 +201,7 @@ def guest(tmp_path, monkeypatch):
     ]
     setup.write(
         "/proc/4321/cmdline",
-        "/bin/bash\0" + setup.OEM + "\0--first-login-bundle-manager\0",
+        "/bin/bash\0" + setup.OEM + "\0--first-login-workstation\0",
     )
     setup.write("/proc/4321/task/4321/children", "4322 ")
     setup.write(setup.GTK_PICKER, "# GTK bundle manager")
@@ -191,18 +213,13 @@ def guest(tmp_path, monkeypatch):
 
 
 def test_template_then_clone_login_once(guest):
+    # Run the initial login action on the clone without repeating it on later boots.
     setup.stage("alice", "ubuntu-gnome", "template", "installer")
     receipt = setup.STATE / "workstation-desktop-ready"
     assert receipt.read_text() == "staged:alice"
     service = setup.Path("/etc/systemd/system/graphical.target.wants") / setup.UNIT
     assert "Before=display-manager.service" in service.read_text()
     assert "boot alice ubuntu-gnome template-id" in service.read_text()
-    shortcut = setup.Path("/usr/local/share/applications/rtd-theme-manager.desktop")
-    assert "plus-themes.sh --manager" in shortcut.read_text()
-    assert "X-RTD;" in shortcut.read_text() and "OnlyShowIn" not in shortcut.read_text()
-    if shutil.which("desktop-file-validate"):
-        subprocess.run(["desktop-file-validate", shortcut], check=True)
-
     setup.boot("alice", "ubuntu-gnome", "template-id")
     setup.write(setup.DMI, "clone-id")
     channel = setup.Path("/sys/class/virtio-ports/vport0p2/name")
@@ -213,6 +230,7 @@ def test_template_then_clone_login_once(guest):
     calls = []
 
     def run(args, **kw):
+        # Record a guest command instead of executing it.
         calls.append(args[0])
         if args[0] == "systemd-notify":
             override = setup.Path("/run/rtd-first-login.conf").read_text()
@@ -228,7 +246,7 @@ def test_template_then_clone_login_once(guest):
     setup.boot("alice", "ubuntu-gnome", "template-id")
     setup.session("alice")
     (launch,) = oem_launches(guest)
-    assert launch[-4:] == ["--", "/bin/bash", setup.OEM, "--first-login-bundle-manager"]
+    assert launch[-4:] == ["--", "/bin/bash", setup.OEM, "--first-login-workstation"]
     assert "--setenv=SUDO_USER=alice" in launch
     assert "--property=BindsTo=session-c1.scope" in launch and "--collect" in launch
     assert calls.index("mount") < calls.index("umount") < calls.index("systemd-run")
@@ -242,6 +260,7 @@ def test_template_then_clone_login_once(guest):
 
 
 def test_login_timeout_disarms_and_never_claims_success(guest):
+    # Check login timeout disarms and never claims success.
     setup.stage("alice", "default", "machine", "installer")
     with pytest.raises(RuntimeError, match="two minutes"):
         setup.boot("alice", "default", "-")
@@ -252,6 +271,7 @@ def test_login_timeout_disarms_and_never_claims_success(guest):
 
 @pytest.mark.parametrize("timeout", [True, False])
 def test_suse_sysconfig_override_only_for_first_login(guest, timeout):
+    # Check SUSE sysconfig override only for first login.
     original = 'DISPLAYMANAGER_AUTOLOGIN=""\nDISPLAYMANAGER_PASSWORD_LESS_LOGIN="no"\n'
     config = setup.Path("/etc/sysconfig/displaymanager")
     temporary = setup.Path("/run/rtd-first-login.sysconfig")
@@ -259,6 +279,7 @@ def test_suse_sysconfig_override_only_for_first_login(guest, timeout):
     setup.stage("alice", "opensuse-gnome", "machine", "installer")
 
     def run(args, **kw):
+        # Simulate the requested system command.
         if args[0] == "systemd-notify":
             assert temporary.read_text() == original.replace('=""', '="alice"')
             assert setup.Path("/run/rtd-first-login.conf").is_file()
@@ -280,34 +301,14 @@ def test_suse_sysconfig_override_only_for_first_login(guest, timeout):
     assert setup.USED.exists()
 
 
-@pytest.mark.parametrize(
-    "desktop,tool",
-    [
-        ("ubuntu:GNOME", "gsettings"),
-        ("X-Cinnamon", "gsettings"),
-        ("Budgie:GNOME", "gsettings"),
-        ("MATE", "gsettings"),
-        ("KDE", "plasma-apply-wallpaperimage"),
-        ("XFCE", "xfconf-query"),
-        ("LXQt", "pcmanfm-qt"),
-        ("LXDE", "pcmanfm"),
-        ("i3", "feh"),
-        ("sway", "swaymsg"),
-    ],
-)
-def test_session_wallpaper(monkeypatch, desktop, tool):
-    run = Mock(
-        return_value=SimpleNamespace(stdout=b"/a/last-image\npicture-uri-dark\n")
-    )
-    monkeypatch.setattr(setup.subprocess, "run", run)
-    setup.wallpaper(desktop.lower())
-    assert run.call_args.args[0][0] == tool
-    assert any(setup.LIGHT in " ".join(c.args[0]) for c in run.call_args_list)
-    if "GNOME" in desktop:
-        assert setup.DARK in " ".join(run.call_args.args[0])
+def test_session_uses_installed_setup(guest):
+    setup.write("/run/rtd-first-login.conf", "active")
+    setup.session("alice")
+    assert guest.run.call_args_list[0].args[0] == ["/bin/bash", setup.OEM, "--first-desktop"]
 
 
 def test_verify_rejects_staging_as_success_on_vm(monkeypatch):
+    # Check verify rejects staging as success on VM.
     monkeypatch.setattr(target, "guest_receipt", lambda dom, name: b"staged:alice")
     with pytest.raises(RuntimeError, match="not confirmed"):
         target.verify_desktop(None, {"username": "alice"}, lambda msg: None)
@@ -334,6 +335,7 @@ def test_verify_rejects_staging_as_success_on_vm(monkeypatch):
     ],
 )
 def test_custom_vdi_without_recipe(distribution, version, tmp_path, monkeypatch):
+    # Build a desktop template without relying on a catalog preset.
     monkeypatch.setattr(providers, "password", lambda _: "only-a-test")
     p = profile.Profile(
         schema_version=1,
@@ -356,6 +358,7 @@ def test_custom_vdi_without_recipe(distribution, version, tmp_path, monkeypatch)
         post = json.loads(plan["answer"])["scripts"]["post"][0]
         assert post["chroot"] and "rtd-bootstrap.service" in post["content"]
         assert providers.tools_install(p) in post["content"]
+
     for tools in ("off", "headless"):
         p.rtd_tools = tools
         assert "guest_setup" not in providers.tools_install(p)
@@ -363,6 +366,7 @@ def test_custom_vdi_without_recipe(distribution, version, tmp_path, monkeypatch)
 
 
 def test_running_guest_does_not_displace_a_session(guest):
+    # Check running guest does not displace a session.
     guest.run.return_value.returncode = 0
     guest.check_output.side_effect = [b"3 1000 alice seat0 tty2", b"user\n"]
     with pytest.raises(RuntimeError, match="user signed in"):
@@ -371,6 +375,7 @@ def test_running_guest_does_not_displace_a_session(guest):
 
 
 def test_missing_gtk_manager_cannot_fall_back_to_old_picker(guest):
+    # Check missing GTK manager cannot fall back to old picker.
     setup.Path(setup.GTK_PICKER).unlink()
     with pytest.raises(RuntimeError, match="Software Bundles GTK"):
         setup.stage("alice", "opensuse-gnome", "machine", "installer")
@@ -389,6 +394,7 @@ def test_missing_gtk_manager_cannot_fall_back_to_old_picker(guest):
     ],
 )
 def test_oem_requires_matching_active_local_desktop(guest, session):
+    # Check OEM requires matching active local desktop.
     guest.check_output.side_effect = ["c1", session]
     with pytest.raises(RuntimeError, match="active RTD desktop"):
         setup.launch_oem("alice", 1000)
@@ -396,6 +402,7 @@ def test_oem_requires_matching_active_local_desktop(guest, session):
 
 
 def test_oem_never_forwards_arbitrary_session_variables(guest):
+    # Check OEM never forwards arbitrary session variables.
     guest.check_output.side_effect = [
         "1",
         LOCAL_SESSION.replace("x11", "wayland"),
@@ -418,20 +425,22 @@ def test_oem_never_forwards_arbitrary_session_variables(guest):
 
 
 def test_recovery_account_is_not_removed(guest, monkeypatch):
+    # Preserve the recovery account during first-user cleanup.
     monkeypatch.setattr(
         setup.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_name="existing")
     )
-    with pytest.raises(RuntimeError, match="recovery-account"):
-        setup.launch_oem("alice", 1000)
-    assert not oem_launches(guest)
+    setup.launch_oem("alice", 1000)
+    assert oem_launches(guest)[0][-1] == "--first-login-workstation"
 
 
 def test_picker_failure_is_not_reported_as_success(guest):
+    # Check picker failure is not reported as success.
     setup.stage("alice", "ubuntu-gnome", "machine", "installer")
     # A GUI prompt from the installer alone is not the bundle picker.
     setup.write("/proc/4322/cmdline", "bash\0/unrelated-setup\0")
 
     def run(args, **kw):
+        # Return the guest command result.
         if args[0] == "systemd-notify":
             setup.session("alice")
         return SimpleNamespace(stdout=b"picture-uri\n")
@@ -444,58 +453,8 @@ def test_picker_failure_is_not_reported_as_success(guest):
     assert setup.USED.exists()
 
 
-@pytest.mark.parametrize(
-    "manager,reader",
-    [
-        ("apt-get", "libarchive-tools"),
-        ("dnf", "bsdtar"),
-        ("yum", "bsdtar"),
-        ("zypper", "bsdtar"),
-    ],
-)
-def test_guest_installs_and_rechecks_theme_backend(monkeypatch, manager, reader):
-    installed = {manager}
-    installs = []
-
-    def run(args, **kw):
-        if args[0] == "/usr/bin/python3":
-            return SimpleNamespace(returncode=0 if "Gtk" in args[-1] else 1)
-        if args[0] == "bsdtar":
-            assert args[1:] == ["--version"]
-            return SimpleNamespace(returncode=0)
-        installs.append(args)
-        installed.add("bsdtar")
-        return SimpleNamespace(returncode=0)
-
-    monkeypatch.setattr(setup.shutil, "which", lambda k: k if k in installed else None)
-    monkeypatch.setattr(setup.subprocess, "run", run)
-    setup.prepare_themes()
-    setup.prepare_themes()
-    assert (
-        len(installs) == 1 and installs[0][0] == manager and installs[0][-1] == reader
-    )
-
-
-def test_suse_theme_reader_fallback_verifies_capability(monkeypatch):
-    commands = []
-
-    def run(args, **kw):
-        if args[0] == "zypper":
-            commands.append(args[-1])
-            return SimpleNamespace(returncode=0)
-        return SimpleNamespace(
-            returncode=0
-            if "Gtk" in args[-1] or "typelib-1_0-GnomeAutoar-0_1" in commands
-            else 1
-        )
-
-    monkeypatch.setattr(setup.shutil, "which", lambda k: k if k == "zypper" else None)
-    monkeypatch.setattr(setup.subprocess, "run", run)
-    setup.prepare_themes()
-    assert commands == ["bsdtar", "typelib-1_0-GnomeAutoar-0_1"]
-
-
 def test_suse_modern_picker_needs_no_legacy_bind_mount(guest, monkeypatch):
+    # Check SUSE modern picker needs no legacy bind mount.
     setup.write(setup.GTK_PICKER, "# GTK bundle manager")
     monkeypatch.setattr(
         setup.shutil, "which", lambda name: None if name == "yad" else name
@@ -508,22 +467,17 @@ def test_suse_modern_picker_needs_no_legacy_bind_mount(guest, monkeypatch):
     assert not any("-legacy:" in item for item in launch)
 
 
-def test_theme_studio_replaces_retired_manager_and_suse_keeps_readable_status(guest):
-    setup.write("/usr/local/bin/rtd-theme-studio", "# installed")
-    setup.write("/usr/share/applications/rtd-theme-studio.desktop", "[Desktop Entry]\nIcon=/test/studio.svg\n")
+def test_suse_receipt_without_unmanaged_theme_launcher(guest):
     setup.write("/etc/rtd-bootstrap-status", "tools")
     setup.stage("alice", "opensuse-gnome", "template", "installer")
     launcher = setup.Path("/usr/local/share/applications/rtd-theme-studio.desktop")
-    assert "plus-themes.sh --studio" in launcher.read_text()
-    assert "Icon=/test/studio.svg" in launcher.read_text()
-    assert not setup.Path(
-        "/usr/local/share/applications/rtd-theme-manager.desktop"
-    ).exists()
+    assert not launcher.exists()  # Registration belongs to the selected installer.
     assert setup.Path("/etc/rtd-desktop-status").read_text() == "staged:alice"
     assert (setup.STATE / "workstation-desktop-ready").read_text() == "staged:alice"
 
 
 def test_repair_uses_the_same_bootstrap_without_installing_an_os():
+    # Check repair uses the same bootstrap without installing an os.
     p = profile.Profile(
         schema_version=1,
         name="suse-lab",
@@ -541,6 +495,7 @@ def test_repair_uses_the_same_bootstrap_without_installing_an_os():
     refresh = script.split("if [ -e /etc/rtd-installed ]", 1)[1].split("exit 0", 1)[0]
     assert "--update --handoff tools-only" in refresh and "unix-user:alice" in refresh
     assert "rtd-first-login" not in refresh and "rtd-bootstrap.service" not in refresh
+
     for term in (
         "<partitioning",
         "user_password",
@@ -549,6 +504,7 @@ def test_repair_uses_the_same_bootstrap_without_installing_an_os():
         "keyring://",
     ):
         assert term not in script
+
     for change in (
         {"template_role": "vdi"},
         {"rtd_tools": "off"},

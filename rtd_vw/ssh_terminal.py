@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  ssh_terminal.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Interactive SSH workspaces. Only OpenSSH handles passwords and key prompts.
+#:: Value:        Let OpenSSH handle credentials and host identity.
+#:: Usage:        Use through the Workstation launcher as the desktop user.
+#:: Examples:     rtd-workstation
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Interactive SSH workspaces. Only OpenSSH handles passwords and key prompts."""
 
 import os
@@ -8,6 +20,7 @@ from .widgets import Gdk, Gtk, button, detail, label, pack, spread
 
 
 def preference_key(uri, uid):
+    """Identify the saved SSH settings for this target."""
     return f"guest-ssh:{uri}/{uid}"
 
 
@@ -15,6 +28,7 @@ class GuestLogin(Gtk.Dialog):
     """Offer manual login immediately, even when address discovery is slow."""
 
     def __init__(self, owner, pair, name):
+        """Build the SSH connection editor."""
         host, self.uid = pair
         self.uri = owner.hosts[host]
         title = f"SSH Terminal · {name}"
@@ -42,6 +56,7 @@ class GuestLogin(Gtk.Dialog):
         self.port = Gtk.Entry(
             text=saved.get("port", ""), placeholder_text="SSH default (usually 22)"
         )
+
         for i, (caption, field, entry) in enumerate(
             (
                 ("Guest address", self.picker, self.address),
@@ -54,6 +69,7 @@ class GuestLogin(Gtk.Dialog):
             entry.set_width_chars(32)
             entry.set_activates_default(True)
             entry.get_accessible().set_name(caption)
+
         self.hint = self.picker.hint
         pack(
             area,
@@ -93,7 +109,9 @@ class GuestLogin(Gtk.Dialog):
         self.picker.lookup()
 
     def choose(self):
+        """Accept the selected connection parameters."""
         try:
+
             while self.run() == Gtk.ResponseType.OK:
                 options = {
                     "host": self.address.get_text().strip(),
@@ -108,6 +126,7 @@ class GuestLogin(Gtk.Dialog):
                     self.error.show()
                     continue
                 return options | {"primary": self.primary.get_active()}
+
         finally:
             self.destroy()
 
@@ -116,6 +135,7 @@ class SSHWorkspace(Gtk.Box):
     """Keep the same PTY when its host or VM view is hidden and shown again."""
 
     def __init__(self, argv):
+        """Create a terminal workspace for the requested host."""
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.argv = argv
         self.screen = Gtk.ScrolledWindow()
@@ -130,6 +150,7 @@ class SSHWorkspace(Gtk.Box):
         self.start()
 
     def start(self):
+        """Start OpenSSH in the embedded terminal."""
         if self.term is not None:
             self.term.destroy()
         self.status.set_text("Connecting…")
@@ -144,10 +165,12 @@ class SSHWorkspace(Gtk.Box):
         term.show()
 
     def clear(self, term):
+        """Clear the terminal view."""
         if self.term is term:
             self.term = None
 
     def started(self, term, pid, error, *_):
+        """Handle the child process launch result."""
         if term is self.term and term is not None and not self.retry.get_sensitive():
             if error:
                 self.status.set_text(str(error))
@@ -158,6 +181,7 @@ class SSHWorkspace(Gtk.Box):
                 )
 
     def exited(self, term, status):
+        """Update session state after SSH exits."""
         if term is self.term:
             code = os.waitstatus_to_exitcode(status)
             self.status.set_text(
@@ -168,6 +192,7 @@ class SSHWorkspace(Gtk.Box):
             self.retry.set_sensitive(True)
 
     def shortcut(self, term, event):
+        """Handle terminal keyboard shortcuts."""
         modifiers = Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK
         if event.state & modifiers == modifiers:
             key = Gdk.keyval_to_lower(event.keyval)

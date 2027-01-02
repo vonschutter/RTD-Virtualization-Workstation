@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  hardware.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Offline editor for existing persistent libvirt definitions.
+#:: Value:        Review changes before replacing the persistent guest XML.
+#:: Usage:        Use through the Workstation launcher as the desktop user.
+#:: Examples:     rtd-workstation
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Offline editor for existing persistent libvirt definitions."""
 
 import xml.etree.ElementTree as ET
@@ -22,6 +34,7 @@ from .widgets import (
 
 
 def title(device):
+    """Format the device label for the editor."""
     if device.tag == "disk":
         target = device.find("target")
         return (
@@ -77,8 +90,10 @@ def spice_devices(root, heads, agent, audio, usb):
                 "USB is disabled on this machine. Enable a USB controller first."
             )
         slots = devices.findall("redirdev[@bus='usb'][@type='spicevmc']")
+
         for _ in range(2 - len(slots)):
             ET.SubElement(devices, "redirdev", bus="usb", type="spicevmc")
+
     return changed
 
 
@@ -86,6 +101,7 @@ class ProcessorEditor(Gtk.Dialog):
     """Edit a stopped guest's CPU in a draft. Apply remains the commit point."""
 
     def __init__(self, parent, root, host):
+        """Initialize the hardware editor for the selected domain."""
         super().__init__(
             title="Processor Compatibility", transient_for=parent, modal=True
         )
@@ -103,15 +119,19 @@ class ProcessorEditor(Gtk.Dialog):
         self.mode = Gtk.ComboBoxText()
         if current["mode"] not in processors.MODES:
             self.mode.append(current["mode"], "Keep current · " + current["mode"])
+
         for mode, title in processors.MODES.items():
             if mode == current["mode"] or mode in host.get("modes", []):
                 self.mode.append(mode, title)
+
         self.mode.set_active_id(current["mode"])
         self.mode.get_accessible().set_name("CPU mode")
         self.model = Gtk.ComboBoxText()
         self.model.append("", "Choose a usable model…")
+
         for model in host.get("models", []):
             self.model.append(model, model)
+
         self.model.set_active(0)
         if current["mode"] == "custom" and current["model"]:
             if not self.model.set_active_id(current["model"]):
@@ -123,6 +143,7 @@ class ProcessorEditor(Gtk.Dialog):
         pack(area, spread(label("CPU mode"), self.mode), self.model_row, self.hint)
         self.topology = []
         grid = Gtk.Grid(column_spacing=12, row_spacing=4)
+
         for i, (name, title, maximum, default) in enumerate(
             [
                 ("sockets", "Sockets", 16, 1),
@@ -138,6 +159,7 @@ class ProcessorEditor(Gtk.Dialog):
             grid.attach(label(title), i, 0, 1, 1)
             grid.attach(field, i, 1, 1, 1)
             field.connect("value-changed", self.update_summary)
+
         self.total = label("", "heading")
         self.problem = detail("")
         self.problem.get_style_context().add_class("warning")
@@ -148,6 +170,7 @@ class ProcessorEditor(Gtk.Dialog):
         self.update_summary()
 
     def update_summary(self, *_):
+        """Refresh the summary of pending hardware changes."""
         mode = self.mode.get_active_id()
         self.model_row.set_visible(mode == "custom")
         self.hint.set_text(
@@ -174,6 +197,7 @@ class ProcessorEditor(Gtk.Dialog):
         self.set_response_sensitive(1, self.draft is not None)
 
     def edit(self):
+        """Open the selected device for editing."""
         try:
             if self.run() == 1:
                 return self.draft
@@ -183,6 +207,7 @@ class ProcessorEditor(Gtk.Dialog):
 
 class Hardware(Gtk.Dialog):
     def __init__(self, parent, xml, backup, processor=None):
+        """Populate the offline domain definition editor."""
         super().__init__(
             title="Hardware settings · powered off", transient_for=parent, modal=True
         )
@@ -216,13 +241,18 @@ class Hardware(Gtk.Dialog):
         self.show_all()
 
     def render(self):
+        """Rebuild the visible hardware list."""
         return ET.tostring(self.root, encoding="unicode")
 
     def reset(self, xml):
+        """Discard changes and restore the loaded definition."""
         self.root = ET.fromstring(xml)
+
         for row in self.list.get_children():
             row.destroy()
+
         self.devices = list(self.root.find("devices"))
+
         for name in ["Processors and memory", "Firmware and boot"] + [
             title(node) for node in self.devices
         ]:
@@ -231,14 +261,18 @@ class Hardware(Gtk.Dialog):
             text.set_margin_bottom(7)
             text.set_selectable(False)
             self.list.add(text)
+
         self.list.show_all()
         self.list.select_row(self.list.get_row_at_index(0))
 
     def select(self, _, row):
+        """Display the controls for the selected device."""
         if not row:
             return
+
         for child in self.panel.get_children():
             child.destroy()
+
         idx = row.get_index()
         pack(self.panel, label(row.get_child().get_text(), "heading"))
         if idx == 0:
@@ -266,8 +300,10 @@ class Hardware(Gtk.Dialog):
                 )
         else:
             node = self.root.find("os") if idx == 1 else self.devices[idx - 2]
+
             for field, value in attributes(node):
                 pack(self.panel, label(field, "heading"), detail(value))
+
             if node.tag == "graphics" and node.get("type") == "spice":
                 pack(self.panel, button("SPICE Devices…", self.spice_settings))
             if node.tag in ("disk", "interface", "sound", "video", "filesystem", "os"):
@@ -286,11 +322,13 @@ class Hardware(Gtk.Dialog):
         self.panel.show_all()
 
     def processors(self):
+        """Edit processor allocation and topology."""
         draft = ProcessorEditor(self, self.root, self.processor).edit()
         if draft is not None:
             self.reset(ET.tostring(draft, encoding="unicode"))
 
     def spice_settings(self):
+        """Collect the guest graphics settings."""
         r = form(
             self,
             "SPICE Devices · Existing devices are retained",
@@ -312,6 +350,7 @@ class Hardware(Gtk.Dialog):
                 message(self, exc)
 
     def configure(self, node):
+        """Apply selected options to the domain definition."""
         try:
             if configure(self, node):
                 self.reset(self.render())
@@ -319,6 +358,7 @@ class Hardware(Gtk.Dialog):
             message(self, exc)
 
     def allocation(self):
+        """Read the current resource allocation."""
         r = form(
             self,
             "Allocation",
@@ -335,6 +375,7 @@ class Hardware(Gtk.Dialog):
                 message(self, exc)
 
     def replace(self, xml):
+        """Replace a component in the draft XML."""
         result = document(
             self, "Trusted libvirt XML · validated when applied", xml, True
         )
@@ -355,6 +396,7 @@ class Hardware(Gtk.Dialog):
             message(self, exc)
 
     def component(self, node):
+        """Locate the requested domain component."""
         result = document(
             self, "Trusted component XML", ET.tostring(node, encoding="unicode"), True
         )
@@ -372,6 +414,7 @@ class Hardware(Gtk.Dialog):
             message(self, exc)
 
     def remove_device(self, node):
+        """Remove a selected device from the draft."""
         if confirm(
             self, "Detach this device?", "Storage contents are retained.", "Detach"
         ):
@@ -379,6 +422,7 @@ class Hardware(Gtk.Dialog):
             self.reset(self.render())
 
     def add_device(self):
+        """Add a device to the draft definition."""
         choices = {
             "Network": "<interface type='network'><source network='default'/><model type='virtio'/></interface>",
             "CD/DVD": "<disk type='file' device='cdrom'><target dev='sdc' bus='sata'/><readonly/></disk>",
@@ -399,6 +443,7 @@ class Hardware(Gtk.Dialog):
             message(self, exc)
 
     def edit(self):
+        """Open the controls for the selected component."""
         try:
             return self.render() if self.run() == 1 else None
         finally:
@@ -406,6 +451,7 @@ class Hardware(Gtk.Dialog):
 
 
 def attributes(node):
+    """Collect device attributes for editing."""
     if node.tag == "os":
         yield (
             "Firmware",
@@ -416,8 +462,10 @@ def attributes(node):
             "Boot order",
             ", ".join(b.get("dev", "") for b in node.findall("boot")) or "Per device",
         )
+
     for key, value in node.attrib.items():
         yield key.replace("_", " ").capitalize(), value
+
     for child in node:
         if child.tag in ("address", "alias", "seclabel", "auth", "secret"):
             continue
@@ -427,6 +475,7 @@ def attributes(node):
             if k not in ("passwd", "password")
         )
         yield child.tag.capitalize(), value or child.text or "Enabled"
+
     if not len(node) and node.text:
         yield "Path", node.text
 
@@ -435,13 +484,16 @@ def configure(parent, node, adding=False):
     """Edit only the fields exposed here; retain unknown attributes and children."""
 
     def choices(current, *values):
+        """Build a selector from supported options."""
         return list(dict.fromkeys([current, *values]))
 
     def child(key):
+        """Find the relevant XML child element."""
         elem = node.find(key)
         return elem if elem is not None else ET.SubElement(node, key)
 
     def ask(fields):
+        """Request a value for the selected property."""
         return form(
             parent, title(node) + " · target host", fields, "Add" if adding else "Apply"
         )
@@ -537,9 +589,11 @@ def configure(parent, node, adding=False):
         )
         if not r:
             return False
+
         for other in boot[1:]:
             if other.get("dev") == r[0]:
                 other.set("dev", boot[0].get("dev"))
+
         boot[0].set("dev", r[0])
     else:
         video = node.tag == "video"
@@ -562,7 +616,9 @@ def configure(parent, node, adding=False):
             return False
         if video and model.get("type") == "qxl" and r[0] != "qxl":
             # QXL memory regions are not valid settings on Virtio video.
+
             for attribute in ("ram", "vram", "vram64", "vgamem"):
                 model.attrib.pop(attribute, None)
+
         model.set(key, r[0])
     return True

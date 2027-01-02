@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  console.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Embedded displays. Forward a libvirt graphics socket, never a public port.
+#:: Value:        Provide a guest console without exposing a network listener.
+#:: Usage:        Use through the Workstation launcher as the desktop user.
+#:: Examples:     rtd-workstation
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Embedded displays. Forward a libvirt graphics socket, never a public port."""
 
 import inspect
@@ -51,6 +63,7 @@ def _graphics_bridge():
     request = f"take-over {uri} {uuid}\n".encode()
 
     def same_account(peer):
+        """Check the local peer identity before sharing a graphics socket."""
         # Abstract sockets have no filesystem ACLs. Verify both ends in-kernel.
         credentials = peer.getsockopt(
             socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII")
@@ -58,12 +71,15 @@ def _graphics_bridge():
         return struct.unpack("iII", credentials)[1] == os.getuid()
 
     def receive(peer, expected):
+        """Read and validate the expected bridge payload."""
         data = b""
+
         while len(data) < len(expected):
             part = peer.recv(len(expected) - len(data))
             if not part:
                 return False
             data += part
+
         return data == expected
 
     lease = None
@@ -111,7 +127,9 @@ def _graphics_bridge():
     if lease is not None:
         lease.listen(1)
         inputs.append(lease)
+
     while True:
+
         for source in select.select(inputs, [], [])[0]:
             if source is lease:
                 peer, _ = lease.accept()
@@ -141,19 +159,23 @@ BRIDGE = inspect.getsource(_graphics_bridge) + "\n_graphics_bridge()"
 
 
 def monitor_layout(root):
+    """Extract the monitor layout from the domain definition."""
     # Virtio uses one SPICE display channel per scanout. QXL multiplexes
     # several monitors on one channel per video device.
     layout = []
+
     for model in root.findall("devices/video/model"):
         count = max(1, min(16, int(model.get("heads", "1"))))
         if model.get("type") == "virtio":
             layout.extend([1] * count)
         else:
             layout.append(count)
+
     return tuple(layout) or (1,)
 
 
 def graphics(uri, name, uuid=None):
+    """Find a guest graphics endpoint through libvirt."""
     with closing(transport.connect(uri)) as conn:
         dom = services.domain(conn, name, uuid, "console")
         root = ET.fromstring(dom.XMLDesc())
@@ -173,6 +195,7 @@ def stream(
     takeover=False,
     protocol="spice",
 ):
+    """Bridge the guest graphics stream to the local viewer."""
     if transport.address(uri):
         viewer, peer = socket.socketpair()
         with viewer, peer:
@@ -192,6 +215,7 @@ def stream(
             if on_exit:
 
                 def finished(child, result):
+                    """Handle termination of the graphics child process."""
                     child.wait_finish(result)
                     if child.get_if_exited() and child.get_exit_status() in (
                         2,
@@ -212,6 +236,7 @@ def stream(
     viewer, peer = socket.socketpair()
 
     def attach():
+        """Attach the viewer to the connected stream."""
         with peer:
             if cancelled is not None and cancelled.is_set():
                 return
@@ -248,6 +273,7 @@ class Display(Gtk.Box):
         *,
         allow_gnome=True,
     ):
+        """Initialize the embedded console, controls and reconnect state."""
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.uri, self.uuid, self.protocol = uri, uuid, protocol
         self.title, self.allowed = title, allowed
@@ -292,6 +318,7 @@ class Display(Gtk.Box):
         menu = Gtk.Menu()
 
         def option(title, active, handler):
+            """Add a toggle to the console options menu."""
             item = Gtk.CheckMenuItem(label=title, active=active)
             item.connect("toggled", handler)
             menu.append(item)
@@ -307,11 +334,13 @@ class Display(Gtk.Box):
         scale.set_submenu(submenu)
         menu.append(scale)
         group = None
+
         for mode in ("Always", "Only when Fullscreen", "Never"):
             item = Gtk.RadioMenuItem.new_with_label_from_widget(group, mode)
             group = self.scale_modes[mode] = item
             item.connect("toggled", self.update_scaling)
             submenu.append(item)
+
         if protocol == "spice":
             submenu.append(Gtk.SeparatorMenuItem())
             self.auto_resize = Gtk.CheckMenuItem(
@@ -351,15 +380,19 @@ class Display(Gtk.Box):
             )
             self.sound = option("Guest Audio", True, self.restart)
             self.mic = option("Share Microphone", False, self.restart)
+
             for item in (self.sound, self.mic):
                 item.set_tooltip_text(
                     "Changing audio reconnects the display and releases shared USB devices."
                 )
+
             self.usb = Gtk.MenuItem(label="USB Devices…")
             self.usb.connect("activate", self.choose_usb)
             menu.append(self.usb)
             self.monitors = {}
+
             for channel, count in enumerate(heads):
+
                 for monitor in range(count):
                     key = (channel, monitor)
                     if key == (0, 0):
@@ -369,6 +402,7 @@ class Display(Gtk.Box):
                         False,
                         lambda w, k=key: self.toggle_monitor(k, w.get_active()),
                     )
+
             if not self.monitors:
                 menu.append(
                     Gtk.MenuItem(label="One monitor configured", sensitive=False)
@@ -379,10 +413,12 @@ class Display(Gtk.Box):
         self.start()
 
     def report(self, text):
+        """Expose the connection status to the workspace."""
         self.status.set_text(text)
         self.status.set_tooltip_text(text)
 
     def start(self, *, takeover=False):
+        """Start a display session with optional takeover."""
         self.timer = 0
         if self.closed:
             return False
@@ -426,10 +462,12 @@ class Display(Gtk.Box):
         return False
 
     def fd(self):
+        """Obtain a descriptor for the guest graphics connection."""
         if not self.children_ and transport.address(self.uri):
             attempt = self.cancelled
 
             def bridge_ended(status):
+                """Handle termination of the socket bridge."""
                 if self.closed or attempt is not self.cancelled:
                     return
                 if status in (2, 127):
@@ -481,6 +519,7 @@ class Display(Gtk.Box):
         return stream(self.uri, self.uuid, self.children_, self.cancelled)
 
     def spice(self):
+        """Start the SPICE client session."""
         session = self.session = SpiceClientGLib.Session.new()
         session.props.enable_audio = self.sound.get_active() or self.mic.get_active()
         session.props.enable_usbredir = True
@@ -499,11 +538,13 @@ class Display(Gtk.Box):
             raise RuntimeError("SPICE connection failed")
 
     def channel_new(self, session, channel):
+        """Connect handlers for a newly announced SPICE channel."""
         if session is not self.session:
             return
         S = SpiceClientGLib
 
         def supply(ch, tls):
+            """Supply a connected socket to the channel."""
             if session is not self.session:
                 return
             if isinstance(ch, S.RecordChannel) and not self.mic.get_active():
@@ -519,6 +560,7 @@ class Display(Gtk.Box):
         if isinstance(channel, (S.MainChannel, S.DisplayChannel)):
 
             def event(ch, code):
+                """Respond to the main channel connection state."""
                 if session is not self.session:
                     return
                 if isinstance(ch, S.MainChannel) and code == S.ChannelEvent.OPENED:
@@ -534,19 +576,23 @@ class Display(Gtk.Box):
             cid = channel.props.channel_id
             self.channels[cid] = channel
             if cid == 0 and self.heads == (1,):
+
                 for signal in ("notify::width", "notify::height", "notify::monitors"):
                     GObject.GObject.connect(channel, signal, self.frame_changed)
+
             if cid == 0 and self.view is None:
                 self.view = self.make_view((0, 0))
                 self.pack_start(self.view, True, True, 0)
                 self.view.connect("notify::ready", self.display_ready)
                 self.view.show()
                 self.display_ready(self.view)
+
             for key in list(self.wanted):
                 if key[0] == cid:
                     self.show_monitor(key)
 
     def make_view(self, key):
+        """Create the display widget for one monitor."""
         cid, mid = key
         if cid < len(self.heads) and self.heads[cid] > 1:
             view = SpiceClientGtk.Display.new_with_monitor(self.session, cid, mid)
@@ -557,11 +603,14 @@ class Display(Gtk.Box):
         # For a single head Workstation already sends the viewport geometry;
         # never turn a guest's ordinary screen blank into a monitor unplug.
         view.props.resize_guest = self.heads != (1,) and self.auto_resize.get_active()
+
         for signal in ("notify::has-focus", "map", "unmap"):
             view.connect_after(signal, self.focus_changed)
+
         return view
 
     def display_ready(self, view, *_):
+        """Update the workspace once the display becomes usable."""
         if view is not self.view:
             return
         if view.props.ready:
@@ -572,6 +621,7 @@ class Display(Gtk.Box):
             self.report("SPICE · No active screen · Console Options → Wake Display")
 
     def waiting_for_screen(self):
+        """Indicate that the guest has not yet supplied a screen."""
         return bool(
             self.protocol == "spice"
             and self.main
@@ -585,10 +635,12 @@ class Display(Gtk.Box):
         )
 
     def focus_changed(self, *_):
+        """Update keyboard handling when console focus changes."""
         GLib.idle_add(self.sync_clipboard)
         return False
 
     def sync_clipboard(self, *_):
+        """Propagate the clipboard preference to the session."""
         if self.gtk_session:
             views = [self.view] + [w.get_child() for w in self.windows.values()]
             self.gtk_session.props.auto_clipboard = self.clip.get_active() and any(
@@ -597,6 +649,7 @@ class Display(Gtk.Box):
         return False
 
     def agent_changed(self, channel, *_):
+        """Refresh available operations when the guest agent changes."""
         if self.main is not channel:
             return
         self.last_size = None
@@ -606,11 +659,14 @@ class Display(Gtk.Box):
         if channel.props.agent_connected:
             if self.waiting_for_screen():
                 self.display_ready(self.view)
+
             for key in self.wanted:
                 self.request_monitor(key, True)
+
             self.queue_resolution()
 
     def resize_hint(self):
+        """Explain the available guest resizing mode."""
         connected = self.main and self.main.props.agent_connected
         hint = (
             "Change the guest resolution to match the console."
@@ -631,6 +687,7 @@ class Display(Gtk.Box):
             self.status.set_tooltip_text(hint)
 
     def frame_size(self):
+        """Measure the current guest framebuffer."""
         channel = self.channels.get(0)
         if channel and self.heads == (1,):
             # QXL's primary surface includes stride/alignment padding.
@@ -648,23 +705,29 @@ class Display(Gtk.Box):
         return None
 
     def frame_status(self):
+        """Format the current display dimensions."""
         size = self.frame_size()
         return f"SPICE · {size[0]}×{size[1]}" if size else "SPICE"
 
     def frame_changed(self, channel, *_):
+        """Reflect a framebuffer change in the console."""
         if channel is self.channels.get(0) and self.view and self.view.props.ready:
             self.resize_hint()
 
     def resize_changed(self, item):
+        """Update the selected guest resizing policy."""
         if not item.get_active():
             self.stop_fit()
+
         for view in self.displays():
             view.props.resize_guest = self.heads != (1,) and item.get_active()
+
         self.last_size = None
         self.resize_hint()
         self.queue_resolution()
 
     def queue_resolution(self, *_):
+        """Coalesce rapid changes in available display size."""
         # The agent may appear after the last GTK allocation. Explicitly send
         # the viewport size then, not the current guest framebuffer dimensions.
         if self.resize_timer:
@@ -678,6 +741,7 @@ class Display(Gtk.Box):
             self.resize_timer = GLib.timeout_add(150, self.send_resolution)
 
     def send_resolution(self):
+        """Send the pending display size to the guest."""
         self.resize_timer = 0
         if not (
             self.main
@@ -702,6 +766,7 @@ class Display(Gtk.Box):
         return False
 
     def cancel_fit(self):
+        """Cancel the pending fit request."""
         if self.fit_timer:
             GLib.source_remove(self.fit_timer)
             self.fit_timer = 0
@@ -710,6 +775,7 @@ class Display(Gtk.Box):
             self.fit_request = None
 
     def stop_fit(self):
+        """Stop automatic guest display adjustments."""
         self.cancel_fit()
         self.fit_session = None
         if self.gnome_fit is not None:
@@ -717,6 +783,7 @@ class Display(Gtk.Box):
             self.gnome_fit.set_sensitive(False)
 
     def toggle_gnome_fit(self, item):
+        """Enable or disable the GNOME guest fit action."""
         from .widgets import confirm
 
         self.cancel_fit()
@@ -745,6 +812,7 @@ class Display(Gtk.Box):
         self.queue_resolution()
 
     def check_fit(self, size):
+        """Check whether the requested display size took effect."""
         # A successful send means SPICE accepted the hint, not that GNOME
         # changed the framebuffer. Only check once per settled viewport.
         self.fit_timer = 0
@@ -772,6 +840,7 @@ class Display(Gtk.Box):
         self.report(self.frame_status() + " · Fitting GNOME…")
 
         def finished(error):
+            """Handle completion of the guest size adjustment."""
             if self.fit_request is not request:
                 return False
             self.fit_request = None
@@ -783,6 +852,7 @@ class Display(Gtk.Box):
             return False
 
         def apply():
+            """Apply the pending fit result."""
             reason = None
             try:
                 services.fit_gnome(self.uri, self.uuid, size, request)
@@ -797,6 +867,7 @@ class Display(Gtk.Box):
         return False
 
     def request_monitor(self, key, enabled):
+        """Request a guest monitor state change."""
         if not self.main or not self.main.props.agent_connected:
             return
         cid, mid = key
@@ -806,6 +877,7 @@ class Display(Gtk.Box):
         self.main.update_display_enabled(index, enabled, True)
 
     def toggle_monitor(self, key, enabled):
+        """Handle the monitor visibility switch."""
         if enabled:
             self.wanted.add(key)
             self.show_monitor(key)
@@ -817,6 +889,7 @@ class Display(Gtk.Box):
         self.request_monitor(key, enabled)
 
     def show_monitor(self, key):
+        """Display the selected guest monitor."""
         if key in self.windows or key[0] not in self.channels:
             return
         win = Gtk.Window(
@@ -831,6 +904,7 @@ class Display(Gtk.Box):
         win.add(view)
 
         def update(*_):
+            """Refresh the visible monitor controls."""
             win.set_title(
                 self.title
                 + " · "
@@ -844,6 +918,7 @@ class Display(Gtk.Box):
         win.show_all()
 
     def choose_usb(self, *_):
+        """Choose a USB device for redirection."""
         from .widgets import message
 
         parent = self.get_toplevel()
@@ -869,6 +944,7 @@ class Display(Gtk.Box):
         info = Gtk.Label()
 
         def update(*_):
+            """Reflect device availability in the picker."""
             info.set_text(f"Free USB redirection slots: {manager.props.free_channels}")
 
         update()
@@ -883,6 +959,7 @@ class Display(Gtk.Box):
         self.usb_dialog = None
 
     def ready(self):
+        """Handle completion of USB preparation."""
         if self.paused or self.timer or self.closed:
             return
         self.requesting_takeover = False
@@ -899,6 +976,7 @@ class Display(Gtk.Box):
             self.queue_resolution()
 
     def timed_out(self):
+        """Distinguish a blank guest screen from a lost display connection."""
         self.watchdog = 0
         if self.waiting_for_screen():
             # The session is alive; reconnecting repeatedly cannot unblank it.
@@ -908,6 +986,7 @@ class Display(Gtk.Box):
         return False
 
     def retry_changed(self, item):
+        """Update the reconnection preference."""
         if not item.get_active() and self.timer:
             GLib.source_remove(self.timer)
             self.timer = 0
@@ -916,13 +995,16 @@ class Display(Gtk.Box):
             self.restart()
 
     def pause_retries(self, title, explanation, *, offer_takeover=False):
+        """Suspend automatic connection attempts."""
         self.paused = True
         if self.takeover_item is not None:
             self.takeover_item.set_sensitive(offer_takeover)
             self.takeover_button.set_visible(offer_takeover)
+
         for timer in (self.timer, self.watchdog):
             if timer:
                 GLib.source_remove(timer)
+
         self.timer = self.watchdog = 0
         self.report(title)
         self.explanation.set_text(explanation)
@@ -930,6 +1012,7 @@ class Display(Gtk.Box):
         GLib.idle_add(self.cleanup_if_current, self.session, self.view)
 
     def lost(self, reason="Disconnected"):
+        """Handle a lost guest display connection."""
         if self.closed or self.timer or self.paused:
             return
         if self.requesting_takeover:
@@ -978,11 +1061,13 @@ class Display(Gtk.Box):
         GLib.idle_add(self.cleanup_if_current, self.session, self.view)
 
     def cleanup_if_current(self, session, view):
+        """Release only the session that issued the callback."""
         if self.session is session and self.view is view:
             self.cleanup()
         return False
 
     def take_over(self, *_):
+        """Request control of the current guest display."""
         from .widgets import confirm
 
         if (
@@ -1008,6 +1093,7 @@ class Display(Gtk.Box):
             self.start(takeover=True)
 
     def restart(self, *_):
+        """Reconnect using the current console settings."""
         if self.timer:
             GLib.source_remove(self.timer)
             self.timer = 0
@@ -1016,6 +1102,7 @@ class Display(Gtk.Box):
         self.start()
 
     def cleanup(self):
+        """Release the active viewer and its callbacks."""
         self.cancelled.set()
         self.stop_fit()
         if self.resize_timer:
@@ -1032,8 +1119,10 @@ class Display(Gtk.Box):
         if self.gtk_session:
             self.gtk_session.props.auto_clipboard = False
         self.channels.clear()
+
         for w in self.windows.values():
             w.destroy()
+
         self.windows.clear()
         if view:
             if not session:
@@ -1045,11 +1134,14 @@ class Display(Gtk.Box):
             # until queued disconnect and widget notifications have drained.
             GLib.idle_add(lambda _session: False, session, priority=GLib.PRIORITY_LOW)
         self.gtk_session = self.audio = None
+
         for proc in self.children_:
             proc.force_exit()
+
         self.children_.clear()
 
     def stop(self, *_):
+        """Stop the display session and cancel retries."""
         if self.closed:
             return
         self.closed = True
@@ -1060,24 +1152,30 @@ class Display(Gtk.Box):
         self.cleanup()
 
     def displays(self):
+        """Enumerate the current display widgets."""
         if self.view is not None:
             yield self.view
+
         for window in self.windows.values():
             yield window.get_child()
 
     def track_scaling(self, view):
+        """Watch mapping and sizing events for this view."""
         # A detached display or additional monitor has its own fullscreen state.
         def mapped(widget):
+            """Refresh the visible display when mapped."""
             window = widget.get_toplevel()
             handler = window.connect("window-state-event", state_changed)
             widget.scale_handler = (window, handler)
             self.apply_scaling(widget)
 
         def state_changed(window, event):
+            """Respond to the current window state."""
             if event.changed_mask & Gdk.WindowState.FULLSCREEN:
                 self.apply_scaling(view, event.new_window_state)
 
         def unmapped(widget):
+            """Suspend display work while hidden."""
             window, handler = widget.scale_handler
             window.disconnect(handler)
 
@@ -1086,6 +1184,7 @@ class Display(Gtk.Box):
         self.apply_scaling(view)
 
     def apply_scaling(self, view, state=None):
+        """Apply the selected scale to the viewer."""
         if state is None:
             window = view.get_toplevel().get_window()
             state = window.get_state() if window else 0
@@ -1099,11 +1198,14 @@ class Display(Gtk.Box):
             view.props.scaling = enabled
 
     def update_scaling(self, item):
+        """Recalculate the scale for the available space."""
         if item.get_active():
+
             for view in self.displays():
                 self.apply_scaling(view)
 
     def screenshot(self, path):
+        """Capture the current guest display."""
         if path and self.view is not None:
             pix = self.view.get_pixbuf()
             if pix is None:
@@ -1111,6 +1213,7 @@ class Display(Gtk.Box):
             pix.savev(path, "png", [], [])
 
     def wake_display(self, *_):
+        """Request a screen refresh from the guest."""
         if self.main and self.main.props.agent_connected:
             # Recover a head disabled by an earlier viewer, even if its old
             # resolution and our viewport have not changed.
@@ -1120,9 +1223,11 @@ class Display(Gtk.Box):
         self.send_keys([Gdk.KEY_Shift_L])
 
     def cad(self):
+        """Send Control-Alt-Delete to the guest."""
         self.send_keys([Gdk.KEY_Control_L, Gdk.KEY_Alt_L, Gdk.KEY_Delete])
 
     def send_keys(self, keys):
+        """Forward the requested key sequence to the viewer."""
         if self.view is None:
             return
         if self.protocol == "vnc":
@@ -1132,6 +1237,7 @@ class Display(Gtk.Box):
 
 
 def terminal(uri=None, name=None, *, argv=None, started=None):
+    """Open the guest terminal connection."""
     term = Vte.Terminal()
     terminal_fonts.configure(term)
     term.set_size(80, 20)

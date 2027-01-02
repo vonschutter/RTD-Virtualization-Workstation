@@ -1,3 +1,14 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  rtd-vw.desktop // Linux
+#:: Author(s):    RTD team
+#:: Version:      Repository revision
+#::
+#:: Purpose:      Register the graphical Workstation launcher with the desktop menu.
+#:: Value:        Start the desktop without opening a terminal.
+#:: Usage:        Install with the Workstation package as a desktop entry.
+#:: Examples:     desktop-file-validate rtd-vw.desktop
+#:: Dependencies: The rtd-workstation command and rtd-vw icon.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 [Desktop Entry]
 Type=Application
 Name=RTD Virtualization Workstation

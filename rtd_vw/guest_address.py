@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  guest_address.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      One editable guest address picker for SSH and RDP. No inventory-wide polling.
+#:: Value:        Limit discovery to the guest the user selected.
+#:: Usage:        Use through the Workstation launcher as the desktop user.
+#:: Examples:     rtd-workstation
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """One editable guest address picker for SSH and RDP. No inventory-wide polling."""
 
 from . import services
@@ -8,6 +20,7 @@ class GuestAddress(Gtk.Box):
     """Retry briefly during guest boot, stopping on success, typing or dismissal."""
 
     def __init__(self, owner, pair, name, op, saved):
+        """Initialize the editable address picker and lookup state."""
         super().__init__(spacing=4)
         self.owner, self.pair, self.name, self.op = owner, pair, name, op
         self.uri = owner.hosts[pair[0]]
@@ -30,16 +43,19 @@ class GuestAddress(Gtk.Box):
         self.entry.connect("changed", self._typed)
 
     def _stop_timer(self):
+        """Cancel the pending address refresh."""
         if self.timer is not None:
             GLib.source_remove(self.timer)
             self.timer = None
 
     def _close(self, *_):
+        """Release the timer when the picker closes."""
         self.closed = True
         self.on_suggestion = None
         self._stop_timer()
 
     def _typed(self, *_):
+        """Retain manual input during address discovery."""
         if not self.updating:
             self.typed = True
             self.automatic = None
@@ -49,6 +65,7 @@ class GuestAddress(Gtk.Box):
             )
 
     def lookup(self, retries=3):
+        """Request addresses for this guest only."""
         if self.closed or self.busy:
             return
         self._stop_timer()
@@ -62,11 +79,13 @@ class GuestAddress(Gtk.Box):
         uri, name, op = self.uri, self.name, self.op
 
         def again():
+            """Schedule another address lookup."""
             self.timer = None
             self.lookup(retries - 1)
             return False
 
         def done(addresses, error=None):
+            """Apply completed discovery results to the picker."""
             if self.closed:
                 return
             self.busy = False
@@ -94,12 +113,15 @@ class GuestAddress(Gtk.Box):
         )
 
     def _suggest(self, addresses, current):
+        """Offer discovered addresses without replacing manual input."""
         # A late result must not replace a saved alias or an address being edited.
         self.updating = True
         try:
             self.combo.remove_all()
+
             for address in addresses:
                 self.combo.append_text(address)
+
             if (
                 addresses
                 and not self.typed

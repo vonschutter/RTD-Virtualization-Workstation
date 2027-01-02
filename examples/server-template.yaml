@@ -1,3 +1,14 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  server-template.yaml // Linux
+#:: Author(s):    RTD team
+#:: Version:      Repository revision
+#::
+#:: Purpose:      Build an Ubuntu template using a credential reference, not a stored password.
+#:: Value:        Keep machine settings separate from reusable installer defaults.
+#:: Usage:        Copy and review host, storage and credential references before deployment.
+#:: Examples:     rtd-vw --help
+#:: Dependencies: Workstation profile schema v1 and PyYAML; deployment needs libvirt.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 # Install a reusable Ubuntu base; resolve the credential from the desktop keyring.
 schema_version: 1
 name: Template_Ubuntu_Server

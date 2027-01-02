@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  icons.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Draw compact OS badges locally so remote inventories need no icon downloads.
+#:: Value:        Keep inventory rendering independent of guest network access.
+#:: Usage:        Use through the Workstation launcher as the desktop user.
+#:: Examples:     rtd-workstation
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Draw compact OS badges locally so remote inventories need no icon downloads."""
 
 from functools import lru_cache
@@ -27,6 +39,7 @@ BADGES = {
 
 @lru_cache(maxsize=40)
 def guest(system, template=False):
+    """Draw an operating system badge from guest metadata."""
     text, color = BADGES.get(system, ("VM", "526275"))
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 22, 22)
     ctx = cairo.Context(surface)
@@ -52,12 +65,14 @@ def guest(system, template=False):
     if system == "ubuntu":
         ctx.translate(11, 11)
         ctx.set_line_width(2)
+
         for _ in range(3):
             ctx.rotate(tau / 3)
             ctx.arc(0, 0, 4.7, 0.20, tau / 3 - 0.20)
             ctx.stroke()
             ctx.arc(7, 0, 1.45, 0, tau)
             ctx.fill()
+
     elif system == "debian":
         ctx.set_line_width(1.6)
         ctx.move_to(12, 18)
@@ -80,9 +95,12 @@ def guest(system, template=False):
         ctx.arc(15, 9, 1, 0, tau)
         ctx.fill()
     elif system == "windows":
+
         for x in (5, 12):
+
             for y in (5, 12):
                 ctx.rectangle(x, y, 5, 5)
+
         ctx.fill()
     else:
         ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)

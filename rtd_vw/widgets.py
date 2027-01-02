@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  widgets.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Share accessible controls so desktop dialogs behave consistently.
+#:: Value:        Keep labels, controls and confirmations consistent.
+#:: Usage:        Use through the Workstation launcher as the desktop user.
+#:: Examples:     rtd-workstation
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Share accessible controls so desktop dialogs behave consistently."""
 
 import gi
@@ -28,14 +40,18 @@ def fit_window(window, width, height):
 
 def table_density(tree, classic, normal):
     """GTK 3 cell padding is a renderer property, not a CSS property."""
+
     for column in tree.get_columns():
+
         for cell in column.get_cells():
             if isinstance(cell, Gtk.CellRendererText):
                 cell.props.ypad = 2 if classic else normal
+
         column.queue_resize()
 
 
 def box(vertical=False, space=8, margin=0):
+    """Create a container with standard spacing."""
     return Gtk.Box(
         orientation=Gtk.Orientation.VERTICAL
         if vertical
@@ -46,12 +62,16 @@ def box(vertical=False, space=8, margin=0):
 
 
 def pack(parent, *items):
+    """Add a child with the requested expansion policy."""
+
     for w in items:
         parent.pack_start(w, False, False, 0)
+
     return parent
 
 
 def label(text="", style=None):
+    """Create a consistently aligned text label."""
     w = Gtk.Label(label=text, xalign=0, selectable=False)
     if style:
         w.get_style_context().add_class(style)
@@ -59,6 +79,7 @@ def label(text="", style=None):
 
 
 def button(text, fn, icon=None, style=None):
+    """Connect a button to its action."""
     w = Gtk.Button(label=text) if text else Gtk.Button()
     if icon:
         w.set_image(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON))
@@ -70,9 +91,12 @@ def button(text, fn, icon=None, style=None):
 
 
 def combo(items, value=None):
+    """Build a selector from the supplied choices."""
     w = Gtk.ComboBoxText()
+
     for item in items:
         w.append(item, item)
+
     if items:
         w.set_active(0)
     if value is not None:
@@ -81,12 +105,14 @@ def combo(items, value=None):
 
 
 def scroll(w):
+    """Wrap a widget in a scrollable container."""
     s = Gtk.ScrolledWindow()
     s.add(w)
     return s
 
 
 def editor(text="", editable=True):
+    """Create a text editor with the supplied content."""
     w = Gtk.TextView(
         monospace=True,
         editable=editable,
@@ -100,11 +126,13 @@ def editor(text="", editable=True):
 
 
 def content(w):
+    """Prepare the main dialog content area."""
     b = w.get_buffer()
     return b.get_text(*b.get_bounds(), True)
 
 
 def message(parent, text, confirm=False):
+    """Present a message to the desktop user."""
     d = Gtk.MessageDialog(
         transient_for=parent,
         modal=True,
@@ -118,6 +146,7 @@ def message(parent, text, confirm=False):
 
 
 def choose(parent, title, save=False):
+    """Request a selection from the available options."""
     d = Gtk.FileChooserNative.new(
         title,
         parent,
@@ -132,11 +161,13 @@ def choose(parent, title, save=False):
 
 
 def form(parent, title, fields, accept="Apply", *, required_choice=None):
+    """Build a dialog for related fields."""
     d = Gtk.Dialog(title=title, transient_for=parent, modal=True)
     d.add_button("Cancel", 0)
     d.add_button(accept, 1).get_style_context().add_class("suggested-action")
     g = Gtk.Grid(column_spacing=16, row_spacing=10, margin=20)
     widgets = []
+
     for i, (name, initial) in enumerate(fields):
         g.attach(label(name), 0, i, 1, 1)
         if isinstance(initial, list):
@@ -150,6 +181,7 @@ def form(parent, title, fields, accept="Apply", *, required_choice=None):
         w.get_accessible().set_name(name)
         g.attach(w, 1, i, 1, 1)
         widgets.append(w)
+
     if required_choice is not None:
         choice = widgets[required_choice]
         d.set_response_sensitive(1, False)
@@ -167,6 +199,7 @@ def form(parent, title, fields, accept="Apply", *, required_choice=None):
 
 
 def read(w):
+    """Read the current form values."""
     if isinstance(w, Gtk.ComboBoxText):
         return w.get_active_text()
     if isinstance(w, Gtk.CheckButton):
@@ -177,6 +210,7 @@ def read(w):
 
 
 def document(parent, title, text, edit=False):
+    """Display a text document."""
     d = Gtk.Dialog(title=title, transient_for=parent, modal=True)
     d.set_default_size(760, 560)
     d.add_button("Cancel" if edit else "Close", 0)
@@ -193,17 +227,21 @@ def document(parent, title, text, edit=False):
 
 
 def describe(widget, text):
+    """Format details for the visible description."""
     widget.get_accessible().set_name(text)
     widget.set_tooltip_text(text)
     return widget
 
 
 def icon_button(icon, title, action):
+    """Build an accessible icon action."""
     return describe(button("", action, icon, "flat"), title)
 
 
 def menu_button(title, icon, items):
+    """Create a button that opens a menu."""
     menu = Gtk.Menu()
+
     for item in items:
         if item is None:
             menu.append(Gtk.SeparatorMenuItem())
@@ -212,6 +250,7 @@ def menu_button(title, icon, items):
         entry = Gtk.MenuItem(label=name)
         entry.connect("activate", lambda _, fn=fn: fn())
         menu.append(entry)
+
     menu.show_all()
     w = Gtk.MenuButton()
     w.set_image(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON))
@@ -220,12 +259,14 @@ def menu_button(title, icon, items):
 
 
 def card(*children):
+    """Group related widgets in a card."""
     w = pack(box(True, 10), *children)
     w.get_style_context().add_class("card")
     return w
 
 
 def detail(text):
+    """Display a labeled detail."""
     w = label(text, "muted")
     w.set_line_wrap(True)
     w.set_max_width_chars(65)
@@ -233,12 +274,14 @@ def detail(text):
 
 
 def spread(left, *right):
+    """Arrange controls across the available width."""
     row = box()
     row.pack_start(left, True, True, 0)
     return pack(row, *right)
 
 
 def confirm(parent, title, body, verb, destructive=True):
+    """Ask for confirmation before proceeding."""
     dialog = Gtk.MessageDialog(
         transient_for=parent,
         modal=True,

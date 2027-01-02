@@ -1,3 +1,14 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  pyproject.toml // Linux
+#:: Author(s):    RTD team
+#:: Version:      Repository revision
+#::
+#:: Purpose:      Describe the Python build, native bindings, entry points and desktop assets.
+#:: Value:        Keep command-line and desktop installs on the same Python package.
+#:: Usage:        Build from the checkout in an isolated Python environment.
+#:: Examples:     python3 -m pip wheel --no-deps .
+#:: Dependencies: Python 3.11+ and setuptools; see project.dependencies for runtime requirements.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"

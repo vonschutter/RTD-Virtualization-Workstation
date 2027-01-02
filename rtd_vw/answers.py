@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  answers.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Generate guest-native, escaped answer documents without storing installer secrets.
+#:: Value:        Give each installer the document format it expects.
+#:: Usage:        Use through the Workstation launcher as the desktop user.
+#:: Examples:     rtd-workstation
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Generate guest-native, escaped answer documents without storing installer secrets."""
 
 import base64
@@ -7,6 +19,7 @@ from xml.sax.saxutils import escape
 
 
 def filename(p):
+    """Choose the answer filename recognized by the guest installer."""
     if p.distribution == "opensuse" and p.version.startswith("16"):
         return "agama.json"
     return {
@@ -94,6 +107,7 @@ ln -sfn ../rtd-bootstrap.service /etc/systemd/system/multi-user.target.wants/rtd
 
 
 def suse(p, hashed, packages, tools=""):
+    """Render the SUSE answer document for the requested release."""
     stage = suse_stage(p, tools) if tools else ""
     if filename(p) == "agama.json":
         user = dict(
@@ -209,6 +223,23 @@ touch /etc/rtd-installed
 </profile>"""
 
 
+# The editor offers the same identifiers the Windows renderer can translate.
+WINDOWS_KEYBOARDS = {
+    "us": "en-US",
+    "gb": "en-GB",
+    "de": "de-DE",
+    "se": "sv-SE",
+    "fr": "fr-FR",
+}
+WINDOWS_ZONES = {
+    "Etc/UTC": "UTC",
+    "Europe/Stockholm": "W. Europe Standard Time",
+    "Europe/Berlin": "W. Europe Standard Time",
+    "Europe/London": "GMT Standard Time",
+    "America/New_York": "Eastern Standard Time",
+}
+
+
 def windows(p, secret=None, *, index=None, accepted=False, product_key=""):
     """Windows Setup consumes an auxiliary CD. Encoded credentials are not encryption."""
     password = (
@@ -217,20 +248,8 @@ def windows(p, secret=None, *, index=None, accepted=False, product_key=""):
         else "[REDACTED]"
     )
     locale = p.locale.split(".")[0].replace("_", "-")
-    keyboard = {
-        "us": "en-US",
-        "gb": "en-GB",
-        "de": "de-DE",
-        "se": "sv-SE",
-        "fr": "fr-FR",
-    }.get(p.keyboard, locale)
-    zone = {
-        "Etc/UTC": "UTC",
-        "Europe/Stockholm": "W. Europe Standard Time",
-        "Europe/Berlin": "W. Europe Standard Time",
-        "Europe/London": "GMT Standard Time",
-        "America/New_York": "Eastern Standard Time",
-    }.get(p.timezone, "UTC")
+    keyboard = WINDOWS_KEYBOARDS.get(p.keyboard, locale)
+    zone = WINDOWS_ZONES.get(p.timezone, "UTC")
     attrs = 'processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"'
     intl = f"<InputLocale>{keyboard}</InputLocale><SystemLocale>{locale}</SystemLocale><UILanguage>{locale}</UILanguage><UserLocale>{locale}</UserLocale>"
     uefi = p.firmware != "bios"
@@ -238,9 +257,11 @@ def windows(p, secret=None, *, index=None, accepted=False, product_key=""):
         [("EFI", 260), ("MSR", 16), ("Primary", 0)] if uefi else [("Primary", 0)]
     )
     create = ""
+
     for i, (kind, size) in enumerate(partitions, 1):
         cap = f"<Size>{size}</Size>" if size else "<Extend>true</Extend>"
         create += f'<CreatePartition wcm:action="add"><Order>{i}</Order><Type>{kind}</Type>{cap}</CreatePartition>'
+
     modify = (
         '<ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>FAT32</Format></ModifyPartition>'
         if uefi

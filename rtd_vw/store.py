@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  store.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Persist host settings and task history so detached jobs survive UI restarts.
+#:: Value:        Recover job progress after the desktop session closes.
+#:: Usage:        Use through the installed rtd-vw command as a regular user.
+#:: Examples:     rtd-vw host list
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Persist host settings and task history so detached jobs survive UI restarts."""
 
 import json
@@ -20,6 +32,7 @@ SCHEMA_VERSION = 2
 
 
 def initialize(c):
+    """Create the local history schema."""
     # Check the on-disk version, not a process flag: CLI and GUI can start together.
     if c.execute("pragma user_version").fetchone()[0] >= SCHEMA_VERSION:
         return
@@ -29,6 +42,7 @@ def initialize(c):
         if version >= SCHEMA_VERSION:
             return
         if version == 0:
+
             for sql in (
                 "create table if not exists prefs(k text primary key,v text)",
                 "create table if not exists tasks(id integer primary key,started real,updated real,host text,label text,state text,detail text,job text,uri text)",
@@ -38,6 +52,7 @@ def initialize(c):
                 "create index if not exists active_tasks on tasks(state,uri) where job is not null",
             ):
                 c.execute(sql)
+
         # Version 1 shipped both with and without clone_source. Preserve existing
         # clone guards, journal offsets and summaries when upgrading either layout.
         columns = {row[1] for row in c.execute("pragma table_info(tasks)")}
@@ -53,9 +68,12 @@ def initialize(c):
 
 @contextmanager
 def db():
+    """Open the workstation database."""
+
     for path in (ROOT, SCRIPTS):
         if not path.is_dir():
             path.mkdir(parents=True, exist_ok=True, mode=0o700)
+
     # A busy worker must not block GTK for the full background timeout.
     timeout = 0.2 if threading.current_thread() is threading.main_thread() else 10
     with closing(sqlite3.connect(ROOT / "history.db", timeout=timeout)) as c, c:
@@ -68,6 +86,7 @@ class DesktopPreferences:
     """Keep GTK reads in memory and serialize preference transactions off GTK."""
 
     def __init__(self, executor, on_error):
+        """Initialize preference storage and pending changes."""
         self.executor = executor
         self.on_error = on_error
         self.lock = threading.Lock()
@@ -81,6 +100,7 @@ class DesktopPreferences:
             )
 
     def save(self, values):
+        """Queue a preference change for persistence."""
         with self.lock:
             self.cache.update(values)
             self.pending.update(values)
@@ -89,6 +109,8 @@ class DesktopPreferences:
                 self.executor.submit(self.flush)
 
     def flush(self):
+        """Commit pending settings to storage."""
+
         while True:
             with self.lock:
                 if not self.pending:
@@ -99,9 +121,11 @@ class DesktopPreferences:
                 _write_preferences(values)
                 # Notes may be large. Keep only not-yet-persisted edits in memory.
                 with self.lock:
+
                     for key in values:
                         if key.startswith("notes:") and key not in self.pending:
                             self.cache.pop(key, None)
+
             except sqlite3.Error as exc:
                 self.on_error(f"Could not save workstation preferences: {exc}")
 
@@ -124,6 +148,7 @@ def desktop_preferences(on_error):
 
 
 def get(key, default=None):
+    """Read a preference with its fallback."""
     desktop = _desktop
     if desktop and not key.startswith("backup:"):
         with desktop.lock:
@@ -138,10 +163,12 @@ def get(key, default=None):
 
 
 def put(key, value):
+    """Store a single preference."""
     put_many({key: value})
 
 
 def put_many(values):
+    """Store related preferences together."""
     encoded = {k: json.dumps(v) for k, v in values.items()}
     desktop = _desktop
     if desktop and threading.current_thread() is threading.main_thread():
@@ -151,26 +178,31 @@ def put_many(values):
 
 
 def _write_preferences(encoded):
+    """Write the selected preference values to the database."""
     with db() as c:
         c.executemany("insert or replace into prefs values(?,?)", encoded.items())
 
 
 def local_paths():
+    """Resolve workstation data paths for this account."""
     return dict(
         definitions=str(PROFILES), iso=str(Path.home() / "Virtual-DVDs" / "Downloaded")
     ) | get("local-paths", {})
 
 
 def profiles():
+    """Read the saved deployment profiles."""
     return Path(local_paths()["definitions"])
 
 
 def hosts():
+    """Load registered host connections."""
     with db() as c:
         return dict(c.execute("select * from hosts"))
 
 
 def host_labels():
+    """Read user-assigned host labels."""
     with db() as c:
         return {
             key.removeprefix("host-label:"): json.loads(value)
@@ -181,6 +213,7 @@ def host_labels():
 
 
 def add(name, uri):
+    """Record a new task in history."""
     if not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", name):
         raise ValueError("Invalid host alias")
     transport.address(uri)
@@ -210,6 +243,7 @@ def edit_host(host, original, uri, offline, display_name=None):
 
 
 def start(host, label, job=None, *, vm_uuid=None, uri=None, clone_source=None):
+    """Mark the task as running."""
     now = time.time()
     uri = uri or hosts()[host]
     with db() as c:
@@ -241,6 +275,7 @@ def start(host, label, job=None, *, vm_uuid=None, uri=None, clone_source=None):
 
 
 def copying(uri, uid):
+    """Record the transfer phase of a task."""
     with db() as c:
         return bool(
             c.execute(
@@ -251,6 +286,7 @@ def copying(uri, uid):
 
 
 def finish(i, state, detail, updated=None):
+    """Store the final task outcome."""
     with db() as c:
         c.execute(
             "update tasks set updated=?,state=?,detail=?,latest=? where id=?",
@@ -265,6 +301,7 @@ def finish(i, state, detail, updated=None):
 
 
 def tasks(i=None, *, summary=False):
+    """List task history for the requested view."""
     with db() as c:
         fields = (
             "id,started,updated,host,label,state,latest as detail,job,uri"
@@ -330,6 +367,7 @@ def _apply_events(row, batch):
 
 
 def _warn(row, message, state):
+    """Report a synchronization problem."""
     if row["latest"] == message and row["state"] == state:
         return
     with db() as c:
@@ -341,11 +379,14 @@ def _warn(row, message, state):
 
 
 def _sync_host(uri, rows):
+    """Merge one host’s worker events into local history."""
     try:
         # Keep each SSH request bounded, even with a long queue of abandoned jobs.
+
         for first in range(0, len(rows), 32):
             group = rows[first : first + 32]
             batches = transport.event_batch(uri, {r["job"]: r["cursor"] for r in group})
+
             for row in group:
                 try:
                     _apply_events(row, batches[row["job"]])
@@ -355,6 +396,7 @@ def _sync_host(uri, rows):
                         "Invalid target journal. Inspect the guest before retrying.",
                         "unconfirmed",
                     )
+
         return True
     except (
         OSError,
@@ -364,8 +406,10 @@ def _sync_host(uri, rows):
         OverflowError,
         subprocess.SubprocessError,
     ):
+
         for row in rows:
             _warn(row, "Unable to poll target; reconnecting", row["state"])
+
         return False
 
 
@@ -373,17 +417,20 @@ class JournalPoller:
     """One outstanding batch per endpoint. Slow hosts never hold up the desktop."""
 
     def __init__(self):
+        """Initialize background journal synchronization."""
         self.lock = threading.Lock()
         self.pending = set()
         self.retries = {}
         self.next_check = {}
 
     def retry(self):
+        """Schedule another attempt after a failed read."""
         with self.lock:
             self.retries.clear()
             self.next_check.clear()
 
     def schedule(self, uri, rows):
+        """Queue the next synchronization pass."""
         with self.lock:
             delay, due = self.retries.get(uri, (0, 0))
             if uri in self.pending or due > time.monotonic():
@@ -400,6 +447,7 @@ class JournalPoller:
             self.pending.add(uri)
 
         def work():
+            """Read pending host events in the background."""
             success = False
             try:
                 success = _sync_host(uri, rows)
@@ -408,12 +456,14 @@ class JournalPoller:
                     self.pending.discard(uri)
                     if success:
                         self.retries.pop(uri, None)
+
                         for row in rows:
                             if (
                                 row["state"] == "unconfirmed"
                                 and time.time() - row["started"] > 120
                             ):
                                 self.next_check[row["job"]] = time.monotonic() + 120
+
                     else:
                         pause = min(120, max(6, delay * 2))
                         self.retries[uri] = pause, time.monotonic() + pause
@@ -424,13 +474,16 @@ class JournalPoller:
 
 
 def sync(poller=None, *, endpoints=None):
+    """Reconcile detached worker state with local tasks."""
     with db() as c:
         rows = c.execute("""select id,started,state,latest,uri,job,cursor from tasks
                             where job is not null and state in ('running','unconfirmed')""").fetchall()
     groups = {}
+
     for row in rows:
         if endpoints is None or row["uri"] in endpoints:
             groups.setdefault(row["uri"], []).append(row)
+
     for uri, jobs in groups.items():
         if poller is None:
             _sync_host(uri, jobs)

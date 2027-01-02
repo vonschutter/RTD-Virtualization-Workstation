@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  test_desktop.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Use an isolated inventory with all hosts disconnected. Never read a live host.
+#:: Value:        Catch regressions in desktop workflows before deployment.
+#:: Usage:        Run from the checkout as a normal user, without sudo.
+#:: Examples:     .venv/bin/python -m pytest -q tests/test_desktop.py
+#:: Dependencies: Workstation test environment, pytest and the dependencies in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Use an isolated inventory with all hosts disconnected. Never read a live host."""
 
 import os
@@ -12,12 +24,14 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture(autouse=True)
 def isolated_account(tmp_path, monkeypatch):
+    # Keep desktop settings in the temporary account.
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
     monkeypatch.delenv("_OEM_USER_VM_PREFERENCES", raising=False)
 
 
 def test_editor_and_navigation(tmp_path, monkeypatch):
+    # Keep navigation synchronized with the guest being edited.
     from rtd_vw import desktop, store, wizard
 
     for name, value in [
@@ -26,6 +40,7 @@ def test_editor_and_navigation(tmp_path, monkeypatch):
         ("PROFILES", tmp_path / "profiles"),
     ]:
         monkeypatch.setattr(store, name, value)
+
     store.put("offline", ["local"])
     monkeypatch.setattr(desktop.Window, "poll", lambda *_: True)
     w = desktop.Window()
@@ -49,6 +64,7 @@ def test_editor_and_navigation(tmp_path, monkeypatch):
 
 
 def test_hardware_editor():
+    # Exercise offline device changes against a synthetic guest definition.
     from rtd_vw.hardware import Hardware, resize
     from rtd_vw.widgets import Gtk
 
@@ -72,6 +88,7 @@ def test_hardware_editor():
 
 @pytest.fixture
 def workstation(tmp_path, monkeypatch):
+    # Create a workstation with disconnected test hosts.
     from rtd_vw import desktop, store
 
     for attr, path in (
@@ -80,12 +97,14 @@ def workstation(tmp_path, monkeypatch):
         ("PROFILES", tmp_path / "profiles"),
     ):
         monkeypatch.setattr(store, attr, path)
+
     monkeypatch.setattr(desktop.Window, "inventory_tick", lambda *_, **kw: False)
     monkeypatch.setattr(desktop.Window, "refresh", lambda *_: False)
     monkeypatch.setattr(desktop.Window, "poll", lambda *_: False)
     monkeypatch.setattr(desktop.services, "guest_services", lambda *_: {"ssh", "rdp"})
     w = desktop.Window()
     w.hosts = {"local": "qemu:///system", "lab": "qemu+ssh://lab/system"}
+
     for host, state in (("local", "Running"), ("lab", "Stopped")):
         w.info[host] = dict(
             vms=[
@@ -113,6 +132,7 @@ def workstation(tmp_path, monkeypatch):
             ],
             networks=[dict(name="nat", active=True, autostart=True)],
         )
+
     w.rebuild()
     try:
         yield w
@@ -121,6 +141,7 @@ def workstation(tmp_path, monkeypatch):
 
 
 def test_action_target_tracks_tab_not_focus(workstation, monkeypatch):
+    # Check action target tracks tab not focus.
     from rtd_vw import desktop
 
     w = workstation
@@ -163,6 +184,7 @@ def test_action_target_tracks_tab_not_focus(workstation, monkeypatch):
 
 
 def test_setup_draft_and_retry(workstation, monkeypatch):
+    # Retain the user’s setup choices across a failed submission.
     from rtd_vw.wizard import Wizard
 
     w = workstation
@@ -199,12 +221,15 @@ def test_setup_draft_and_retry(workstation, monkeypatch):
 
 
 def test_resource_switch_is_host_specific(workstation, monkeypatch):
+    # Check resource switch is host specific.
     from rtd_vw.resources import Resources
     from rtd_vw.widgets import Gtk
 
     def descendants(widget):
+        # Walk the widget hierarchy.
         yield widget
         if isinstance(widget, Gtk.Container):
+
             for child in widget.get_children():
                 yield from descendants(child)
 
@@ -222,16 +247,19 @@ def test_resource_switch_is_host_specific(workstation, monkeypatch):
 
 
 def test_setup_accepts_once_and_shows_pending_activity(workstation, monkeypatch):
+    # Check setup accepts once and shows pending activity.
     from rtd_vw import wizard
     from rtd_vw.widgets import GLib
 
     accepted = []
 
     def record(plan, *args, **kwargs):
+        # Capture the requested operation.
         accepted.append(plan)
         return {"task": 7}
 
     def schedule(fn, done, fail):
+        # Queue a callback for deterministic execution.
         GLib.idle_add(done, fn())
 
     w = workstation
@@ -241,6 +269,7 @@ def test_setup_accepts_once_and_shows_pending_activity(workstation, monkeypatch)
     steps = []
 
     def advance():
+        # Advance the simulated event loop.
         steps.append(d.tabs.get_current_page())
         if len(steps) > 4:
             d.response(0)
@@ -256,6 +285,7 @@ def test_setup_accepts_once_and_shows_pending_activity(workstation, monkeypatch)
 
 
 def test_closing_or_disconnecting_cancels_console_retries(workstation, monkeypatch):
+    # Check closing or disconnecting cancels console retries.
     from rtd_vw import console
 
     w = workstation
@@ -265,6 +295,7 @@ def test_closing_or_disconnecting_cancels_console_retries(workstation, monkeypat
     )
 
     def interrupted(*args):
+        # Simulate interruption of the pending operation.
         raise OSError("test stream interrupted")
 
     monkeypatch.setattr(console, "stream", interrupted)
@@ -284,6 +315,7 @@ def test_closing_or_disconnecting_cancels_console_retries(workstation, monkeypat
 
 
 def test_templates_sizes_and_custom_setup(workstation, monkeypatch, tmp_path):
+    # Check templates sizes and custom setup.
     from rtd_vw import defaults, store, wizard
 
     w = workstation
@@ -330,6 +362,7 @@ def test_templates_sizes_and_custom_setup(workstation, monkeypatch, tmp_path):
 
 
 def test_preferences_separate_password_from_global_defaults(workstation, monkeypatch):
+    # Check preferences separate password from global defaults.
     import keyring
     from rtd_vw import defaults, store
     from rtd_vw.widgets import Gtk
@@ -343,7 +376,9 @@ def test_preferences_separate_password_from_global_defaults(workstation, monkeyp
     )
 
     def save(dialog):
+        # Capture the submitted settings.
         def fill(widget):
+            # Populate the form with fixture values.
             name = widget.get_accessible().get_name()
             if isinstance(widget, Gtk.Entry):
                 if name in ("New password", "Confirm password"):
@@ -353,6 +388,7 @@ def test_preferences_separate_password_from_global_defaults(workstation, monkeyp
                 if name == "M vCPUs":
                     widget.set_value(6)
             if isinstance(widget, Gtk.Container):
+
                 for child in widget.get_children():
                     fill(child)
 
@@ -369,6 +405,7 @@ def test_preferences_separate_password_from_global_defaults(workstation, monkeyp
 
 
 def test_offline_help_and_search(workstation, monkeypatch):
+    # Find a bundled topic without opening a browser or contacting a server.
     from types import SimpleNamespace
     from rtd_vw.widgets import Gdk, Gtk
     from rtd_vw import help_viewer
@@ -418,10 +455,12 @@ def test_offline_help_and_search(workstation, monkeypatch):
 
 
 def test_preset_switches_and_overrides(workstation, monkeypatch, tmp_path):
+    # Distinguish preset defaults from explicit user choices.
     from rtd_vw import presets, wizard
 
     d = wizard.Wizard(workstation, "local", template=True)
     try:
+
         for key, item in presets.CATALOG.items():
             d.set_value("preset", key)
             assert d.value("template_role") == item.role
@@ -430,6 +469,7 @@ def test_preset_switches_and_overrides(workstation, monkeypatch, tmp_path):
                 d.set_value("media", "/install.iso")
                 d.set_value("sha256", "c" * 64)
             assert d.model().preset == key
+
         d.set_value("preset", "ubuntu-lamp")
         assert d.model().media == "official" and d.model().template_role == "server"
         path = tmp_path / "answer"
@@ -446,6 +486,7 @@ def test_preset_switches_and_overrides(workstation, monkeypatch, tmp_path):
 
 
 def test_manager_recipes_and_custom(workstation, monkeypatch):
+    # Present predefined recipes separately from custom template choices.
     from rtd_vw import templates, presets, wizard
 
     drafts = []
@@ -454,6 +495,7 @@ def test_manager_recipes_and_custom(workstation, monkeypatch):
         "present_wizard",
         lambda d: (drafts.append(d.model()), d.destroy()),
     )
+
     for index, action in [(0, 1), (1, 1), (1, 2)]:
         manager = templates.Manager(workstation)
         manager.tabs.set_current_page(index)
@@ -463,6 +505,7 @@ def test_manager_recipes_and_custom(workstation, monkeypatch):
         assert not manager.remove.get_sensitive()
         monkeypatch.setattr(manager, "run", lambda: action)
         manager.present_manager()
+
     assert drafts[0].name == "Template_Ubuntu_Server"
     assert drafts[1].name == "Template_Ubuntu_VDI_GNOME"
     assert drafts[0].preset and drafts[1].preset
@@ -471,15 +514,19 @@ def test_manager_recipes_and_custom(workstation, monkeypatch):
 
 
 def test_manager_targets_stopped_template(workstation, monkeypatch):
+    # Check manager targets stopped template.
     from rtd_vw import templates
 
     w = workstation
+
     for host in w.hosts:
         w.info[host]["vms"][0]["name"] = "Template_Debian_Server_Print"
+
     w.rebuild()
     calls = []
     monkeypatch.setattr(w, "dispatch", lambda *args: calls.append(args))
     monkeypatch.setattr(w, "deploy_source", lambda h, vm: calls.append((h, vm["uuid"])))
+
     for action in (templates.Manager.REMOVE, templates.Manager.DEPLOY):
         manager = templates.Manager(w, installed=True)
         assert not manager.remove.get_sensitive() and not manager.deploy.get_sensitive()
@@ -487,10 +534,12 @@ def test_manager_targets_stopped_template(workstation, monkeypatch):
         assert manager.remove.get_sensitive() and manager.deploy.get_sensitive()
         monkeypatch.setattr(manager, "run", lambda: action)
         manager.present_manager()
+
     assert calls == [("undefine", ("lab", "lab-id")), ("lab", "lab-id")]
 
 
 def test_deployment_console_follows_only_its_guest(workstation, monkeypatch):
+    # Check deployment console follows only its guest.
     from rtd_vw import store
     from rtd_vw.widgets import content
 
@@ -519,6 +568,7 @@ def test_deployment_console_follows_only_its_guest(workstation, monkeypatch):
 
 
 def test_background_and_legacy_install_console(workstation, monkeypatch):
+    # Check background and legacy install console.
     from rtd_vw import store
 
     w = workstation
@@ -544,6 +594,7 @@ def test_background_and_legacy_install_console(workstation, monkeypatch):
 
 
 def test_debian_template_progress_enters_console_tab(workstation, monkeypatch):
+    # Check Debian template progress enters console tab.
     from rtd_vw import console, store
 
     w = workstation
@@ -565,6 +616,7 @@ def test_debian_template_progress_enters_console_tab(workstation, monkeypatch):
 
 
 def test_latest_release_and_separate_storage_defaults(workstation):
+    # Check latest release and separate storage defaults.
     from rtd_vw import store, wizard
 
     w = workstation
@@ -588,6 +640,7 @@ def test_latest_release_and_separate_storage_defaults(workstation):
 
 
 def test_media_manager_picker(workstation, monkeypatch):
+    # Return the chosen host image to the requesting dialog.
     from rtd_vw import media, wizard, transport
 
     w = workstation
@@ -622,6 +675,7 @@ def test_media_manager_picker(workstation, monkeypatch):
 
 
 def test_machine_switcher_without_workspace_tabs(workstation):
+    # Check machine switcher without workspace tabs.
     from rtd_vw import desktop
 
     w = workstation
@@ -641,6 +695,7 @@ def test_machine_switcher_without_workspace_tabs(workstation):
     assert page.view.get_visible_child_name() == "Overview"
 
     def select(title):
+        # Choose a fixture entry.
         menu = w.views.get_popup()
         menu.show()
         items = {item.get_label(): item for item in menu.get_children()}
@@ -660,6 +715,7 @@ def test_machine_switcher_without_workspace_tabs(workstation):
 
 
 def test_local_host_preferences(workstation, monkeypatch, tmp_path):
+    # Store the selected defaults for the local host.
     from rtd_vw import defaults, resources, store, wizard
     from rtd_vw.widgets import Gtk
 
@@ -679,6 +735,7 @@ def test_local_host_preferences(workstation, monkeypatch, tmp_path):
     }
 
     def change(dialog):
+        # Simulate a user edit.
         tabs = dialog.get_content_area().get_children()[0]
         area = next(
             page
@@ -687,6 +744,7 @@ def test_local_host_preferences(workstation, monkeypatch, tmp_path):
         )
 
         def fill(widget):
+            # Populate the selected controls.
             name = widget.get_accessible().get_name()
             if isinstance(widget, Gtk.Entry) and name in folders:
                 widget.set_text(str(folders[name]))
@@ -694,6 +752,7 @@ def test_local_host_preferences(workstation, monkeypatch, tmp_path):
                 assert name == "Default network"
                 assert widget.set_active_id("user")
             if isinstance(widget, Gtk.Container):
+
                 for child in widget.get_children():
                     fill(child)
 
@@ -727,6 +786,7 @@ def test_local_host_preferences(workstation, monkeypatch, tmp_path):
 
 
 def test_browse_qcow_folder(workstation, monkeypatch, tmp_path):
+    # Exercise the disk directory chooser without provisioning storage.
     from pathlib import Path
 
     from rtd_vw import defaults, resources, services, target, wizard
@@ -760,12 +820,15 @@ def test_browse_qcow_folder(workstation, monkeypatch, tmp_path):
     monkeypatch.setattr(defaults, "message", lambda parent, reason: pytest.fail(reason))
 
     def descendants(widget):
+        # Enumerate descendant widgets.
         yield widget
         if isinstance(widget, Gtk.Container):
+
             for child in widget.get_children():
                 yield from descendants(child)
 
     def browse():
+        # Simulate the chooser interaction.
         dialog = next(
             win
             for win in Gtk.Window.list_toplevels()
@@ -796,20 +859,25 @@ def test_browse_qcow_folder(workstation, monkeypatch, tmp_path):
 
 
 def test_host_graphs_and_visibility(workstation, monkeypatch):
+    # Update host metrics only when the relevant view is visible.
     from rtd_vw import metrics
 
     w = workstation
     running = set()
     monkeypatch.setattr(metrics.HostMonitor, "tick", lambda m: running.add(m.uri))
     monkeypatch.setattr(metrics.HostMonitor, "stop", lambda m: running.discard(m.uri))
+
     for data in w.info.values():
         data["disk_path"] = "/var/lib/libvirt/images"
+
     w.dashboard()
     assert running == set(w.hosts.values())
     monitor = w.monitors["local"]
     gib = 2**30
+
     for i in range(40):
         monitor.sample([i * 3, i * 10], [4 * gib, 16 * gib], [5 * gib, 10 * gib])
+
     assert [v for v, _ in monitor.values] == [0.3, 0.25, 0.5]
     assert all(len(series) == 31 for series in monitor.history)
     assert monitor.widgets[0][0].get_text() == "30%"
@@ -832,6 +900,7 @@ def test_host_graphs_and_visibility(workstation, monkeypatch):
 
 
 def test_host_stream_receives_and_stops(tmp_path):
+    # Receive a host sample and release the stream when the view closes.
     from rtd_vw import metrics
     from rtd_vw.widgets import GLib
 
@@ -840,6 +909,7 @@ def test_host_stream_receives_and_stops(tmp_path):
     loop = GLib.MainLoop()
 
     def check():
+        # Check the current interface state.
         if len(monitor.history[0]) >= 2:
             loop.quit()
             return False
@@ -860,12 +930,14 @@ def test_host_stream_receives_and_stops(tmp_path):
     finally:
         monitor.stop()
         panel.destroy()
+
         for source in (timer, deadline):
             if loop.get_context().find_source_by_id(source):
                 GLib.source_remove(source)
 
 
 def test_template_copy_requests_real_clone(workstation, monkeypatch):
+    # Check template copy requests real clone.
     from rtd_vw import desktop, store
 
     w = workstation
@@ -890,6 +962,7 @@ def test_template_copy_requests_real_clone(workstation, monkeypatch):
 
 
 def test_fix_legacy_template_name(workstation, monkeypatch):
+    # Normalize an older template label before creating a new definition.
     from rtd_vw import templates, services
 
     w = workstation
@@ -911,6 +984,7 @@ def test_fix_legacy_template_name(workstation, monkeypatch):
 
 
 def test_edit_offline_connection_and_reconnect(workstation, monkeypatch):
+    # Check edit offline connection and reconnect.
     from rtd_vw import desktop, store
     from rtd_vw.widgets import Gtk
 
@@ -922,8 +996,10 @@ def test_edit_offline_connection_and_reconnect(workstation, monkeypatch):
     w.show_host("lab")
 
     def children(widget):
+        # Collect child widgets.
         yield widget
         if isinstance(widget, Gtk.Container):
+
             for child in widget.get_children():
                 yield from children(child)
 
@@ -964,6 +1040,7 @@ def test_edit_offline_connection_and_reconnect(workstation, monkeypatch):
 
 
 def test_cancel_connection_test_and_close_stale_views(workstation, monkeypatch):
+    # Check cancel connection test and close stale views.
     from rtd_vw import desktop, store
     from rtd_vw.widgets import Gtk
 
@@ -991,6 +1068,7 @@ def test_cancel_connection_test_and_close_stale_views(workstation, monkeypatch):
 
 
 def test_scope_edit_ignores_old_inventory(tmp_path, monkeypatch):
+    # Check scope edit ignores old inventory.
     from rtd_vw import desktop, store
 
     monkeypatch.setattr(store, "ROOT", tmp_path)
@@ -1021,6 +1099,7 @@ def test_scope_edit_ignores_old_inventory(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("offline", [True, False])
 def test_server_name_is_independent_of_connection(workstation, monkeypatch, offline):
+    # Check server name is independent of connection.
     from rtd_vw import desktop, store
 
     w = workstation
@@ -1038,10 +1117,12 @@ def test_server_name_is_independent_of_connection(workstation, monkeypatch, offl
     )
     d = desktop.ConnectionEditor(w, "lab")
     assert d.server_name.get_text() == "lab"
+
     for invalid in ("   ", "Local Computer"):
         d.server_name.set_text(invalid)
         d.response(d.OFFLINE)
         assert d.get_visible() and d.status.get_visible()
+
     d.server_name.set_text("isis")
     assert d.save_button.get_label() == "Save Name"
     d.save_button.clicked()
@@ -1061,6 +1142,7 @@ def test_server_name_is_independent_of_connection(workstation, monkeypatch, offl
 
 
 def test_repeated_disconnect_releases_viewers_and_controls(workstation, monkeypatch):
+    # Check repeated disconnect releases viewers and controls.
     import gc
     import weakref
     from rtd_vw import console
@@ -1075,6 +1157,7 @@ def test_repeated_disconnect_releases_viewers_and_controls(workstation, monkeypa
     )
     original = w.info["local"]
     retained = []
+
     for _ in range(100):
         w.info["local"] = original
         w.open_vm("local", "local-id", True)
@@ -1087,6 +1170,7 @@ def test_repeated_disconnect_releases_viewers_and_controls(workstation, monkeypa
         w.connection(False)
         assert len(bar.get_children()) == 5
         w.connection(True)
+
     # Let queued native teardown complete before checking weak references.
     loop = console.GLib.MainLoop()
     console.GLib.idle_add(loop.quit, priority=console.GLib.PRIORITY_LOW + 1)
@@ -1096,6 +1180,7 @@ def test_repeated_disconnect_releases_viewers_and_controls(workstation, monkeypa
 
 
 def test_disconnecting_closes_only_selected_host_terminals(workstation, monkeypatch):
+    # Check disconnecting closes only selected host terminals.
     from rtd_vw import desktop
 
     w = workstation
@@ -1103,12 +1188,14 @@ def test_disconnecting_closes_only_selected_host_terminals(workstation, monkeypa
     page = w.tabs["local", "local-id"]
     page.serial.add(desktop.Gtk.Label(label="serial"))
     terminals = []
+
     for name in ("local", "lab"):
         term = desktop.Gtk.Box()
         term.ssh_host = name
         term.ssh_title = name
         w.add_workspace(term)
         terminals.append(term)
+
     w.host = "local"
     monkeypatch.setattr(desktop, "confirm", lambda *_: False)
     w.connection(False)
@@ -1121,6 +1208,7 @@ def test_disconnecting_closes_only_selected_host_terminals(workstation, monkeypa
 
 
 def test_activity_preserves_unchanged_rows_and_selection(workstation):
+    # Check activity preserves unchanged rows and selection.
     w = workstation
     w.tasks = [
         dict(
@@ -1137,8 +1225,10 @@ def test_activity_preserves_unchanged_rows_and_selection(workstation):
     w.render_activity()
     model = w.log.get_model()
     writes = []
+
     for signal in ("row-deleted", "row-inserted", "row-changed"):
         model.connect(signal, lambda *_: writes.append(1))
+
     w.log.get_selection().select_path(1)
     w.render_activity()
     assert not writes
@@ -1151,6 +1241,7 @@ def test_activity_preserves_unchanged_rows_and_selection(workstation):
 
 
 def test_workspace_discards_late_results_after_disconnect(workstation, monkeypatch):
+    # Check workspace discards late results after disconnect.
     from rtd_vw import console
     from rtd_vw.workspace import VMWorkspace
 
@@ -1177,6 +1268,7 @@ def test_workspace_discards_late_results_after_disconnect(workstation, monkeypat
 
 
 def test_workspace_disposes_detached_display(workstation, monkeypatch):
+    # Check workspace disposes detached display.
     from rtd_vw import console
 
     w = workstation
@@ -1202,6 +1294,7 @@ def test_workspace_disposes_detached_display(workstation, monkeypatch):
 
 
 def test_classic_preview_cancel_save_and_restore(workstation, monkeypatch):
+    # Check classic preview cancel save and restore.
     from rtd_vw import defaults, store
     from rtd_vw.widgets import Gtk
 
@@ -1216,6 +1309,7 @@ def test_classic_preview_cancel_save_and_restore(workstation, monkeypatch):
     answer = 0
 
     def choose_classic(dialog):
+        # Select the classic desktop style.
         tabs = dialog.get_content_area().get_children()[0]
         area = tabs.get_nth_page(-1).get_child().get_child()
         selector = area.get_children()[0].get_children()[-1]
@@ -1258,6 +1352,7 @@ def test_classic_preview_cancel_save_and_restore(workstation, monkeypatch):
 
 
 def test_saved_classic_applies_to_new_workspaces(workstation):
+    # Check saved classic applies to new workspaces.
     from rtd_vw import defaults, desktop, store
     from rtd_vw.widgets import Gtk
 
@@ -1279,6 +1374,7 @@ def test_saved_classic_applies_to_new_workspaces(workstation):
 
 
 def test_small_screen_window_size_uses_parent_monitor():
+    # Check small screen window size uses parent monitor.
     from unittest.mock import Mock
     from rtd_vw.widgets import fit_window
 
@@ -1293,6 +1389,7 @@ def test_small_screen_window_size_uses_parent_monitor():
 
 
 def test_cpu_editor_updates_draft_only(workstation):
+    # Keep processor changes in the draft until submission.
     from rtd_vw.hardware import Hardware, ProcessorEditor
     from rtd_vw import processors
 
@@ -1320,13 +1417,16 @@ def test_cpu_editor_updates_draft_only(workstation):
 
 
 def test_wizard_cpu_model_changes_with_host(workstation):
+    # Check wizard CPU model changes with host.
     from rtd_vw import wizard, processors
 
     w = workstation
+
     for host, model in [("local", "Haswell-v4"), ("lab", "EPYC-Rome")]:
         w.info[host]["processor"] = dict(
             modes=list(processors.MODES), models=[model], max_vcpus=8
         )
+
     dialog = wizard.Wizard(w, "local")
     try:
         dialog.go(1)
@@ -1352,6 +1452,7 @@ def test_wizard_cpu_model_changes_with_host(workstation):
 
 
 def test_windows_template_compatibility_before_submission(workstation, monkeypatch):
+    # Check Windows template compatibility before submission.
     from rtd_vw import wizard
 
     w = workstation
@@ -1382,6 +1483,7 @@ def test_windows_template_compatibility_before_submission(workstation, monkeypat
 
 
 def test_windows_template_clone_compatibility_warning(workstation, monkeypatch):
+    # Check Windows template clone compatibility warning.
     from rtd_vw import desktop
 
     w = workstation
@@ -1412,6 +1514,7 @@ def test_windows_template_clone_compatibility_warning(workstation, monkeypatch):
     )
 
     def review(uri, name, uid, size, host):
+        # Capture the review request.
         assert uri == w.hosts["lab"] and uid == "lab-id" and name == vm["name"]
         return desktop.processors.clone_check(host, vm["processor"], size)
 
@@ -1422,6 +1525,7 @@ def test_windows_template_clone_compatibility_warning(workstation, monkeypatch):
 
 
 def test_guest_ssh_dialog_preserves_manual_edits(workstation, monkeypatch):
+    # Check guest SSH dialog preserves manual edits.
     from rtd_vw import ssh_terminal
 
     w = workstation
@@ -1443,6 +1547,7 @@ def test_guest_ssh_dialog_preserves_manual_edits(workstation, monkeypatch):
 
 
 def test_guest_ssh_opens_without_display_and_remembers_route(workstation, monkeypatch):
+    # Check guest SSH opens without display and remembers route.
     from rtd_vw import console, desktop, ssh_terminal, store
 
     w = workstation
@@ -1463,6 +1568,7 @@ def test_guest_ssh_opens_without_display_and_remembers_route(workstation, monkey
     calls = []
 
     def login(d):
+        # Simulate guest login.
         assert d.address.get_text() == "192.0.2.4"
         d.primary.set_active(True)
         d.user.set_text("guest")
@@ -1473,6 +1579,7 @@ def test_guest_ssh_opens_without_display_and_remembers_route(workstation, monkey
     spawn = console.terminal
 
     def terminal(*, argv, started):
+        # Record the requested terminal session.
         calls.append(argv)
         return spawn(argv=["/bin/true"], started=started)
 
@@ -1510,6 +1617,7 @@ def test_guest_ssh_opens_without_display_and_remembers_route(workstation, monkey
 def test_ssh_returns_to_same_terminal_across_console_and_hosts(
     workstation, monkeypatch
 ):
+    # Check SSH returns to same terminal across console and hosts.
     from rtd_vw import console, desktop, ssh_terminal
 
     w = workstation
@@ -1519,6 +1627,7 @@ def test_ssh_returns_to_same_terminal_across_console_and_hosts(
     calls = []
 
     def launch(*, argv, started):
+        # Capture the launch without starting an external program.
         calls.append(argv)
         return console.Vte.Terminal()
 
@@ -1526,6 +1635,7 @@ def test_ssh_returns_to_same_terminal_across_console_and_hosts(
     monkeypatch.setattr(w, "async_call", lambda *_: None)
 
     def choose(dialog):
+        # Choose the fixture entry.
         dialog.destroy()
         return dict(host="192.0.2.1", user="alex", port="", jump=False, primary=True)
 
@@ -1535,6 +1645,7 @@ def test_ssh_returns_to_same_terminal_across_console_and_hosts(
     terminal = session.term
 
     def select(name):
+        # Set the selected row.
         buttons = {b.get_child().get_text(): b for b in page.switch.get_children()}
         assert list(buttons) == ["Overview", "Console", "SSH", "Snapshots"]
         buttons[name].clicked()
@@ -1574,6 +1685,7 @@ def test_ssh_returns_to_same_terminal_across_console_and_hosts(
 
 
 def test_ssh_login_rechecks_vm_and_host(workstation, monkeypatch):
+    # Validate both endpoints immediately before launching OpenSSH.
     from rtd_vw import console, ssh_terminal
 
     w = workstation
@@ -1585,6 +1697,7 @@ def test_ssh_login_rechecks_vm_and_host(workstation, monkeypatch):
     )
 
     def changed(d):
+        # Record the control change.
         w.vm(*pair)["state"] = "Stopped"
         d.address.set_text("server")
         return ssh_terminal.Gtk.ResponseType.OK
@@ -1595,18 +1708,21 @@ def test_ssh_login_rechecks_vm_and_host(workstation, monkeypatch):
 
 
 def test_host_ssh_shortcut_targets_the_server(workstation, monkeypatch):
+    # Check host SSH shortcut targets the server.
     from rtd_vw import console, transport
     from rtd_vw.widgets import Gtk, GLib
 
     w = workstation
 
     def buttons(widget):
+        # Collect available action buttons.
         if isinstance(widget, Gtk.Button) and widget.get_label() in (
             "SSH Terminal",
             "Return to SSH",
         ):
             yield widget
         elif isinstance(widget, Gtk.Container):
+
             for child in widget.get_children():
                 yield from buttons(child)
 
@@ -1617,6 +1733,7 @@ def test_host_ssh_shortcut_targets_the_server(workstation, monkeypatch):
     spawn = console.terminal
 
     def launch(*, argv, started):
+        # Record the requested launch.
         calls.append(argv)
         return spawn(argv=["/bin/sh", "-c", "exit 17"], started=started)
 
@@ -1637,6 +1754,7 @@ def test_host_ssh_shortcut_targets_the_server(workstation, monkeypatch):
     loop = GLib.MainLoop()
 
     def ready(*_):
+        # Simulate a ready session.
         if page.retry.get_sensitive():
             loop.quit()
 
@@ -1654,6 +1772,7 @@ def test_host_ssh_shortcut_targets_the_server(workstation, monkeypatch):
 
 
 def test_rdp_checks_before_launch_and_rejects_stale_results(workstation, monkeypatch):
+    # Check RDP checks before launch and rejects stale results.
     from rtd_vw import rdp, store
 
     monkeypatch.setattr(rdp, "client_ready", lambda: True)
@@ -1698,6 +1817,7 @@ def test_rdp_checks_before_launch_and_rejects_stale_results(workstation, monkeyp
 
 
 def test_rdp_dialog_dispatch_no_graphical_console(workstation, monkeypatch):
+    # Check RDP dialog dispatch no graphical console.
     from unittest.mock import Mock
     from rtd_vw import rdp, store, console
 
@@ -1719,6 +1839,7 @@ def test_rdp_dialog_dispatch_no_graphical_console(workstation, monkeypatch):
     monkeypatch.setattr(w, "async_call", lambda work, done, fail: done(work()))
 
     def choose(dialog):
+        # Select the requested fixture.
         assert dialog.accept.get_sensitive() and not dialog.jump.get_visible()
         return rdp.Gtk.ResponseType.OK
 
@@ -1735,6 +1856,7 @@ def test_rdp_dialog_dispatch_no_graphical_console(workstation, monkeypatch):
 
 
 def test_rdp_cancel_drops_late_lookup(workstation, monkeypatch):
+    # Ignore address discovery that completes after closing the RDP dialog.
     from rtd_vw import rdp
 
     w = workstation
@@ -1749,6 +1871,7 @@ def test_rdp_cancel_drops_late_lookup(workstation, monkeypatch):
 
 
 def test_rdp_missing_client_offers_install_and_rechecks(workstation, monkeypatch):
+    # Check RDP missing client offers install and rechecks.
     from rtd_vw import rdp
 
     w = workstation
@@ -1756,6 +1879,7 @@ def test_rdp_missing_client_offers_install_and_rechecks(workstation, monkeypatch
     ready = False
 
     def install(parent):
+        # Capture the requested installation.
         nonlocal ready
         ready = True
         return True
@@ -1778,6 +1902,7 @@ def test_rdp_missing_client_offers_install_and_rechecks(workstation, monkeypatch
 
 
 def test_rdp_package_prompt_requires_consent(workstation, monkeypatch):
+    # Check RDP package prompt requires consent.
     from rtd_vw import rdp
 
     calls = []
@@ -1793,10 +1918,12 @@ def test_rdp_package_prompt_requires_consent(workstation, monkeypatch):
     monkeypatch.setattr(rdp, "client_ready", lambda: True)
 
     def terminal(*, argv, started):
+        # Simulate an embedded terminal.
         calls.append(argv)
         term = rdp.console.Vte.Terminal()
 
         def finish():
+            # Complete the outstanding operation.
             term.emit("child-exited", 0)
             term.get_toplevel().response(rdp.Gtk.ResponseType.CLOSE)
 
@@ -1819,6 +1946,7 @@ def test_rdp_package_prompt_requires_consent(workstation, monkeypatch):
 
 
 def test_guest_address_polling_and_refresh(workstation, monkeypatch):
+    # Check guest address polling and refresh.
     from rtd_vw import guest_address, ssh_terminal
 
     w = workstation
@@ -1826,6 +1954,7 @@ def test_guest_address_polling_and_refresh(workstation, monkeypatch):
     timers = {}
 
     def later(seconds, cb):
+        # Defer a callback for the test.
         assert seconds == 4
         timers[99] = cb
         return 99
@@ -1860,6 +1989,7 @@ def test_guest_address_polling_and_refresh(workstation, monkeypatch):
 def test_rdp_new_address_rechecks_port_and_preserves_manual_input(
     workstation, monkeypatch
 ):
+    # Check RDP new address rechecks port and preserves manual input.
     from rtd_vw import rdp
 
     w = workstation
@@ -1887,6 +2017,7 @@ def test_rdp_new_address_rechecks_port_and_preserves_manual_input(
 def test_sidebar_only_shows_reachable_guest_services(
     workstation, monkeypatch, available
 ):
+    # Check sidebar only shows reachable guest services.
     from rtd_vw import desktop, store, ssh_terminal
 
     w = workstation
@@ -1895,6 +2026,7 @@ def test_sidebar_only_shows_reachable_guest_services(
     checks = []
 
     def probe(uri, name, uid, ssh, rdp, cancelled):
+        # Return the simulated probe result.
         checks.append((name, uid))
         return available.copy()
 
@@ -1908,6 +2040,7 @@ def test_sidebar_only_shows_reachable_guest_services(
     page.cancel_service_check()
     page._check_selected()
     page.show_all()
+
     for service, shortcut in (("ssh", page.ssh_shortcut), ("rdp", page.rdp_shortcut)):
         assert (
             page.controls[service].get_visible()
@@ -1917,6 +2050,7 @@ def test_sidebar_only_shows_reachable_guest_services(
         assert w.buttons[
             service
         ].get_sensitive()  # manual configuration remains available
+
     assert page.remote_actions.get_visible() == bool(available)
     assert w.primary.get_label() == (
         "Open SSH" if "ssh" in available else "Open Console"
@@ -1932,6 +2066,7 @@ def test_sidebar_only_shows_reachable_guest_services(
 
 
 def test_late_service_result_does_not_follow_selection(workstation, monkeypatch):
+    # Check late service result does not follow selection.
     w = workstation
     w.open_vm("local", "local-id")
     first = w.tabs[w.selected]
@@ -1958,12 +2093,14 @@ def test_late_service_result_does_not_follow_selection(workstation, monkeypatch)
 
 
 def test_terminal_font_auto_checks_glyphs_and_preserves_size():
+    # Check terminal font auto checks glyphs and preserves size.
     from unittest.mock import Mock
     from rtd_vw import terminal_fonts as fonts
 
     context = Mock()
 
     def family(name, mono=True):
+        # Supply the test distribution family.
         f = Mock()
         f.get_name.return_value = name
         f.is_monospace.return_value = mono
@@ -1977,6 +2114,7 @@ def test_terminal_font_auto_checks_glyphs_and_preserves_size():
     ]
 
     def load(desc):
+        # Read the fixture data.
         f = Mock()
         f.has_char.side_effect = lambda char: (
             char != "\ue0b0" or desc.get_family() == "Hack Nerd Font"
@@ -1997,6 +2135,7 @@ def test_terminal_font_auto_checks_glyphs_and_preserves_size():
 
 
 def test_terminal_font_preferences_apply_without_reconnecting(workstation, monkeypatch):
+    # Check terminal font preferences apply without reconnecting.
     from rtd_vw import console, store, terminal_fonts as fonts
     from rtd_vw.widgets import Gtk
 
@@ -2006,6 +2145,7 @@ def test_terminal_font_preferences_apply_without_reconnecting(workstation, monke
     answer = 0
 
     def select(dialog):
+        # Set the selection for the test.
         tabs = dialog.get_content_area().get_children()[0]
         area = tabs.get_nth_page(-1).get_child().get_child()
         selector = next(
@@ -2036,6 +2176,7 @@ def test_terminal_font_preferences_apply_without_reconnecting(workstation, monke
 
 
 def test_macos_launcher_only_on_system_connection(workstation, monkeypatch):
+    # Check macOS launcher only on system connection.
     from rtd_vw import navigation
     from unittest.mock import Mock
 
@@ -2049,11 +2190,13 @@ def test_macos_launcher_only_on_system_connection(workstation, monkeypatch):
     start = Mock(return_value=process)
     monkeypatch.setattr(navigation.Gio.Subprocess, "new", start)
     w.hosts["session"] = "qemu:///session"
+
     for host in ("lab", "session"):
         w.host = host
         w.enable()
         assert not w.macos_entry.get_sensitive()
         w.create_macos()
+
     start.assert_not_called()
     w.host = "local"
     w.enable()
@@ -2067,6 +2210,7 @@ def test_macos_launcher_only_on_system_connection(workstation, monkeypatch):
 
 
 def test_unattend_editor_formats_and_private_draft(workstation, monkeypatch, tmp_path):
+    # Check unattend editor formats and private draft.
     import json
     from xml.etree import ElementTree
     from rtd_vw import unattend, providers, store, widgets
@@ -2082,6 +2226,16 @@ def test_unattend_editor_formats_and_private_draft(workstation, monkeypatch, tmp
     before = store.get("installation", {})
     d = unattend.Editor(workstation)
     try:
+        for key, value in (("locale", "sv_SE.UTF-8"), ("keyboard", "se"), ("timezone", "Europe/Stockholm")):
+            field = d.fields[key]
+            assert isinstance(field, widgets.Gtk.ComboBoxText) and not field.get_has_entry()
+            assert field.set_active_id(value)
+            assert d.value(key) == value
+        d.set_value("locale", "imported.UTF-8")
+        assert d.value("locale") == "imported.UTF-8"
+        d.set_value("locale", "en_US.UTF-8")
+        d.full.set_active(True)  # Standard Linux answers now include the RTD hook too.
+
         for system, version, filename in [
             ("ubuntu", "26.04", "user-data"),
             ("debian", "13", "preseed.cfg"),
@@ -2112,6 +2266,8 @@ def test_unattend_editor_formats_and_private_draft(workstation, monkeypatch, tmp
                 ElementTree.fromstring(text)
             if filename.endswith(".json"):
                 json.loads(text)
+
+        d.full.set_active(False)
         d.set_value("distribution", "opensuse")
         d.set_value("preset", "opensuse-gnome")
         d.set_value("version", "tumbleweed")
@@ -2151,6 +2307,7 @@ def test_unattend_editor_formats_and_private_draft(workstation, monkeypatch, tmp
 
 
 def test_unattend_defaults_and_per_machine_changes(workstation, monkeypatch, tmp_path):
+    # Check unattend defaults and per machine changes.
     from rtd_vw import defaults, store, wizard, unattend, widgets
 
     secret = {}
@@ -2230,6 +2387,7 @@ def test_unattend_defaults_and_per_machine_changes(workstation, monkeypatch, tmp
 
 
 def test_unattend_open_new_machine_without_changing_defaults(workstation, monkeypatch):
+    # Check unattend open new machine without changing defaults.
     from rtd_vw import store, unattend, wizard, widgets
 
     original = store.get("installation", {})
@@ -2248,6 +2406,7 @@ def test_unattend_open_new_machine_without_changing_defaults(workstation, monkey
     actual = {}
 
     def capture(vm):
+        # Record the supplied operation.
         try:
             actual.update(vm.model().model_dump(), commands=vm.setup_commands())
         finally:
@@ -2275,6 +2434,7 @@ def test_running_vm_iso_menu(workstation, monkeypatch, tmp_path):
     iso.write_bytes(b"test")
 
     def target_call(uri, op, *args):
+        # Simulate a remote worker call.
         calls.append((uri, op, *args))
         if op == "live_media":
             return dict(
@@ -2322,6 +2482,7 @@ def test_running_vm_iso_menu(workstation, monkeypatch, tmp_path):
 
 
 def test_remote_live_disc_upload_and_eject(workstation, monkeypatch):
+    # Check remote live disc upload and eject.
     from rtd_vw import media, services, transport
 
     w = workstation
@@ -2333,11 +2494,13 @@ def test_remote_live_disc_upload_and_eject(workstation, monkeypatch):
     changes = []
 
     def upload(host, path):
+        # Capture a transfer without contacting a host.
         assert host == uri and path == "/client/setup.iso"
         images.append(dict(path=image, size=8192, distribution=None))
         return image
 
     def target_call(host, op, guest, *args):
+        # Record the target request and return fixture data.
         assert host == uri and guest["uuid"] == "lab-id"
         if op == "live_media":
             return dict(

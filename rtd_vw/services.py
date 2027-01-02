@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  services.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Share inventory and checked machine operations between the desktop and CLI.
+#:: Value:        Keep UI and command-line operations subject to the same checks.
+#:: Usage:        Use through the installed rtd-vw command as a regular user.
+#:: Examples:     rtd-vw host list
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Share inventory and checked machine operations between the desktop and CLI."""
 
 import ipaddress
@@ -62,6 +74,7 @@ def sample(conn, resources, definitions):
     rows = []
     current = {}
     stamp = time.monotonic_ns()
+
     for d, values in domains:
         try:
             uid, name = d.UUIDString(), d.name()
@@ -92,12 +105,14 @@ def sample(conn, resources, definitions):
         except libvirt.libvirtError as exc:
             if exc.get_error_code() != libvirt.VIR_ERR_NO_DOMAIN:
                 raise
+
     definitions.clear()
     definitions.update(current)
     return dict(resources, vms=rows)
 
 
 def topology(conn):
+    """Resolve processor topology for the requested allocation."""
     info = conn.getInfo()
     capabilities = conn.getCapabilities()
     data = dict(
@@ -110,6 +125,7 @@ def topology(conn):
         networks=[],
         pools=[],
     )
+
     for net in conn.listAllNetworks():
         try:
             xml = ET.fromstring(net.XMLDesc(0))
@@ -131,6 +147,7 @@ def topology(conn):
         except libvirt.libvirtError as exc:
             if exc.get_error_code() != libvirt.VIR_ERR_NO_NETWORK:
                 raise
+
     for pool in conn.listAllStoragePools():
         try:
             state, size, used, free = pool.info()
@@ -153,10 +170,12 @@ def topology(conn):
         except libvirt.libvirtError as exc:
             if exc.get_error_code() != libvirt.VIR_ERR_NO_STORAGE_POOL:
                 raise
+
     return data
 
 
 def track(host, label, fn):
+    """Register a background operation in task history."""
     i = store.start(host, label)
     try:
         result = fn()
@@ -181,6 +200,7 @@ def submit(
     virtio_iso=None,
     windows_key="",
 ):
+    """Submit a validated host operation."""
     uri = store.hosts()[p.host]
     if rerun:
         jobs = providers.script_jobs(p, store.SCRIPTS, trust)
@@ -263,6 +283,7 @@ def submit(
 
 
 def launch_task(host, uri, label, data, vm_uuid=None):
+    """Start the worker and return its task identifier."""
     i = store.start(
         host,
         label,
@@ -328,6 +349,7 @@ ALLOWED_STATES = {
 
 
 def permitted(vm, op):
+    """Check whether the guest operation is allowed."""
     return bool(
         vm
         and not (
@@ -343,6 +365,7 @@ def permitted(vm, op):
 
 
 def domain(c, name, uuid=None, op=None):
+    """Look up the requested guest on the selected connection."""
     d = c.lookupByName(name) if uuid is None else c.lookupByUUIDString(uuid)
     if uuid is not None and (d.name() != name or d.UUIDString() != uuid):
         raise ValueError("Machine identity has changed. Refresh and select it again.")
@@ -396,6 +419,7 @@ def fit_gnome(uri, uuid, size, cancelled):
 def _usable_addresses(values):
     """Deduplicate unicast suggestions, preferring IPv4 for dual-stack guests."""
     addresses = set()
+
     for value in values:
         try:
             ip = ipaddress.ip_address(value)
@@ -410,6 +434,7 @@ def _usable_addresses(values):
             or "%" in str(ip)
         ):
             addresses.add(ip)
+
     return [str(ip) for ip in sorted(addresses, key=lambda a: (a.version, int(a)))]
 
 
@@ -422,6 +447,7 @@ def _workstation_arp(macs):
     except OSError:
         return []
     matches = []
+
     for line in lines:
         fields = line.split()
         if len(fields) != 6 or fields[3].lower() not in macs:
@@ -431,6 +457,7 @@ def _workstation_arp(macs):
                 matches.append(fields[0])
         except ValueError:
             continue
+
     return _usable_addresses(matches)
 
 
@@ -450,6 +477,7 @@ def guest_addresses(uri, name, uid, op="ssh"):
             sources.append(libvirt.VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_AGENT)
         if nics:
             sources.append(libvirt.VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_ARP)
+
         for source in sources:
             try:
                 interfaces = guest.interfaceAddresses(source, 0)
@@ -469,6 +497,7 @@ def guest_addresses(uri, name, uid, op="ssh"):
             )
             if addresses:
                 return addresses
+
     # A bridge forwards Ethernet frames without necessarily populating the
     # hypervisor's IPv4 neighbor table. The desktop may share that LAN.
     return _workstation_arp(
@@ -483,6 +512,7 @@ def guest_services(uri, name, uid, ssh, rdp, cancelled=None):
     addresses = guest_addresses(uri, name, uid)
     remote = bool(transport.address(uri))
     routes = {}
+
     for service, saved, default, via in (
         ("ssh", ssh, 22, "jump"),
         ("rdp", rdp, 3389, "tunnel"),
@@ -499,6 +529,7 @@ def guest_services(uri, name, uid, ssh, rdp, cancelled=None):
         routes.setdefault(route, {})[service] = (endpoint.hostname, endpoint.port)
 
     available = set()
+
     for route, targets in routes.items():
         if cancelled is not None and cancelled.is_set():
             break
@@ -507,14 +538,17 @@ def guest_services(uri, name, uid, ssh, rdp, cancelled=None):
         except (OSError, ValueError, subprocess.SubprocessError):
             # One failed route must not hide a reachable service on the other.
             continue
+
     return available
 
 
 def details(uri, name, uuid=None):
+    """Read the guest definition and state."""
     with closing(transport.connect(uri)) as c:
         d = domain(c, name, uuid)
         xml = d.XMLDesc(2 if d.isPersistent() else 0)
         snaps = []
+
         for s in d.listAllSnapshots():
             root = ET.fromstring(s.getXMLDesc())
             snaps.append(
@@ -529,22 +563,26 @@ def details(uri, name, uuid=None):
                     else "unknown",
                 )
             )
+
         return xml, snaps
 
 
 def valid(name):
+    """Reject stale or incompatible guest selections."""
     if not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", name):
         raise ValueError("Invalid name")
     return name
 
 
 def clone_name(name):
+    """Suggest a destination name for a clone."""
     if name.lower().startswith("template"):
         raise ValueError("Choose a VM name that does not start with Template.")
     return valid(name)
 
 
 def copy_local_definition(uri, dom):
+    """Copy the local guest definition for review."""
     if not transport.address(uri):
         try:
             target.save_definition(dom, store.profiles())
@@ -555,6 +593,7 @@ def copy_local_definition(uri, dom):
 
 
 def clone_review(uri, name, uid, size, host):
+    """Prepare the clone plan before modifying storage."""
     with closing(transport.connect(uri)) as conn:
         dom = domain(conn, name, uid, "clone")
         root = ET.fromstring(dom.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE))
@@ -563,9 +602,11 @@ def clone_review(uri, name, uid, size, host):
 
 
 def action(host, name, op, value=None, *, uuid=None, warning=None):
+    """Dispatch a checked guest operation."""
     uri = store.hosts()[host]
 
     def perform():
+        """Execute the requested operation on the open domain."""
         with closing(transport.connect(uri)) as c:
             d = domain(c, name, uuid, op)
             if op in (
@@ -682,7 +723,9 @@ def action(host, name, op, value=None, *, uuid=None, warning=None):
 
 
 def resource(host, kind, name, op, value=None):
+    """Route a storage or network request."""
     def perform():
+        """Execute the operation on the selected host resource."""
         with closing(transport.connect(store.hosts()[host])) as c:
             network = kind == "Networks"
             if op == "define":

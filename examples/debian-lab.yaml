@@ -1,3 +1,14 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  debian-lab.yaml // Linux
+#:: Author(s):    RTD team
+#:: Version:      Repository revision
+#::
+#:: Purpose:      Derive a Debian 13 lab guest from ubuntu-dev.yaml without its baseline snapshot.
+#:: Value:        Keep machine settings separate from reusable installer defaults.
+#:: Usage:        Copy and review host, storage and credential references before deployment.
+#:: Examples:     rtd-vw --help
+#:: Dependencies: Workstation profile schema v1 and PyYAML; deployment needs libvirt.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 schema_version: 1
 extends: ubuntu-dev.yaml
 name: debian-lab

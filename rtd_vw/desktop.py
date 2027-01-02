@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  desktop.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Coordinate GTK workspaces and async host work to keep the console responsive.
+#:: Value:        Keep host probes independent of the visible workspace.
+#:: Usage:        Use through the Workstation launcher as the desktop user.
+#:: Examples:     rtd-workstation
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Coordinate GTK workspaces and async host work to keep the console responsive.
 
 Run rtd-workstation as the desktop user. The GTK 3 frontend uses the bundled
@@ -67,13 +79,17 @@ TITLE = "RTD Virtualization Workstation"
 
 
 def clear(w):
+    """Remove the current child widgets."""
+
     for child in w.get_children():
         child.destroy()
 
 
 def table(columns):
+    """Build a table with the requested columns."""
     model = Gtk.ListStore(*([str] * len(columns)))
     tree = Gtk.TreeView(model=model)
+
     for i, name in enumerate(columns):
         cell = Gtk.CellRendererText(ypad=6, ellipsize=3)
         column = Gtk.TreeViewColumn(name, cell, text=i)
@@ -81,6 +97,7 @@ def table(columns):
         column.set_min_width([50, 155, 100, 107, 80, 170][i])
         column.set_expand(i == len(columns) - 1)
         tree.append_column(column)
+
     return tree
 
 
@@ -90,6 +107,7 @@ class ConnectionEditor(Gtk.Dialog):
     OFFLINE, CONNECT = 1, 2
 
     def __init__(self, owner, host):
+        """Populate a host connection editor from saved settings."""
         super().__init__(
             title="Edit Connection · " + owner.host_label(host),
             transient_for=owner,
@@ -147,8 +165,10 @@ class ConnectionEditor(Gtk.Dialog):
         )
         self.endpoint_fields = [self.address, self.user, self.port] if remote else []
         self.initial_endpoint = self.endpoint()
+
         for field in [self.server_name, self.scope, *self.endpoint_fields]:
             field.connect("changed", self.update_save)
+
         self.status = detail("")
         self.status.set_selectable(True)
         pack(self.body, self.status)
@@ -157,42 +177,52 @@ class ConnectionEditor(Gtk.Dialog):
         self.status.hide()
 
     def endpoint(self):
+        """Read the proposed connection endpoint."""
         return self.scope.get_active_id(), [
             field.get_text() for field in self.endpoint_fields
         ]
 
     def name_only(self):
+        """Check whether only the display label changed."""
         return (
             self.endpoint() == self.initial_endpoint
             and self.server_name.get_text().strip() != self.owner.host_label(self.host)
         )
 
     def update_save(self, *_):
+        """Enable saving only for a valid edit."""
         rename = self.name_only()
         self.save_button.set_label("Save Name" if rename else "Save Offline")
         default = self.OFFLINE if rename else self.CONNECT
+
         for action in (self.OFFLINE, self.CONNECT):
             style = self.get_widget_for_response(action).get_style_context()
             if action == default:
                 style.add_class("suggested-action")
             else:
                 style.remove_class("suggested-action")
+
         self.set_default_response(default)
 
     def field(self, title, text):
+        """Build a labeled connection field."""
         field = Gtk.Entry(text=text, width_chars=27, activates_default=True)
         field.get_accessible().set_name(title)
         pack(self.body, spread(label(title), field))
         return field
 
     def feedback(self, text, busy=False):
+        """Display connection feedback and busy state."""
         self.body.set_sensitive(not busy)
+
         for action in (self.OFFLINE, self.CONNECT):
             self.set_response_sensitive(action, not busy)
+
         self.status.set_text(text)
         self.status.show()
 
     def respond(self, _, response):
+        """Validate the edit before committing changes."""
         if response not in (self.OFFLINE, self.CONNECT):
             self.destroy()
             return
@@ -228,6 +258,7 @@ class ConnectionEditor(Gtk.Dialog):
             return
 
         def save(data):
+            """Persist the successfully probed connection."""
             if not self.get_visible():
                 return
             try:
@@ -241,6 +272,7 @@ class ConnectionEditor(Gtk.Dialog):
                 self.feedback(str(exc))
 
         def failed(reason):
+            """Show the failed probe without discarding the edit."""
             if self.get_visible():
                 self.feedback("Test failed. Saved connection unchanged.\n" + reason)
 
@@ -255,6 +287,7 @@ class InstallProgress(Gtk.Dialog):
     """Follow a deployment using the window's existing task and inventory polls."""
 
     def __init__(self, parent, task, follow=False):
+        """Initialize progress tracking for a deployment task."""
         super().__init__(
             title=task["label"],
             transient_for=parent,
@@ -288,6 +321,7 @@ class InstallProgress(Gtk.Dialog):
         self.show_all()
 
     def guest(self):
+        """Locate the guest associated with this installation."""
         host = self.task["host"]
         if self.owner.hosts.get(host) != self.task["uri"] or host in self.owner.offline:
             return None
@@ -301,6 +335,7 @@ class InstallProgress(Gtk.Dialog):
             return next((v for v in data["vms"] if v["name"] == name), None)
 
     def update(self, task=None):
+        """Refresh the visible task state and progress."""
         if task:
             self.task = task
         text = self.task["detail"]
@@ -342,6 +377,7 @@ class InstallProgress(Gtk.Dialog):
             self.response(Gtk.ResponseType.ACCEPT)
 
     def respond(self, _, response):
+        """Handle the selected installation dialog action."""
         if response == Gtk.ResponseType.ACCEPT:
             vm = self.guest()
             if not services.permitted(vm, "console"):
@@ -354,6 +390,7 @@ class InstallProgress(Gtk.Dialog):
 
 class Window(Navigation, Gtk.Window):
     def __init__(self):
+        """Create host navigation, workspace views and background state."""
         GLib.set_prgname("rtd-vw")
         super().__init__(title=TITLE)
         self.get_style_context().add_class("rtd")
@@ -478,6 +515,7 @@ class Window(Navigation, Gtk.Window):
         GLib.timeout_add_seconds(3, self.poll)
 
     def save(self, *_):
+        """Persist the current window preferences."""
         store.put_many(
             dict(
                 [
@@ -503,7 +541,9 @@ class Window(Navigation, Gtk.Window):
         return False
 
     def async_call(self, fn, done=None, fail=None):
+        """Schedule a blocking operation away from the GTK thread."""
         def work():
+            """Run the operation and post its result back to GTK."""
             try:
                 result = fn()
             except Exception as exc:
@@ -516,6 +556,7 @@ class Window(Navigation, Gtk.Window):
             GLib.idle_add(fail or self.error, "Work queue full. Please retry shortly.")
 
     def deliver(self, done, result):
+        """Deliver a completed operation to its callback."""
         if not self.get_visible():
             return False
         try:
@@ -526,18 +567,21 @@ class Window(Navigation, Gtk.Window):
         return False
 
     def notice_details(self):
+        """Build the details view for a notification."""
         if self.notice_task:
             self.logs(self.notice_task)
         else:
             document(self, "Details", self.notice_text)
 
     def notify(self, text, details=None, task=None):
+        """Display a workstation notification."""
         self.notice_text = details or text
         self.notice_task = task
         self.status.set_text(text)
         self.notice.show_all()
 
     def error(self, exc):
+        """Present the diagnostic for a failed action."""
         reason = str(exc)
         text = reason.splitlines()[0] if reason else "Operation failed. See Details."
         if "libvirt" in reason.lower() or "connect" in reason.lower():
@@ -546,6 +590,7 @@ class Window(Navigation, Gtk.Window):
         return False
 
     def acknowledge(self):
+        """Dismiss the active notification."""
         store.put(
             "acknowledged",
             [t["id"] for t in self.tasks if t["state"] in ("failed", "unconfirmed")],
@@ -553,18 +598,21 @@ class Window(Navigation, Gtk.Window):
         self.poll()
 
     def safe(self, fn):
+        """Guard a UI callback against operation failures."""
         try:
             fn()
         except Exception as exc:
             self.error(exc)
 
     def _stylesheet(self, name, priority):
+        """Load the selected workstation stylesheet."""
         provider = Gtk.CssProvider()
         provider.load_from_path(str(Path(__file__).with_name(name)))
         Gtk.StyleContext.add_provider_for_screen(self.get_screen(), provider, priority)
         return provider
 
     def _remove_styles(self, *_):
+        """Detach styles previously applied to the screen."""
         if self.classic_css is not None:
             Gtk.StyleContext.remove_provider_for_screen(
                 self.get_screen(), self.classic_css
@@ -600,8 +648,10 @@ class Window(Navigation, Gtk.Window):
             self.activity.set_size_request(-1, 100 if classic else 140)
             table_density(self.tree, classic, 7)
             table_density(self.log, classic, 6)
+
             for page in self.tabs.values():
                 page.set_density(classic)
+
             self.enable()
         if mode not in defaults.THEMES or mode == "System":
             settings.reset_property("gtk-application-prefer-dark-theme")
@@ -609,6 +659,7 @@ class Window(Navigation, Gtk.Window):
             settings.set_property("gtk-application-prefer-dark-theme", mode == "Dark")
 
     def fullscreen_toggle(self):
+        """Switch the workspace between normal and full-screen modes."""
         self.full = not self.full
         if self.full:
             self.fullscreen()
@@ -616,6 +667,7 @@ class Window(Navigation, Gtk.Window):
             self.unfullscreen()
 
     def poll(self):
+        """Refresh pending task and host activity."""
         if not self.get_visible():
             return False
         if not self.syncing:
@@ -627,6 +679,7 @@ class Window(Navigation, Gtk.Window):
             endpoints = {uri for h, uri in self.hosts.items() if h not in self.offline}
 
             def read_activity():
+                """Read the latest task activity from storage."""
                 store.sync(self.journal_poller, endpoints=endpoints)
                 return (
                     store.tasks(summary=True),
@@ -635,6 +688,7 @@ class Window(Navigation, Gtk.Window):
                 )
 
             def synced(result):
+                """Apply the completed task synchronization."""
                 rows, detail_rows, ack = result
                 self.syncing = False
                 self.tasks = rows
@@ -676,6 +730,7 @@ class Window(Navigation, Gtk.Window):
                     else "Show or Hide Activity (F8)"
                 )
                 self.update_highlight()
+
                 for pair, page in self.tabs.items():
                     task = next(
                         (
@@ -706,10 +761,12 @@ class Window(Navigation, Gtk.Window):
                         stage = "Template ready · Shut down after verification. Choose Deploy Template to create a VM."
                     page.stage.set_text(stage)
                     page.stage.set_visible(bool(stage))
+
                 if self.activity.get_mapped():
                     self.render_activity()
 
             def failed(e):
+                """Show a task synchronization failure."""
                 self.syncing = False
                 self.error(e)
 
@@ -721,6 +778,7 @@ class Window(Navigation, Gtk.Window):
         model = self.log.get_model()
         now = time.time()
         previous = getattr(self, "_activity_rows", [])
+
         for index, row in enumerate(self.tasks):
             duration = (now if row["state"] == "running" else row["updated"]) - row[
                 "started"
@@ -743,28 +801,38 @@ class Window(Navigation, Gtk.Window):
                 self.log.get_selection().select_path(index)
                 self.log.scroll_to_cell(model[index].path)
                 self.pending_task = None
+
         while len(previous) > len(self.tasks):
             model.remove(model[-1].iter)
             previous.pop()
+
         self._activity_rows = previous
 
     def sample_hosts(self):
+        """Request a fresh metrics sample for connected hosts."""
         if not self.get_visible():
             return False
         if self.home.get_mapped():
+
             for monitor in self.monitors.values():
                 monitor.tick()
+
         return True
 
     def stop_monitors(self, *_):
+        """Cancel active performance monitors."""
+
         for monitor in self.monitors.values():
             monitor.stop()
 
     def stop_sessions(self, *_):
+        """Stop host and guest sessions before closing."""
+
         for host in list(self.sessions):
             self.release_session(host)
 
     def release_session(self, host):
+        """Release the selected connection and its resources."""
         self.pending.pop(host, None)
         session = self.sessions.pop(host, None)
         if session and not background.operations.submit(session.close):
@@ -773,6 +841,7 @@ class Window(Navigation, Gtk.Window):
             )
 
     def host_inventory(self, uri, session=None, force=False, foreground=False):
+        """Read guest inventory for one host."""
         data = session.read(force, foreground) if session else services.inventory(uri)
         # Multiple libvirt pools can share one filesystem. Measure only the
         # default VM destination, not a sum of possibly duplicated capacities.
@@ -798,15 +867,18 @@ class Window(Navigation, Gtk.Window):
                 pass
             self.rtd_cache[uri] = (time.monotonic(), metadata, physical)
         data["processor"] = data.get("processor", {}) | physical
+
         for vm in data["vms"]:
             if vm["name"] in metadata:
                 item = metadata[vm["name"]]
                 vm.setdefault("template_role", str(item.get("role") or "server"))
                 if vm["os"] == "unknown":
                     vm["os"] = str(item.get("os_family") or "unknown").lower()
+
         return data
 
     def refresh(self):
+        """Request an inventory update."""
         if self.selected in self.tabs:
             self.tabs[self.selected].check_services()
         self.journal_poller.retry()
@@ -814,8 +886,10 @@ class Window(Navigation, Gtk.Window):
         return self.inventory_tick(force=True)
 
     def inventory_tick(self, force=False):
+        """Schedule inventory work for eligible hosts."""
         if not self.get_visible():
             return False
+
         for host, uri in self.hosts.items():
             if host in self.offline:
                 continue
@@ -832,6 +906,7 @@ class Window(Navigation, Gtk.Window):
             token = self.pending[host] = object()
 
             def got(data, h=host, request=token):
+                """Apply only the current host inventory response."""
                 if self.pending.get(h) is not request:
                     return
                 self.pending.pop(h)
@@ -840,6 +915,7 @@ class Window(Navigation, Gtk.Window):
                 self.rebuild()
                 if self.install_progress and self.install_progress.task["host"] == h:
                     self.install_progress.update()
+
                 for pair in list(self.restore_tabs):
                     if pair[0] == h and isinstance(data, dict):
                         self.restore_tabs.remove(pair)
@@ -853,9 +929,11 @@ class Window(Navigation, Gtk.Window):
                 got,
                 got,
             )
+
         return True
 
     def inventory_icon(self, column, cell, model, it, *_):
+        """Choose an inventory icon for the displayed row."""
         _, h, kind, uid = model[it]
         if kind == "vm":
             vm = self.vm(h, uid) or {}
@@ -877,6 +955,7 @@ class Window(Navigation, Gtk.Window):
             )
 
     def dashboard(self):
+        """Build the workstation overview."""
         host = self.host_view
         machines = [
             (h, v)
@@ -887,6 +966,7 @@ class Window(Navigation, Gtk.Window):
         ]
 
         def recent(item):
+            """Render a recent task entry."""
             h, v = item
             pair = [h, v["uuid"]]
             return (
@@ -966,6 +1046,7 @@ class Window(Navigation, Gtk.Window):
                     ),
                 ),
             )
+
         for h in [host] if host else self.hosts:
             data = self.info.get(h)
             edit = button(
@@ -1027,8 +1108,10 @@ class Window(Navigation, Gtk.Window):
                                 "utilities-terminal-symbolic",
                             ),
                         )
+
                     for kind in ("Storage pools", "Networks", "Templates"):
                         pack(actions, button(kind, lambda k=kind: self.resources(k)))
+
                     pack(item, pack(actions, more))
             elif data or h in self.offline:
                 item = card(
@@ -1067,12 +1150,15 @@ class Window(Navigation, Gtk.Window):
                     spread(label("Connecting to " + self.host_label(h) + "…"), edit)
                 )
             pack(self.home, item)
+
         for monitor in previous.values():
             monitor.stop()
+
         self.sample_hosts()
         if machines:
             pack(self.home, label("Machines" if host else "Recent Machines", "heading"))
             listing = card()
+
             for h, v in machines if host else machines[:6]:
                 row = button(
                     "", lambda h=h, u=v["uuid"]: self.open_vm(h, u), style="flat"
@@ -1102,12 +1188,15 @@ class Window(Navigation, Gtk.Window):
                         "go-next-symbolic", Gtk.IconSize.BUTTON
                     ),
                 )
+
                 for w in inner.get_children() + inner.get_children()[0].get_children():
                     if isinstance(w, Gtk.Label):
                         w.set_selectable(False)
+
                 row.add(inner)
                 row.get_style_context().add_class("machine-row")
                 pack(listing, row)
+
             pack(self.home, listing)
         elif any(
             isinstance(self.info.get(h), dict) for h in ([host] if host else self.hosts)
@@ -1126,6 +1215,7 @@ class Window(Navigation, Gtk.Window):
         self.update_highlight()
 
     def update_highlight(self):
+        """Update the current dashboard highlight."""
         task = next(
             (
                 t
@@ -1151,9 +1241,11 @@ class Window(Navigation, Gtk.Window):
             describe(self.highlight, "View task: " + self.highlight_text.get_text())
 
     def show_highlight(self):
+        """Open the highlighted dashboard item."""
         self.logs(self.highlight.task_id)
 
     def host_processors(self, h):
+        """Inspect host processor capabilities."""
         info = self.info.get(h)
         if isinstance(info, dict):
             document(
@@ -1163,6 +1255,7 @@ class Window(Navigation, Gtk.Window):
             )
 
     def compare_processors(self, pair):
+        """Compare processor capabilities without moving a guest."""
         h, uid = pair
         vm = self.vm(*pair)
         if not vm:
@@ -1192,6 +1285,7 @@ class Window(Navigation, Gtk.Window):
         self.notify(progress)
 
         def done(report):
+            """Display the completed compatibility report."""
             if self.hosts.get(h) != source or (
                 dest and self.hosts.get(dest) != destination
             ):
@@ -1207,6 +1301,7 @@ class Window(Navigation, Gtk.Window):
         )
 
     def show_host(self, h):
+        """Open the selected host overview."""
         self.host_view = h
         if h:
             self.host = h
@@ -1216,12 +1311,15 @@ class Window(Navigation, Gtk.Window):
         self.enable()
 
     def retry_host(self, h):
+        """Retry inventory for a disconnected host."""
         self.show_host(h)
         self.info.pop(h, None)
         self.connection(True)
 
     def add_workspace(self, page):
+        """Register a new workspace page."""
         def close():
+            """Close this workspace and release its resources."""
             session = getattr(page, "ssh_session", None)
             if session is not None:
                 if page.view.get_visible_child() is session:
@@ -1242,14 +1340,17 @@ class Window(Navigation, Gtk.Window):
         self.pages.set_current_page(self.pages.page_num(page))
 
     def describe(self, v, h):
+        """Describe the selected guest and host."""
         if v.get("clone_pending"):
             return "Clone setup incomplete · Check Activity before using this machine."
         return f"{v['state']}   ·   {v['cpu']} vCPU   ·   {v['memory'] / 1024:g} GiB memory"
 
     def stats(self, v):
+        """Summarize the guest resource counters."""
         return f"CPU time: {v['time_ns'] / 1e9:.1f} s    ·    {v['cpu']} virtual processors"
 
     def open_vm(self, h, uid, console_now=False):
+        """Select or create the workspace for a guest."""
         pair = (h, uid)
         vm = self.vm(*pair)
         if not vm:
@@ -1269,6 +1370,7 @@ class Window(Navigation, Gtk.Window):
             page.open_display()
 
     def vm_action(self, op, pair=None):
+        """Validate and dispatch a guest management action."""
         pair = pair or self.selected
         if not pair:
             return
@@ -1292,12 +1394,14 @@ class Window(Navigation, Gtk.Window):
             return self.profiles(pair)
 
         def run(value=None):
+            """Submit the selected guest operation."""
             if pair in self.busy or not services.permitted(self.vm(*pair), op):
                 return
             self.busy.add(pair)
             self.enable()
 
             def finished(result):
+                """Refresh the view after successful completion."""
                 self.busy.discard(pair)
                 if isinstance(result, dict) and "task" in result:
                     self.started(result)
@@ -1311,6 +1415,7 @@ class Window(Navigation, Gtk.Window):
                     self.tabs[pair].update_details()
 
             def fail(reason):
+                """Report the guest operation failure."""
                 self.busy.discard(pair)
                 self.enable()
                 self.error(reason)
@@ -1383,10 +1488,12 @@ class Window(Navigation, Gtk.Window):
             cpu = self.info[h].get("processor", {})
 
             def review_clone(proceed, size=None):
+                """Request a review of the proposed clone."""
                 if not vm.get("processor", {}).get("windows11"):
                     return proceed()
 
                 def reviewed(result):
+                    """Display the resulting clone plan."""
                     if self.hosts.get(h) != uri or not services.permitted(
                         self.vm(*pair), op
                     ):
@@ -1470,6 +1577,7 @@ class Window(Navigation, Gtk.Window):
             )
 
             def confirm_clone():
+                """Ask for final confirmation of the clone."""
                 if not confirm(
                     self,
                     "Keep the source accounts and passwords?",
@@ -1505,6 +1613,7 @@ class Window(Navigation, Gtk.Window):
             uri = self.hosts[h]
 
             def details():
+                """Request the selected guest definition."""
                 if op != "settings":
                     xml, snaps = services.details(uri, n, uid)
                     return xml, snaps, None, {}
@@ -1515,6 +1624,7 @@ class Window(Navigation, Gtk.Window):
                 return xml, [], store.get("backup:" + h + uid), cpu
 
             def loaded(data):
+                """Display the loaded guest details."""
                 if self.hosts.get(h) != uri or not self.vm(*pair):
                     return self.error("Connection changed. Refresh and retry.")
                 xml, snaps, backup, cpu = data
@@ -1545,6 +1655,7 @@ class Window(Navigation, Gtk.Window):
             run()
 
     def resources(self, kind):
+        """Open the resource browser for the selected type."""
         h = self.host
         data = self.info.get(h)
         if not isinstance(data, dict):
@@ -1558,20 +1669,24 @@ class Window(Navigation, Gtk.Window):
         Resources(self, h, kind).present()
 
     def new_template(self, host=None, installed=False):
+        """Start a new template definition."""
         from .templates import Manager
 
         self.safe(lambda: Manager(self, host, installed).present_manager())
 
     def deploy_template(self, host=None):
+        """Choose a template for deployment."""
         self.new_template(host, installed=True)
 
     def deploy_source(self, h, v):
+        """Create a deployment from the selected guest."""
         if not services.permitted(v, "clone"):
             return message(
                 self, "Finish installation and shut down the template before deploying."
             )
 
         def select(metadata):
+            """Pass selected template metadata to the deployment flow."""
             if v["name"] in metadata and not message(
                 self,
                 "RTD template metadata\n"
@@ -1585,9 +1700,11 @@ class Window(Navigation, Gtk.Window):
         self.async_call(lambda: rtd.templates(self.hosts[h]), select)
 
     def new(self):
+        """Open the VM creation wizard."""
         self.safe(lambda: wizard.Wizard(self, self.host).present_wizard())
 
     def add_host(self):
+        """Collect a new host connection."""
         r = form(
             self,
             "Add host · OpenSSH agent or configured alias",
@@ -1612,6 +1729,7 @@ class Window(Navigation, Gtk.Window):
             return message(self, str(exc))
 
         def success(data):
+            """Register a newly verified connection."""
             store.add(name, uri)
             self.hosts = store.hosts()
             self.offline.discard(name)
@@ -1626,10 +1744,13 @@ class Window(Navigation, Gtk.Window):
         self.async_call(lambda: self.host_inventory(uri), success)
 
     def edit_connection(self, host):
+        """Open the editor for an existing connection."""
         ConnectionEditor(self, host)
 
     def set_host_label(self, host, name):
+        """Store the host’s display label."""
         self.host_labels[host] = name
+
         for page in self.pages.get_children():
             if getattr(page, "ssh_host", None) == host:
                 page.ssh_title = "SSH · " + name
@@ -1637,6 +1758,7 @@ class Window(Navigation, Gtk.Window):
                     self.ssh_title = page.ssh_title
 
     def apply_connection(self, host, original, uri, data, dialog, name):
+        """Replace connection settings after validation."""
         if any(h == host for h, _ in self.busy):
             raise ValueError("Wait for the current machine operation to finish.")
         offline = data is None
@@ -1666,8 +1788,10 @@ class Window(Navigation, Gtk.Window):
         self.offline = disconnected
         self.hosts[host] = uri
         if reset:
+
             for page in views:
                 page.destroy()  # Closing all of this host's views was confirmed above.
+
             for window in Gtk.Window.list_toplevels():
                 if (
                     isinstance(window, resources.Resources)
@@ -1675,6 +1799,7 @@ class Window(Navigation, Gtk.Window):
                     and window.host == host
                 ):
                     window.destroy()
+
             self.restore_tabs = [pair for pair in self.restore_tabs if pair[0] != host]
         if offline:
             self.info.pop(host, None)
@@ -1686,6 +1811,7 @@ class Window(Navigation, Gtk.Window):
         return True
 
     def connection(self, enabled):
+        """Enable or disable the selected host connection."""
         if enabled:
             self.offline.discard(self.host)
         else:
@@ -1710,15 +1836,19 @@ class Window(Navigation, Gtk.Window):
                 return
             self.offline.add(host)
             self.release_session(host)
+
             for page in terminals:
                 page.close_tab()
+
             for page in pages:
                 page.close_console()
+
             self.info.pop(host, None)
         self.rebuild()
         self.refresh()
 
     def host_terminal(self, host):
+        """Open an interactive terminal on a host."""
         return next(
             (
                 page
@@ -1729,6 +1859,7 @@ class Window(Navigation, Gtk.Window):
         )
 
     def ssh(self, host):
+        """Request an SSH workspace for the host."""
         uri = self.hosts.get(host)
         if not uri or host in self.offline or not transport.address(uri):
             return message(self, "Connect to an SSH host first.")
@@ -1742,6 +1873,7 @@ class Window(Navigation, Gtk.Window):
         self.add_workspace(terminal)
 
     def guest_ssh(self, pair, quick=False):
+        """Open a guest SSH session with the selected options."""
         h, uid = pair
         vm = self.vm(h, uid)
         if pair in self.busy or not services.permitted(vm, "ssh"):
@@ -1777,6 +1909,7 @@ class Window(Navigation, Gtk.Window):
         self.tabs[pair].show_ssh(argv)
 
     def profiles(self, target=None):
+        """Browse saved deployment profiles."""
         names = sorted(p.name for p in store.profiles().glob("*.yaml"))
         if not names:
             return message(self, "Save a profile in New VM or import YAML from File.")
@@ -1792,11 +1925,13 @@ class Window(Navigation, Gtk.Window):
             )
 
     def import_profile(self):
+        """Read a profile into the workstation."""
         path = choose(self, "Import profile")
         if path:
             wizard.Wizard(self, self.host, profile.load(path)).present_wizard()
 
     def export_profile(self):
+        """Write the selected profile to a user-chosen path."""
         names = sorted(p.name for p in store.profiles().glob("*.yaml"))
         if not names:
             return message(self, "Save a profile first.")
@@ -1809,6 +1944,7 @@ class Window(Navigation, Gtk.Window):
                 )
 
     def scripts(self):
+        """Open the management view for provisioning scripts."""
         names = sorted(
             p.name
             for p in store.SCRIPTS.iterdir()
@@ -1823,6 +1959,7 @@ class Window(Navigation, Gtk.Window):
             document(self, r[0], (store.SCRIPTS / r[0]).read_text())
 
     def storage_locations(self):
+        """Edit storage paths used for deployment."""
         hosts = [
             h
             for h, data in self.info.items()
@@ -1852,10 +1989,12 @@ class Window(Navigation, Gtk.Window):
             )
 
     def iso(self):
+        """Open installation media management."""
         media.refresh_releases(self)
         media.Manager(self)
 
     def started(self, result):
+        """Track the newly submitted task."""
         task = result["task"]
         self.pending_task = str(task)
         self.activity.show()
@@ -1867,6 +2006,7 @@ class Window(Navigation, Gtk.Window):
         self.poll()
 
     def show_install(self, task, follow=False):
+        """Open deployment progress with optional follow mode."""
         if self.install_progress:
             self.install_progress.destroy()
         progress = InstallProgress(self, task, follow)
@@ -1875,6 +2015,7 @@ class Window(Navigation, Gtk.Window):
         progress.update()
 
     def logs(self, i):
+        """View the selected task log."""
         r = store.tasks(i)[0]
         if r["label"].startswith("Deploy "):
             return self.show_install(r)
@@ -1917,17 +2058,21 @@ class Window(Navigation, Gtk.Window):
         document(self, r["label"], r["detail"])
 
     def export_logs(self):
+        """Save task diagnostics to a chosen file."""
         path = choose(self, "Export tasks", True)
         if path:
             Path(path).write_text(json.dumps(store.tasks(), indent=2))
 
     def preferences(self):
+        """Open workstation settings."""
         defaults.preferences(self)
 
     def help(self):
+        """Show the local help interface."""
         from .help_viewer import Guide
 
         def open_guide():
+            """Open the bundled workstation handbook."""
             if getattr(self, "guide", None) is None:
                 self.guide = Guide(self)
                 self.guide.connect("destroy", lambda *_: setattr(self, "guide", None))
@@ -1937,12 +2082,14 @@ class Window(Navigation, Gtk.Window):
 
 
 def main():
+    """Start the desktop application and load preferences."""
     if os.geteuid() == 0:
         raise SystemExit("Run the workstation as a regular user")
     libvirt.registerErrorHandler(lambda *_: None, None)
     inventory.start_events()
 
     def preference_error(reason):
+        """Explain a failure to load startup settings."""
         print(reason, file=sys.stderr)
         GLib.idle_add(app.error, reason)
 

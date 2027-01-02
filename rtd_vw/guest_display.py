@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  guest_display.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      One-shot GNOME/Wayland display adjustment sent through QGA on request.
+#:: Value:        Fit the display without changing saved monitor configuration.
+#:: Usage:        Sent by Workstation; do not run directly on the desktop host.
+#:: Examples:     rtd-workstation  # Console: fit the guest display
+#:: Dependencies: Guest Python, a GNOME session and QEMU guest agent.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """One-shot GNOME/Wayland display adjustment sent through QGA on request.
 
 This module runs inside the guest, independently of its RTD installation.
@@ -25,6 +37,7 @@ def temporary_layout(state, width, height):
         or transform != 0
     ):
         return None
+
     for mode, w, h, _, _, scales, flags in modes:
         if (w, h) != (width, height) or not flags.get("is-preferred"):
             continue
@@ -37,11 +50,14 @@ def temporary_layout(state, width, height):
             [(x, y, scale, transform, primary, [(spec[0], mode, {})])],
             properties,
         )
+
     return None
 
 
 def session_uid():
+    """Resolve the account running the desktop session."""
     def loginctl(*args):
+        """Query session metadata through loginctl."""
         return subprocess.check_output(
             ["/usr/bin/loginctl", *args], timeout=3, universal_newlines=True
         ).strip()
@@ -65,6 +81,7 @@ def session_uid():
 
 
 def fit(width, height):
+    """Request a temporary display size in the guest session."""
     uid = session_uid()
     if not uid:
         return 2
@@ -90,6 +107,7 @@ def fit(width, height):
     name = "org.gnome.Mutter.DisplayConfig"
 
     def call(method, params=None):
+        """Call the display service in the selected session."""
         return bus.call_sync(
             name,
             "/org/gnome/Mutter/DisplayConfig",

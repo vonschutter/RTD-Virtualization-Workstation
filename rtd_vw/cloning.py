@@ -1,3 +1,16 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  cloning.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Shared domain helpers and detachable clone worker; keep remote dependencies
+#::               minimal.
+#:: Value:        Keep disk copies and guest definitions aligned.
+#:: Usage:        Use through the Workstation launcher as the desktop user.
+#:: Examples:     rtd-workstation
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Shared domain helpers and detachable clone worker; keep remote dependencies minimal."""
 
 import re
@@ -22,6 +35,7 @@ if __name__ != "rtd_target":
 
 
 def attributes(xml, name):
+    """Collect the domain attributes needed for cloning."""
     root = xml if isinstance(xml, ET.Element) else ET.fromstring(xml)
     if root.find(f"metadata/{PENDING}") is not None:
         return dict(clone_pending=True, os="unknown")
@@ -53,6 +67,7 @@ def attributes(xml, name):
     hint = (
         (identity.get("id", "") if identity is not None else "") + " " + name
     ).lower()
+
     for family in (
         "opensuse",
         "sles",
@@ -71,18 +86,22 @@ def attributes(xml, name):
     ):
         if family in hint:
             return dict(os=family)
+
     return dict(os="windows" if re.search(r"\bwin\d", hint) else "unknown")
 
 
 def memory_mib(root):
+    """Read the guest memory allocation in MiB."""
     node = root.find("memory")
     if node is None:
         raise ValueError("Missing memory size")
     unit = node.get("unit", "KiB").lower()
     scales = {"b": 1, "bytes": 1}
+
     for power, prefix in enumerate("kmgtpe", 1):
         scales[prefix] = scales[prefix + "ib"] = 1024**power
         scales[prefix + "b"] = 1000**power
+
     if unit not in scales:
         raise ValueError("Unknown memory unit")
     return int(node.text) * scales[unit] // 2**20
@@ -114,6 +133,7 @@ def simple_topology(root):
 
 
 def resize(root, cpu, ram):
+    """Apply the selected size to the clone definition."""
     if not 1 <= cpu <= 512 or not 128 <= ram <= 4194304:
         raise ValueError("Invalid CPU or memory size")
     if cpu != int(root.findtext("vcpu")):
@@ -129,12 +149,14 @@ def resize(root, cpu, ram):
             topology.set("cores", str(cpu // factor))
         root.find("vcpu").text = str(cpu)
     if ram != memory_mib(root):
+
         for node in root.findall("memory") + root.findall("currentMemory"):
             node.set("unit", "MiB")
             node.text = str(ram)
 
 
 def clone_storage(conn, source, name, pool_name):
+    """Copy the source storage for the new guest."""
     if not pool_name and not source.name().lower().startswith("template"):
         return ["--auto-clone"]
     # virt-clone's auto naming preserves the template prefix on extra disks.
@@ -142,6 +164,7 @@ def clone_storage(conn, source, name, pool_name):
     destinations = {}
 
     def destination(disk):
+        """Resolve the destination for a cloned volume."""
         key = pool_name
         if not key:
             src = disk.find("source")
@@ -175,6 +198,7 @@ def clone_storage(conn, source, name, pool_name):
 
     disks = ET.fromstring(source.XMLDesc(0)).findall("./devices/disk[@device='disk']")
     args = []
+
     for disk in disks:
         if disk.find("readonly") is not None or disk.find("shareable") is not None:
             if name.startswith("Template_"):
@@ -191,12 +215,14 @@ def clone_storage(conn, source, name, pool_name):
         if filename in existing:
             raise ValueError(f"{filename} already exists in {path}")
         args.extend(["--file", path.rstrip("/") + "/" + filename])
+
     if not args:
         raise ValueError("No private disks to copy")
     return args
 
 
 def prepare_clone(conn, source, clone, size, *, template=False):
+    """Prepare the clone definition and its storage plan."""
     xml = clone.XMLDesc(libvirt.VIR_DOMAIN_XML_SECURE)
     root = ET.fromstring(xml)
     marked = attributes(xml, clone.name()).get("template_stage")
@@ -256,16 +282,19 @@ def draft_clone(xml, p):
     ET.SubElement(meta, PENDING, job=p["id"])
     links = []
     if p["identity"]:
+
         for nic in root.findall("devices/interface"):
             link = nic.find("link")
             links.append(None if link is None else link.get("state"))
             if link is None:
                 link = ET.SubElement(nic, "link")
             link.set("state", "down")
+
     return ET.tostring(root, encoding="unicode"), links
 
 
 def finish_clone(conn, guest, job, links):
+    """Finish registering the cloned guest."""
     root = ET.fromstring(
         guest.XMLDesc(libvirt.VIR_DOMAIN_XML_SECURE | libvirt.VIR_DOMAIN_XML_INACTIVE)
     )
@@ -275,6 +304,7 @@ def finish_clone(conn, guest, job, links):
     interfaces = root.findall("devices/interface")
     if links and len(interfaces) != len(links):
         raise ValueError("Clone network configuration changed during setup")
+
     for index, previous in enumerate(links):
         nic = interfaces[index]
         link = nic.find("link")
@@ -284,6 +314,7 @@ def finish_clone(conn, guest, job, links):
             nic.remove(link)
         else:
             link.set("state", previous)
+
     root.find("metadata").remove(marker)
     return conn.defineXML(ET.tostring(root, encoding="unicode"))
 

@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  cli.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Expose workstation services to scripts without duplicating deployment logic.
+#:: Value:        Use the same validation and host services as the desktop.
+#:: Usage:        Use through the installed rtd-vw command as a regular user.
+#:: Examples:     rtd-vw host list
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Expose workstation services to scripts without duplicating deployment logic."""
 
 import argparse
@@ -12,12 +24,14 @@ from . import presets, processors, profile, services, store, transport
 
 
 def parser():
+    """Build the command hierarchy and per-operation arguments."""
     root = argparse.ArgumentParser(
         prog="rtd-vw",
         description="KVM workstation · add --json anywhere for structured results",
     )
     root.add_argument("--json", action="store_true")
     commands = root.add_subparsers(dest="group", required=True)
+
     for group, ops in {
         "host": ["list", "add", "test", "cpu"],
         "vm": [
@@ -35,6 +49,7 @@ def parser():
         "task": ["list", "logs", "cancel"],
     }.items():
         sub = commands.add_parser(group).add_subparsers(dest="op", required=True)
+
         for op in ops:
             cmd = sub.add_parser(op)
             if group in ("vm", "iso") or op in ("test", "cpu"):
@@ -75,6 +90,7 @@ def parser():
                 identity.add_argument("--guest-identity", action="store_true")
             if op in ("restore", "delete-snapshot", "off", "reset", "undefine"):
                 cmd.add_argument("--yes", required=True, action="store_true")
+
     deploy = commands.add_parser("deploy")
     deploy.add_argument("--profile", required=True)
     deploy.add_argument(
@@ -105,6 +121,7 @@ def parser():
 
 
 def dispatch(a):
+    """Route parsed options to the shared workstation service."""
     # Inspecting a profile should not open or migrate the user's task database.
     if a.group == "profile":
         if a.op == "presets":
@@ -193,6 +210,7 @@ def dispatch(a):
 
 
 def main():
+    """Select text or JSON output and return the process status."""
     libvirt.registerErrorHandler(lambda *_: None, None)
     args = sys.argv[1:]
     machine = "--json" in args

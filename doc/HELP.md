@@ -73,7 +73,7 @@ On an automatic Linux desktop build with **Desktop** or **VDI** tools, Workstati
 
 To configure the desktop, choose **OEM setup** in RTD Software Bundles. Choose one system action, select **Review changes**, read the effects and choose **Apply**. Pending software selections, including failed packages, stay in the software tab. You do not need to discard them. OEM changes cannot be uninstalled like applications.
 
-4. To change the appearance, search the guest’s application overview for **RTD Theme Studio**, **plus-themes** or the older **RTD Plus! Theme Manager**, or open the **RTD** menu. Launch it as the desktop user, not with sudo. In GNOME choose **Plus! Themes**, select a theme and check which parts to apply. On Plasma the manager offers the KDE themes and opens System Settings.
+4. On first login, review **Choose OEM applications**. Theme Studio Plus! is selected by default; Virtualization Workstation is optional. Choose **Continue** to install or **Skip to bundles** to go straight to software selection. To change the appearance after installation, search the guest’s application overview for **RTD Theme Studio**, **plus-themes** or the older **RTD Plus! Theme Manager**, or open the **RTD** menu. Launch it as the desktop user, not with sudo. In GNOME choose **Plus! Themes**, select a theme and check which parts to apply. On Plasma the manager offers the KDE themes and opens System Settings.
 
 **If a theme needs additional software:** Desktop builds prepare the GTK bindings and an archive reader inside the guest. If Theme Manager offers to install a missing package, review its name and approve the installation to continue. Shell and layout extensions may require signing out and back in. With an older manager that only reports a missing reader, repair RTD Setup inside the guest, then retry **Apply selected parts**. Do not run Theme Manager itself with sudo.
 
@@ -109,13 +109,12 @@ If you want the complete first-login experience on a previously built **Ubuntu G
 3. In the **guest** terminal, run:
 
 ```bash
-sudo apt install python3-gi gir1.2-gtk-3.0 zenity jq
-sudo bash /opt/rtd/core/rtd-oem-enable-config.sh headless oem
+sudo bash /opt/rtd/rtd-me.sh.cmd --auto --components core,desktop --profile desktop --handoff workstation
 sudo install -Dm644 guest_setup.py /usr/local/lib/rtd-workstation/guest_setup.py
 sudo python3 -I /usr/local/lib/rtd-workstation/guest_setup.py stage "$(id -un)" ubuntu-gnome machine installer
 ```
 
-4. If every command succeeded, reboot the guest. The `headless` argument above applies only the system greeting and console configuration; the final command sets up the graphical login and Plus! shortcut. If first login was already consumed, use the existing application shortcuts instead of deleting the marker.
+4. If every command succeeded, reboot the guest. Setup prepares the guest without a factory account. The final command stages the graphical login. If first login was already consumed, use the existing application shortcuts instead of deleting the marker.
 
 ## Install, launch and update
 
@@ -349,6 +348,8 @@ The original alias remains the internal identifier for saved profiles. If you al
 4. Official catalogs cover Ubuntu Server and Desktop, Debian netinst, Fedora Server DVD, openSUSE Leap and Tumbleweed. Supply licensed SLES or Windows media yourself. A catalog entry does not imply a fully tested unattended installation.
 
 ## Auto Unattend Editor
+
+Under **Language & location**, select the locale, keyboard layout and time zone from the lists. Imported values remain available even if this host lacks the matching locale. Windows lists use the identifiers supported by its answer file. New automatic Linux builds default to matching RTD tools, including without a preset. Select **No RTD suite** to opt out.
 
 Open **☰ → Auto Unattend Editor** to prepare answers before connecting to a host. To change only the current VM or template, select **Auto install** in the creation assistant and click **Auto Unattend Editor**. You can reopen it from **Account & Setup** or **Review**.
 
@@ -643,7 +644,7 @@ If no compatible font is found, install a monospace Nerd Font on the workstation
 
 ![The same prompt in the default terminal font and SauceCodePro Nerd Font](images/prompt-fonts.png)
 
-A login banner containing Bash code is a separate guest-side issue. Fedora displays files in `/etc/motd.d` as text. For an older RTD guest, update Core as a unit and run `cd /opt/rtd/core`. The login entry point requires the adjacent library and configuration. As the affected account, run `bash rtd-login-setup.sh --user` to repair the legacy X11 startup command, then `sudo bash rtd-login-setup.sh --system` to repair the greeting. Log out and reconnect. Do not rerun full OEM setup or execute a script copied from a login banner.
+A login banner containing Bash code is a separate guest-side issue. Fedora displays files in `/etc/motd.d` as text. For an older RTD guest, update Core as a unit and run `cd /opt/rtd`. The login entry point requires the adjacent library and configuration. As the affected account, run `bash rtd-me.sh.cmd --login-user` to repair the legacy X11 startup command, then `sudo bash rtd-me.sh.cmd --login-system` to repair the greeting. Log out and reconnect. Do not rerun full OEM setup or execute a script copied from a login banner.
 
 ### Return to an open SSH session
 

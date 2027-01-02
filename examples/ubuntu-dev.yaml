@@ -1,3 +1,14 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  ubuntu-dev.yaml // Linux
+#:: Author(s):    RTD team
+#:: Version:      Repository revision
+#::
+#:: Purpose:      Provision an Ubuntu development guest with Git, Vim and a baseline snapshot.
+#:: Value:        Keep machine settings separate from reusable installer defaults.
+#:: Usage:        Copy and review host, storage and credential references before deployment.
+#:: Examples:     rtd-vw --help
+#:: Dependencies: Workstation profile schema v1 and PyYAML; deployment needs libvirt.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 schema_version: 1
 name: ubuntu-dev-01
 host: local

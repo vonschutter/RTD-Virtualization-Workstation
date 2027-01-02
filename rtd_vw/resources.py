@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  resources.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Per-host storage and network actions, bound to named rows.
+#:: Value:        Keep operations scoped to the resource selected on the current host.
+#:: Usage:        Use through the Workstation launcher as the desktop user.
+#:: Examples:     rtd-workstation
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Per-host storage and network actions, bound to named rows."""
 
 from . import services, store, transport
@@ -21,6 +33,7 @@ from .widgets import (
 
 class Resources(Gtk.Window):
     def __init__(self, parent, host, kind):
+        """Initialize the storage or network browser."""
         super().__init__(
             title=f"{kind} · {host}", transient_for=parent, destroy_with_parent=True
         )
@@ -51,8 +64,11 @@ class Resources(Gtk.Window):
         self.problem.hide()
 
     def populate(self, info):
+        """Build resource rows for the selected host."""
+
         for w in self.items.get_children():
             w.destroy()
+
         rows = info["networks" if self.net else "pools"]
         if not rows:
             pack(
@@ -61,6 +77,7 @@ class Resources(Gtk.Window):
                     "No resources yet. Use the New button to define one on this host."
                 ),
             )
+
         for row in rows:
             name = row["name"]
             state = "Active" if row["active"] else "Inactive"
@@ -74,6 +91,7 @@ class Resources(Gtk.Window):
             )
 
             def change(w, enabled, n=name):
+                """Request an operation on the selected row."""
                 self.run(n, "autostart", enabled)
                 return True
 
@@ -99,10 +117,12 @@ class Resources(Gtk.Window):
                     actions,
                 ),
             )
+
         self.items.show_all()
         self.set_sensitive(True)
 
     def fail(self, reason):
+        """Show the host operation failure."""
         if not self.get_visible():
             return
         self.set_sensitive(True)
@@ -110,7 +130,9 @@ class Resources(Gtk.Window):
         self.problem.show()
 
     def refresh(self):
+        """Request a fresh resource list."""
         def done(info):
+            """Apply the refreshed list to the view."""
             if not self.get_visible():
                 return
             self.populate(info)
@@ -125,7 +147,9 @@ class Resources(Gtk.Window):
         )
 
     def run(self, name, op, value=None):
+        """Submit the resource operation in the background."""
         def done(result):
+            """Refresh the browser after the action completes."""
             if not self.get_visible():
                 return
             self.set_sensitive(True)
@@ -143,6 +167,7 @@ class Resources(Gtk.Window):
         )
 
     def volume(self, name):
+        """Collect a storage volume selection."""
         r = form(
             self,
             "New QCOW2 Volume · " + name,
@@ -153,6 +178,7 @@ class Resources(Gtk.Window):
             self.run(name, "create", r)
 
     def create(self):
+        """Open the resource creation dialog."""
         fields = (
             [
                 ("Name", "lab"),
@@ -193,6 +219,7 @@ def storage_location(parent, owner, host, templates, selected, done):
         return
 
     def apply(name):
+        """Apply the proposed resource settings."""
         if parent is owner or result[1]:
             set_preferred_pool(uri, templates, name)
         done(name)
@@ -222,10 +249,12 @@ def storage_location(parent, owner, host, templates, selected, done):
         return
 
     def create():
+        """Submit the new resource definition."""
         pool = transport.target_call(uri, "home_pool", name, folder)
         return pool, services.inventory(uri)["pools"]
 
     def created(result):
+        """Show the newly created resource."""
         pool, pools = result
         if isinstance(owner.info.get(host), dict):
             owner.info[host]["pools"] = pools
@@ -240,6 +269,7 @@ def storage_location(parent, owner, host, templates, selected, done):
 
 
 def reserved_disk_path(path):
+    """Resolve the disk location reserved for a guest."""
     return path.rstrip("/") in {"/var/lib/libvirt/qemu/nvram", "/var/lib/libvirt/boot"}
 
 
@@ -253,10 +283,13 @@ def disk_pool(item):
 
 
 def default_disk_pool(pools):
+    """Choose the default storage pool."""
     available = [p for p in pools if disk_pool(p)]
+
     for item in available:
         if item.get("path") == "/var/lib/libvirt/images":
             return item["name"]
+
     return next(
         (p["name"] for p in available if p["name"] == "default"),
         available[0]["name"] if available else "default",
@@ -264,14 +297,17 @@ def default_disk_pool(pools):
 
 
 def pool_key(uri, templates):
+    """Derive the host-specific pool preference key."""
     return "pool:" + uri + ":" + ("templates" if templates else "virtual machines")
 
 
 def set_preferred_pool(uri, templates, name):
+    """Save the preferred pool for this host."""
     store.put(pool_key(uri, templates), name)
 
 
 def preferred_pool(uri, templates):
+    """Read the host’s saved pool choice."""
     name = store.get(pool_key(uri, templates))
     if templates and not name and uri in ("qemu:///system", "qemu:///session"):
         name = store.get(pool_key(uri, False))

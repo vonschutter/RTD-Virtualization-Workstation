@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  help_viewer.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Read the bundled Markdown handbook offline without a web engine or remote content.
+#:: Value:        Make installation and troubleshooting instructions available offline.
+#:: Usage:        Use through the Workstation launcher as the desktop user.
+#:: Examples:     rtd-workstation
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Read the bundled Markdown handbook offline without a web engine or remote content."""
 
 import re
@@ -26,16 +38,19 @@ def handbook():
     source = module.parents[1] / "doc/HELP.md"
     if source.is_file():
         return source
+
     for root in (*module.parents, Path(sys.prefix)):
         path = root / "share/doc/rtd-vw/HELP.md"
         if path.is_file():
             return path
+
     raise FileNotFoundError(
         "The offline user guide is missing. Reinstall RTD Workstation to restore Help."
     )
 
 
 def chapters(markdown):
+    """Split the bundled guide into navigable chapters."""
     parts = re.split(r"^## (.+)$", markdown, flags=re.MULTILINE)
     if len(parts) < 3:
         raise ValueError("No topics found in the workstation user guide.")
@@ -43,12 +58,14 @@ def chapters(markdown):
 
 
 def anchor(title):
+    """Normalize a heading for internal links."""
     return re.sub(r"[^a-z0-9 -]", "", title.lower()).replace(" ", "-")
 
 
 def inline(line):
     """Render a small Markdown subset, accepting links only to local chapters."""
     parts = []
+
     for token in re.split(r"(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(#[a-z0-9-]+\))", line):
         link = re.fullmatch(r"\[([^\]]+)\]\(#([a-z0-9-]+)\)", token)
         if link:
@@ -59,11 +76,13 @@ def inline(line):
             parts.append("<tt>" + GLib.markup_escape_text(token[1:-1]) + "</tt>")
         else:
             parts.append(GLib.markup_escape_text(token))
+
     return "".join(parts)
 
 
 class Guide(Gtk.Window):
     def __init__(self, parent):
+        """Load the local guide and create its navigation controls."""
         path = handbook()
         self.topics = chapters(path.read_text(encoding="utf-8"))
         self.directory = path.parent / "images"
@@ -107,6 +126,7 @@ class Guide(Gtk.Window):
         self.show_all()
 
     def key_pressed(self, widget, event):
+        """Handle keyboard navigation in the handbook."""
         if event.state & Gdk.ModifierType.CONTROL_MASK:
             if event.keyval == Gdk.KEY_Home:
                 return self.jump("#start-here")
@@ -126,15 +146,21 @@ class Guide(Gtk.Window):
         return False
 
     def filter_topics(self, *_):
+        """Limit topics to the current search text."""
         words = self.search.get_text().casefold().split()
+
         for row in self.index.get_children():
             row.destroy()
+
         matches = []
+
         for title, body in self.topics:
             text = (title + " " + body).casefold()
             if all(word in text for word in words):
                 matches.append((title, body))
+
         matches.sort(key=lambda t: not all(w in t[0].casefold() for w in words))
+
         for title, body in matches:
             row = Gtk.ListBoxRow()
             row.topic = (title, body)
@@ -147,6 +173,7 @@ class Guide(Gtk.Window):
             caption.set_margin_bottom(9)
             row.add(caption)
             self.index.add(row)
+
         self.counter.set_text(f"{len(matches)} of {len(self.topics)} topics")
         self.index.show_all()
         if matches:
@@ -158,20 +185,25 @@ class Guide(Gtk.Window):
             )
 
     def selected(self, listing, row):
+        """Open the selected topic."""
         if row:
             self.render(*row.topic)
 
     def jump(self, target):
+        """Navigate to an internal guide link."""
         self.search.set_text("")
+
         for row in self.index.get_children():
             if "#" + anchor(row.topic[0]) == target:
                 self.index.select_row(row)
                 row.grab_focus()
                 self.reader.get_vadjustment().set_value(0)
                 break
+
         return True  # Never hand a help link to a browser.
 
     def paragraph(self, text, style=None):
+        """Render a paragraph in the document view."""
         w = label("", style)
         w.set_markup(inline(text))
         w.connect("activate-link", lambda _, target: self.jump(target))
@@ -182,9 +214,13 @@ class Guide(Gtk.Window):
         pack(self.page, w)
 
     def render(self, title, body):
+        """Populate the chapter view from Markdown."""
+
         for item in self.page.get_children():
             item.destroy()
+
         self.paragraph(title, "page-title")
+
         for line in body.strip().splitlines():
             if not line:
                 continue
@@ -195,10 +231,12 @@ class Guide(Gtk.Window):
                 self.paragraph(line[4:], "heading")
             else:
                 self.paragraph(re.sub(r"^- ", "•  ", line))
+
         self.page.show_all()
         self.reader.get_vadjustment().set_value(0)
 
     def screenshot(self, caption, name):
+        """Load an image from the guide assets."""
         try:
             pix = GdkPixbuf.Pixbuf.new_from_file(str(self.directory / name))
         except GLib.Error:
@@ -206,6 +244,7 @@ class Guide(Gtk.Window):
             return
 
         def enlarge():
+            """Open an enlarged screenshot viewer."""
             dialog = Gtk.Dialog(title=caption, transient_for=self, modal=True)
             fit_window(dialog, 930, 650)
             dialog.add_button("Close", Gtk.ResponseType.CLOSE)
@@ -222,6 +261,7 @@ class Guide(Gtk.Window):
         area = Gtk.DrawingArea()
 
         def draw(widget, ctx):
+            """Paint the scaled guide image."""
             width = min(pix.get_width(), widget.get_allocated_width())
             factor = width / pix.get_width()
             ctx.translate((widget.get_allocated_width() - width) / 2, 0)
@@ -230,6 +270,7 @@ class Guide(Gtk.Window):
             ctx.paint()
 
         def fit(widget, allocation):
+            """Fit the image to the available space."""
             width = min(pix.get_width(), allocation.width)
             height = round(width * pix.get_height() / pix.get_width())
             # GTK can discard resize requests issued inside size-allocate.

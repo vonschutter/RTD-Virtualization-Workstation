@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  terminal_fonts.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Choose a local VTE font for RTD shell prompts without changing the GTK theme.
+#:: Value:        Keep shell glyphs readable without changing global font settings.
+#:: Usage:        Use through the Workstation launcher as the desktop user.
+#:: Examples:     rtd-workstation
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Choose a local VTE font for RTD shell prompts without changing the GTK theme."""
 
 from weakref import WeakSet
@@ -18,6 +30,7 @@ _terminals = WeakSet()
 
 
 def candidates(context):
+    """List the available terminal font candidates."""
     names = {
         f.get_name()
         for f in context.list_families()
@@ -44,20 +57,24 @@ def resolve(context, choice, base):
         desc = base.copy()
         desc.set_family(choice)
         return desc
+
     for name in names:
         desc = base.copy()
         desc.set_family(name)
         font = context.load_font(desc)
         if font and all(font.has_char(char) for char in GLYPHS):
             return desc
+
     return base
 
 
 def apply(term, choice):
+    """Apply the selected font to a terminal."""
     term.set_font(resolve(term.get_pango_context(), choice, term.rtd_base_font))
 
 
 def configure(term):
+    """Configure the terminal’s display font."""
     term.rtd_base_font = term.get_font().copy()
     _terminals.add(term)
     term.connect("destroy", _terminals.discard)
@@ -65,6 +82,8 @@ def configure(term):
 
 
 def apply_to_open(choice):
+    """Refresh fonts in existing terminal views."""
+
     for term in list(_terminals):
         apply(term, choice)
 
@@ -78,11 +97,14 @@ def settings(area):
     selector.get_accessible().set_name("Terminal font")
     selector.append("auto", "Automatic · " + automatic)
     selector.append("system", "System monospace")
+
     for name in candidates(context):
         selector.append(name, name)
+
     sample = label("   alex@server    ~  15:38 ")
 
     def preview(*_):
+        """Render a sample with the requested font."""
         desc = resolve(context, selector.get_active_id(), base)
         attrs = Pango.AttrList()
         attrs.insert(Pango.attr_font_desc_new(desc))

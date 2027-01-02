@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  test_presets.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Check RTD migration and answer generation with synthetic credentials only.
+#:: Value:        Catch regressions in preset handling before deployment.
+#:: Usage:        Run from the checkout as a normal user, without sudo.
+#:: Examples:     .venv/bin/python -m pytest -q tests/test_presets.py
+#:: Dependencies: Workstation test environment, pytest and the dependencies in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Check RTD migration and answer generation with synthetic credentials only."""
 
 import base64
@@ -13,6 +25,7 @@ from rtd_vw import legacy, presets, profile, providers, target
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
+    # Use a temporary account for migration settings.
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.delenv("_OEM_USER_VM_PREFERENCES", raising=False)
@@ -24,6 +37,7 @@ def home(tmp_path, monkeypatch):
 
 
 def test_import_account_and_crypt_hash(home, tmp_path):
+    # Import a legacy account without exposing a stored password hash.
     saved = "$6$random$" + "a" * 86
     home.write_text(
         "Preference_InitialUser=labuser\nPreference_InitialUserFullName=Lab User\nPreference_InitialUserGroup=sudo\nPreference_InitialUserPassword="
@@ -47,9 +61,11 @@ def test_import_account_and_crypt_hash(home, tmp_path):
 
 
 def test_public_files_only(home, tmp_path):
+    # Exclude private key material when collecting public credentials.
     ssh = tmp_path / ".ssh"
 
     def key(byte):
+        # Supply the test credential reference.
         blob = b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + byte * 32
         return "ssh-ed25519 " + base64.b64encode(blob).decode()
 
@@ -60,9 +76,11 @@ def test_public_files_only(home, tmp_path):
     (ssh / "fake.pub").write_text(
         "-----BEGIN OPENSSH PRIVATE KEY-----\nssh-ed25519 broken"
     )
+
     for path in ssh.glob("*.pub"):
         if not path.is_symlink():
             path.chmod(0o644)
+
     assert legacy.public_keys() == [key(b"a"), key(b"b")]
     assert legacy.account({})["ssh_keys"] == [key(b"a")]
     home.write_text(
@@ -75,6 +93,7 @@ def test_public_files_only(home, tmp_path):
 
 @pytest.mark.parametrize("key", presets.CATALOG)
 def test_rtd_recipe(key, tmp_path, monkeypatch):
+    # Translate a menu recipe into guest provisioning choices.
     recipe = presets.CATALOG[key]
     version = recipe.version or {
         "ubuntu": "24.04",
@@ -134,10 +153,12 @@ def test_rtd_recipe(key, tmp_path, monkeypatch):
 
 
 def test_tumbleweed_catalog(tmp_path, monkeypatch):
+    # Resolve the rolling openSUSE entry from the release catalog.
     monkeypatch.setenv("HOME", str(tmp_path))
     digest = hashlib.sha256(b"image").hexdigest()
 
     def fetch(url, path, report):
+        # Return the fixture payload without a network request.
         assert url.startswith("https://download.opensuse.org/tumbleweed/iso/")
         if url.endswith("sha256"):
             path.write_text(
@@ -161,6 +182,7 @@ def test_tumbleweed_catalog(tmp_path, monkeypatch):
 
 
 def test_rtd_names_and_reserved_clone_prefix():
+    # Check RTD names and reserved clone prefix.
     from rtd_vw import services
 
     p = profile.Profile(schema_version=1, name="Lab", template_role="server")
@@ -189,6 +211,7 @@ def test_rtd_names_and_reserved_clone_prefix():
     ],
 )
 def test_debian_installer_display(tmp_path, monkeypatch, role, preset, desktop):
+    # Verify the console options used during a Debian installation.
     monkeypatch.setattr(providers, "password", lambda _: "test-only")
     p = profile.Profile(
         schema_version=1,
@@ -214,7 +237,9 @@ def test_debian_installer_display(tmp_path, monkeypatch, role, preset, desktop):
 
 
 def test_ubuntu_desktop_media_separate_from_server(tmp_path, monkeypatch):
+    # Check Ubuntu desktop media separate from server.
     def fetch(url, path, report):
+        # Simulate retrieval from the configured source.
         if path.name == "SHA256SUMS":
             path.write_text(
                 "a" * 64
@@ -226,6 +251,7 @@ def test_ubuntu_desktop_media_separate_from_server(tmp_path, monkeypatch):
     monkeypatch.setattr(target, "fetch", fetch)
     monkeypatch.setattr(target, "run", lambda args: None)
     monkeypatch.setattr(providers, "password", lambda _: "test-only")
+
     for preset, digest in [
         ("ubuntu-gnome", "b"),
         ("ubuntu-kde", "a"),

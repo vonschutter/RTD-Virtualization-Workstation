@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  workspace.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Own the views, pending requests and display lifetime of one host/guest pair.
+#:: Value:        Keep outstanding requests tied to the correct guest.
+#:: Usage:        Use through the Workstation launcher as the desktop user.
+#:: Examples:     rtd-workstation
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Own the views, pending requests and display lifetime of one host/guest pair."""
 
 import threading
@@ -28,6 +40,7 @@ from .widgets import (
 
 class VMWorkspace(Gtk.Box):
     def __init__(self, owner, pair, vm):
+        """Initialize views and pending requests for the host or guest."""
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.owner, self.pair = owner, pair
         self.host, self.uuid = pair
@@ -58,6 +71,7 @@ class VMWorkspace(Gtk.Box):
         self.view.add_titled(self._snapshots(), "Snapshots", "Snapshots")
         # Notebook and display reattachment both call show_all(). Only a
         # completed check or an existing SSH session should reveal shortcuts.
+
         for control in (
             self.controls["ssh"],
             self.controls["rdp"],
@@ -67,12 +81,14 @@ class VMWorkspace(Gtk.Box):
         ):
             control.show_all()
             control.set_no_show_all(True)
+
         self.set_density(owner.classic)
         self.refresh_vm(vm)
         self.view.connect("notify::visible-child-name", self._changed)
         self.connect("destroy", self._dispose)
 
     def _overview(self):
+        """Build the overview page."""
         self.heading = label(self.name_, "page-title")
         self.summary = label()
         self.perf = label()
@@ -105,6 +121,7 @@ class VMWorkspace(Gtk.Box):
         pack(note, save)
 
         def loaded(text):
+            """Apply the loaded overview data."""
             if not self.disposed:
                 self.notes.get_buffer().set_text(text)
                 self.notes.set_sensitive(True)
@@ -133,14 +150,17 @@ class VMWorkspace(Gtk.Box):
         )
 
     def _save_notes(self):
+        """Persist notes for the current workspace."""
         store.put(self.notes_key, content(self.notes))
 
     def set_density(self, classic):
+        """Adjust the workspace layout density."""
         self.set_spacing(2 if classic else 4)
         self.switch.set_property("margin", 0 if classic else 3)
         table_density(self.snapshots, classic, 6)
 
     def refresh_vm(self, vm):
+        """Refresh the active guest information."""
         renamed = vm and vm["name"] != self.name_
         if renamed:
             self.name_ = vm["name"]
@@ -165,8 +185,10 @@ class VMWorkspace(Gtk.Box):
             if editable
             else "Shut down this machine before changing hardware."
         )
+
         for operation, control in self.controls.items():
             control.set_sensitive(services.permitted(vm, operation))
+
         self.ssh_shortcut.set_sensitive(services.permitted(vm, "ssh"))
         self.rdp_shortcut.set_sensitive(services.permitted(vm, "rdp"))
         ready = services.permitted(vm, "ssh")
@@ -175,6 +197,7 @@ class VMWorkspace(Gtk.Box):
             self.check_services()
 
     def _show_services(self):
+        """Display the guest service controls."""
         ssh = self.service_ready and (
             self.ssh_session is not None or "ssh" in self.reachable
         )
@@ -186,6 +209,7 @@ class VMWorkspace(Gtk.Box):
         self.rdp_shortcut.set_visible(desktop)
 
     def cancel_service_check(self):
+        """Cancel the pending service probe."""
         if self.service_timer is not None:
             GLib.source_remove(self.service_timer)
             self.service_timer = None
@@ -194,6 +218,7 @@ class VMWorkspace(Gtk.Box):
             self.service_request = None
 
     def check_services(self):
+        """Check guest services on request."""
         self.cancel_service_check()
         reset_primary = self.prefer_ssh and "ssh" in self.reachable
         self.reachable = set()
@@ -206,6 +231,7 @@ class VMWorkspace(Gtk.Box):
         self.service_timer = GLib.timeout_add(180, self._check_selected)
 
     def _check_selected(self):
+        """Probe only the selected service."""
         self.service_timer = None
         if self.owner.selected != self.pair or not self._allowed("ssh"):
             return False
@@ -215,6 +241,7 @@ class VMWorkspace(Gtk.Box):
         desktop = store.get(rdp.preference_key(uri, uid), {})
 
         def done(available):
+            """Display the service probe result."""
             if cancelled.is_set():
                 return
             self.service_request = None
@@ -235,9 +262,11 @@ class VMWorkspace(Gtk.Box):
         return False
 
     def open_rdp(self):
+        """Open the guest Remote Desktop dialog."""
         self.owner.dispatch("rdp", self.pair)
 
     def open_ssh(self):
+        """Open the guest SSH terminal."""
         self.owner.dispatch("ssh", self.pair)
 
     def show_ssh(self, argv=None):
@@ -262,6 +291,7 @@ class VMWorkspace(Gtk.Box):
             self.ssh_session.term.grab_focus()
 
     def _ssh_closed(self, session):
+        """Release the closed SSH session."""
         self.ssh_session = None
         if self.disposed:
             return
@@ -274,6 +304,7 @@ class VMWorkspace(Gtk.Box):
         self.owner.enable()
 
     def _screen(self):
+        """Build the display container."""
         screen = box(True, 4)
         self.displays = Gtk.Stack()
         self.serial = box(True)
@@ -304,6 +335,7 @@ class VMWorkspace(Gtk.Box):
         return pack(screen, self.bar)
 
     def _changed(self, *_):
+        """Refresh actions after a state change."""
         current = self.view.get_visible_child_name()
         if current == "Snapshots":
             self.update_details()
@@ -316,6 +348,7 @@ class VMWorkspace(Gtk.Box):
         self.owner.enable()
 
     def _allowed(self, op="console"):
+        """Check whether the requested action is available."""
         return (
             not self.disposed
             and self.owner.tabs.get(self.pair) is self
@@ -324,6 +357,7 @@ class VMWorkspace(Gtk.Box):
         )
 
     def open_serial(self):
+        """Open the guest serial console."""
         if not self._allowed("serial"):
             return
         if not self.serial.get_children():
@@ -335,6 +369,7 @@ class VMWorkspace(Gtk.Box):
         self.view.set_visible_child_name("Console")
 
     def open_display(self, reconnect=False):
+        """Connect the graphical guest display."""
         if self.connecting or not self._allowed():
             return
         # Switching the stack can synchronously re-enter this method.
@@ -350,11 +385,13 @@ class VMWorkspace(Gtk.Box):
             return
 
         def failed(reason):
+            """Report a display connection failure."""
             if self.connecting is request:
                 self.connecting = None
                 self.owner.error(reason)
 
         def loaded(data):
+            """Attach the completed display connection."""
             if self.connecting is request:
                 self.connecting = None
                 if self._allowed():
@@ -366,9 +403,11 @@ class VMWorkspace(Gtk.Box):
         )
 
     def _title(self):
+        """Format the display title."""
         return self.name_ + " · " + self.owner.host_label(self.host)
 
     def _attach(self, protocol, uuid, heads):
+        """Connect the active console to the workspace."""
         if uuid != self.uuid:
             raise ValueError("Guest identity changed while connecting the display")
         guest_os = (self.owner.vm(*self.pair) or {}).get("os")
@@ -403,10 +442,12 @@ class VMWorkspace(Gtk.Box):
         self.owner.enable()
 
     def _screenshot(self):
+        """Capture a screenshot of the current display."""
         view = self.viewer
         self.owner.safe(lambda: view.screenshot(choose(self.owner, "Save PNG", True)))
 
     def _embed(self):
+        """Place the console in its embedded container."""
         self.bar.pack_start(self.console_controls, True, True, 0)
         self.graphical.pack_start(self.console_body, True, True, 0)
         describe(self.move, "Move Display to New Window")
@@ -414,6 +455,7 @@ class VMWorkspace(Gtk.Box):
         self.graphical.show_all()
 
     def toggle_detach(self):
+        """Move the console between embedded and detached views."""
         if self.detached:
             self.detached.close()
             return
@@ -430,6 +472,7 @@ class VMWorkspace(Gtk.Box):
         self.owner.enable()
 
     def _reattach(self, window, *_):
+        """Restore the detached console to the workspace."""
         if window is self.detached:
             self.detached = None
             window.remove(self.console_body)
@@ -450,12 +493,16 @@ class VMWorkspace(Gtk.Box):
         if window:
             window.destroy()  # Owns both the body and its controls.
         else:
+
             for widget in (self.console_controls, self.console_body):
                 if widget:
                     widget.destroy()
+
         self.viewer = self.console_body = self.console_controls = self.move = None
+
         for term in self.serial.get_children():
             term.destroy()
+
         if self.ssh_session is not None:
             self.ssh_session.destroy()
         if not self.disposed:
@@ -464,23 +511,29 @@ class VMWorkspace(Gtk.Box):
             self.displays.set_visible_child_name("Display")
 
     def _dispose(self, *_):
+        """Release pending work and display resources."""
         self.disposed = True
         self.close_console()
         if self.owner.tabs.get(self.pair) is self:
             self.owner.tabs.pop(self.pair)
 
     def _snapshots(self):
+        """Build the guest snapshot browser."""
         self.snapshots = Gtk.TreeView(model=Gtk.TreeStore(str, str, str, str))
+
         for idx, col in enumerate(("Snapshot", "Created", "Memory", "Description")):
             self.snapshots.append_column(
                 Gtk.TreeViewColumn(col, Gtk.CellRendererText(ypad=6), text=idx)
             )
+
         actions = box()
+
         for op in ("snapshot", "restore", "delete-snapshot"):
             self.controls[op] = button(
                 ACTIONS[op], lambda op=op: self.owner.dispatch(op, self.pair)
             )
             pack(actions, self.controls[op])
+
         pack(
             actions,
             icon_button(
@@ -492,10 +545,12 @@ class VMWorkspace(Gtk.Box):
         return page
 
     def update_details(self):
+        """Request updated guest details."""
         request = self.snapshot_request = object()
         name = self.name_
 
         def loaded(data):
+            """Apply the loaded guest details."""
             if self.snapshot_request is request:
                 self._populate_snapshots(data[1])
 
@@ -504,12 +559,14 @@ class VMWorkspace(Gtk.Box):
         )
 
     def _populate_snapshots(self, snaps):
+        """Populate the snapshot list from libvirt."""
         model = self.snapshots.get_model()
         model.clear()
         by_name = {s["name"]: s for s in snaps}
         nodes = {}
 
         def add_snapshot(name):
+            """Ask for a snapshot name before creating it."""
             if name not in by_name:
                 return None
             if name in nodes:
@@ -530,4 +587,5 @@ class VMWorkspace(Gtk.Box):
 
         for name in by_name:
             add_snapshot(name)
+
         self.snapshots.expand_all()

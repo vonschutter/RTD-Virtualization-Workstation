@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  media.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Browse target ISO stores and transfer images without blocking the GTK desktop.
+#:: Value:        Select media on the machine where the guest will actually run.
+#:: Usage:        Use through the Workstation launcher as the desktop user.
+#:: Examples:     rtd-workstation
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Browse target ISO stores and transfer images without blocking the GTK desktop."""
 
 from pathlib import Path
@@ -27,6 +39,7 @@ FALLBACK = {
 
 
 def versions(owner, system):
+    """Request the supported installer releases."""
     live = getattr(owner, "releases", {}).get(system, [])
     return list(dict.fromkeys(live + FALLBACK.get(system, [])))
 
@@ -39,8 +52,10 @@ def refresh_releases(owner):
     owner.releases = getattr(owner, "releases", {})
 
     def loaded(system, values):
+        """Update release choices after discovery."""
         if values:
             owner.releases[system] = values
+
             for window in Gtk.Window.list_toplevels():
                 if getattr(window, "parent_window", None) is owner and hasattr(
                     window, "update_versions"
@@ -57,6 +72,7 @@ def refresh_releases(owner):
 
 class Manager(Gtk.Dialog):
     def __init__(self, owner, picker=None, *, guest=None):
+        """Build the media browser for the selected host."""
         super().__init__(
             title="Media Manager",
             transient_for=picker or owner,
@@ -104,8 +120,10 @@ class Manager(Gtk.Dialog):
             hosts = [h for h in hosts if h == picker.value("host")]
         # Keep the stable alias for routing; only the label is user-facing.
         self.host = Gtk.ComboBoxText()
+
         for host in hosts:
             self.host.append(host, owner.host_label(host))
+
         if hosts:
             selected = picker.value("host") if picker else owner.host
             self.host.set_active_id(selected if selected in hosts else hosts[0])
@@ -139,6 +157,7 @@ class Manager(Gtk.Dialog):
         pack(area, self.cleanup)
         self.model = Gtk.ListStore(str, str, str, str)
         self.tree = Gtk.TreeView(model=self.model, search_column=0)
+
         for i, title in enumerate(["Image", "Location", "Size"]):
             cell = Gtk.CellRendererText(ypad=2 if owner.classic else 7, ellipsize=3)
             col = Gtk.TreeViewColumn(title, cell, text=i)
@@ -147,6 +166,7 @@ class Manager(Gtk.Dialog):
             col.set_resizable(True)
             col.set_sort_column_id(i)
             self.tree.append_column(col)
+
         self.tree.set_tooltip_column(3)
         area.pack_start(scroll(self.tree), True, True, 0)
         self.path = label()
@@ -178,6 +198,7 @@ class Manager(Gtk.Dialog):
         self.load()
 
     def selection(self, selection):
+        """Read the current media selection."""
         model, it = selection.get_selected()
         self.path.set_text(model[it][3] if it is not None else "")
         self.use.set_sensitive(
@@ -185,6 +206,7 @@ class Manager(Gtk.Dialog):
         )
 
     def drive_changed(self, *_):
+        """Refresh choices for the selected virtual drive."""
         i = self.drive.get_active()
         occupied = i >= 0 and bool(self.drives[i]["path"])
         self.eject.set_sensitive(occupied)
@@ -192,6 +214,7 @@ class Manager(Gtk.Dialog):
         self.selection(self.tree.get_selection())
 
     def change_disc(self, path):
+        """Request a checked disc replacement."""
         index = self.drive.get_active()
         if index < 0:
             return
@@ -219,6 +242,7 @@ class Manager(Gtk.Dialog):
         action = "Attach ISO" if path else "Eject ISO"
 
         def changed(warning):
+            """Update the dialog after a media change."""
             text = f"Attached {Path(path).name}" if path else "Disc ejected"
             self.owner.notify(f"{name} · {text}" + (" · " + warning if warning else ""))
             self.destroy()
@@ -235,6 +259,7 @@ class Manager(Gtk.Dialog):
         )
 
     def work(self, status, fn, done, *, changing=False):
+        """Run the host media operation off the UI thread."""
         self.generation += 1
         generation = self.generation
         self.status.set_text(status)
@@ -246,6 +271,7 @@ class Manager(Gtk.Dialog):
             self.owner.enable()
             self.set_deletable(False)
             self.set_response_sensitive(Gtk.ResponseType.CLOSE, False)
+
         for w in (
             self.tree,
             self.refresh,
@@ -258,6 +284,7 @@ class Manager(Gtk.Dialog):
             w.set_sensitive(False)
 
         def finish(value, failed=False):
+            """Display the completed media operation."""
             if changing:
                 self.owner.busy.discard(self.pair)
                 self.owner.enable()
@@ -266,6 +293,7 @@ class Manager(Gtk.Dialog):
             if changing:
                 self.set_deletable(True)
                 self.set_response_sensitive(Gtk.ResponseType.CLOSE, True)
+
             for w in (
                 self.tree,
                 self.refresh,
@@ -274,6 +302,7 @@ class Manager(Gtk.Dialog):
                 self.download,
             ):
                 w.set_sensitive(True)
+
             self.host.set_sensitive(not self.fixed)
             if self.pair:
                 self.drive.set_sensitive(True)
@@ -287,6 +316,7 @@ class Manager(Gtk.Dialog):
         self.owner.async_call(fn, finish, lambda reason: finish(reason, True))
 
     def load(self, selected_path=None):
+        """Request the host’s current media inventory."""
         self.model.clear()
         if self.pair:
             self.drive.remove_all()
@@ -308,14 +338,17 @@ class Manager(Gtk.Dialog):
             return
 
         def loaded(rows):
+            """Populate the browser from the inventory result."""
             if self.pair:
                 self.instance = rows["instance"]
                 self.drives = rows["drives"]
                 rows = rows["images"]
+
                 for drive in self.drives:
                     self.drive.append_text(
                         drive["dev"] + " · " + (drive["label"] or "Empty")
                     )
+
                 if all(d["path"] for d in self.drives):
                     self.drives.append(dict(dev="", path="", label=""))
                     self.drive.append_text("New temporary CD/DVD drive")
@@ -323,6 +356,7 @@ class Manager(Gtk.Dialog):
                     next(i for i, d in enumerate(self.drives) if not d["path"])
                 )
             self.rows = {r["path"]: r for r in rows}
+
             for r in rows:
                 path = Path(r["path"])
                 name = (
@@ -331,6 +365,7 @@ class Manager(Gtk.Dialog):
                     else f"{r['distribution']} {r['version']} {r['edition']} · {path.name[:12]}"
                 )
                 self.add_row(path, name, r["size"], str(path) == selected_path)
+
             count = "1 image" if len(rows) == 1 else f"{len(rows)} images"
             folder = transport.media_directory(uri) or "~/Virtual-DVDs/Downloaded"
             hint = f"Add ISO copies to {folder}."
@@ -355,6 +390,7 @@ class Manager(Gtk.Dialog):
         )
 
     def add_row(self, path, name, size, select):
+        """Add one image to the media list."""
         amount = (
             f"{size / 2**30:.2f} GiB" if size >= 2**30 else f"{size / 2**20:.2f} MiB"
         )
@@ -364,9 +400,11 @@ class Manager(Gtk.Dialog):
             self.tree.scroll_to_cell(self.model.get_path(it))
 
     def clean_media(self):
+        """Review media eligible for cleanup."""
         uri = self.owner.hosts[self.host.get_active_id()]
 
         def choose_copy(rows):
+            """Ask which image to copy to the host."""
             if not rows:
                 self.status.set_text("No staged media copies on this host.")
                 return
@@ -404,6 +442,7 @@ class Manager(Gtk.Dialog):
         )
 
     def add_image(self):
+        """Start an image transfer to the selected store."""
         if self.pair and self.owner.hosts.get(self.pair[0]) != self.uri:
             self.status.set_text(
                 "Host connection changed. Close and reopen this window."
@@ -418,14 +457,17 @@ class Manager(Gtk.Dialog):
                     return
 
                 def selected(size):
+                    """Accept the local file chooser result."""
                     self.status.set_text(
                         "Local file selected. The original stays in its current folder."
                     )
+
                     for row in self.model:
                         if row[3] == file:
                             self.tree.get_selection().select_iter(row.iter)
                             self.tree.scroll_to_cell(row.path)
                             return
+
                     self.add_row(path, path.name, size, True)
 
                 self.work("Checking image…", lambda: path.stat().st_size, selected)
@@ -440,7 +482,9 @@ class Manager(Gtk.Dialog):
             )
 
     def download_image(self):
+        """Collect distribution and version for download."""
         options = {}
+
         for system, title in [
             ("ubuntu", "Ubuntu Server"),
             ("ubuntu", "Ubuntu Desktop"),
@@ -448,6 +492,7 @@ class Manager(Gtk.Dialog):
             ("fedora", "Fedora Server"),
             ("opensuse", "openSUSE"),
         ]:
+
             for release in versions(self.owner, system):
                 desktop = title == "Ubuntu Desktop"
                 if desktop and release == "22.04":
@@ -457,6 +502,7 @@ class Manager(Gtk.Dialog):
                     release,
                     "ubuntu-gnome" if desktop else "",
                 )
+
         choice = form(
             self, "Download official ISO", [("Installer", list(options))], "Download"
         )
@@ -472,6 +518,7 @@ class Manager(Gtk.Dialog):
             )
 
             def started(result):
+                """Track the requested media download."""
                 self.destroy()
                 self.owner.started(result)
 
@@ -482,6 +529,7 @@ class Manager(Gtk.Dialog):
             )
 
     def select(self):
+        """Return the selected image to the caller."""
         path = self.path.get_text()
         if self.pair:
             if path:
@@ -490,6 +538,7 @@ class Manager(Gtk.Dialog):
         uri = self.owner.hosts[self.host.get_active_id()]
 
         def loaded(digest):
+            """Present the refreshed media choices."""
             if self.picker:
                 self.picker.use_media(self.rows[path], digest)
                 self.destroy()

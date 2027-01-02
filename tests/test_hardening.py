@@ -1,3 +1,16 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  test_hardening.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Regression tests for isolated deployment, bounded refresh and recovery. No live
+#::               hosts.
+#:: Value:        Catch regressions in hardening before deployment.
+#:: Usage:        Run from the checkout as a normal user, without sudo.
+#:: Examples:     .venv/bin/python -m pytest -q tests/test_hardening.py
+#:: Dependencies: Workstation test environment, pytest and the dependencies in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Regression tests for isolated deployment, bounded refresh and recovery. No live hosts."""
 
 import fcntl
@@ -26,6 +39,7 @@ from rtd_vw import (
 
 @pytest.fixture
 def history(monkeypatch, tmp_path):
+    # Isolate task history from the current user.
     monkeypatch.setattr(store, "ROOT", tmp_path / "db")
     monkeypatch.setattr(store, "SCRIPTS", tmp_path / "scripts")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
@@ -33,6 +47,7 @@ def history(monkeypatch, tmp_path):
 
 
 def test_helpers_preserve_safe_import_path(tmp_path):
+    # Check helpers preserve safe import path.
     command = transport.python(
         "qemu:///system", "import sys;print(sys.flags.safe_path)"
     )
@@ -50,6 +65,7 @@ def test_helpers_preserve_safe_import_path(tmp_path):
 
 
 def test_nonprivate_password_ignored_not_locale(tmp_path, monkeypatch):
+    # Check nonprivate password ignored not locale.
     cfg = tmp_path / "build.inf"
     cfg.write_text(
         "Preference_InitialUserPassword=sample\nPreference_InitialKeyboardLayout=se\n"
@@ -66,6 +82,7 @@ def test_nonprivate_password_ignored_not_locale(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("name,uid", [("wrong", "id"), ("lab", "replacement")])
 def test_reject_reused_domain_name(name, uid):
+    # Reject a different domain that has taken the original guest’s name.
     conn = Mock()
     guest = conn.lookupByUUIDString.return_value
     guest.UUIDString.return_value = uid
@@ -77,6 +94,7 @@ def test_reject_reused_domain_name(name, uid):
 
 
 def test_schema_upgrade_and_read_only_queries(history):
+    # Check schema upgrade and read only queries.
     store.ROOT.mkdir()
     with sqlite3.connect(store.ROOT / "history.db") as c:
         c.execute(
@@ -96,6 +114,7 @@ def test_schema_upgrade_and_read_only_queries(history):
 def test_v1_history_allows_vm_start_after_upgrade(
     history, monkeypatch, has_clone_source
 ):
+    # Check v1 history allows VM start after upgrade.
     store.ROOT.mkdir()
     with sqlite3.connect(store.ROOT / "history.db") as c:
         c.executescript("""
@@ -134,6 +153,7 @@ def test_v1_history_allows_vm_start_after_upgrade(
 
 
 def test_incremental_journal_batch_and_no_duplicate_writes(history, monkeypatch):
+    # Check incremental journal batch and no duplicate writes.
     jobs = ["a" * 32, "b" * 32]
     tasks = [store.start("local", "Test", j) for j in jobs]
     raw = b'[15, "running", "First"]\n'
@@ -158,6 +178,7 @@ def test_incremental_journal_batch_and_no_duplicate_writes(history, monkeypatch)
 
 
 def test_active_lock_and_interrupted_job_recovery(history):
+    # Check active lock and interrupted job recovery.
     job = "c" * 32
     task = store.start("local", "Install", job)
     log = history / (job + ".jsonl")
@@ -177,6 +198,7 @@ def test_active_lock_and_interrupted_job_recovery(history):
 
 
 def test_slow_target_does_not_block_healthy_and_backs_off(history, monkeypatch):
+    # Check slow target does not block healthy and backs off.
     store.add("slow", "qemu+ssh://slow/system")
     store.start("slow", "Slow", "d" * 32)
     store.start("local", "Fast", "e" * 32)
@@ -185,6 +207,7 @@ def test_slow_target_does_not_block_healthy_and_backs_off(history, monkeypatch):
     calls = []
 
     def read(uri, jobs):
+        # Return the fixture read result.
         calls.append(uri)
         if "slow" in uri:
             released.wait(3)
@@ -207,6 +230,7 @@ def test_slow_target_does_not_block_healthy_and_backs_off(history, monkeypatch):
 
 
 def test_persistent_session_and_event_invalidation(monkeypatch):
+    # Check persistent session and event invalidation.
     conn = Mock()
     connect = Mock(return_value=conn)
     monkeypatch.setattr(transport, "connect", connect)
@@ -242,6 +266,7 @@ def test_persistent_session_and_event_invalidation(monkeypatch):
 
 
 def test_disappearing_guest_is_not_a_host_failure(monkeypatch):
+    # Check disappearing guest is not a host failure.
     conn, vanished, guest = Mock(), Mock(), Mock()
     err = libvirt.libvirtError("gone")
     monkeypatch.setattr(err, "get_error_code", lambda: libvirt.VIR_ERR_NO_DOMAIN)
@@ -254,6 +279,7 @@ def test_disappearing_guest_is_not_a_host_failure(monkeypatch):
 
 
 def test_clone_identity_and_guard():
+    # Require an explicit identity choice before cloning the guest.
     args = ["vm", "clone", "Template_lab", "--name", "test"]
     with pytest.raises(SystemExit):
         cli.parser().parse_args(args)
@@ -278,6 +304,7 @@ def test_clone_identity_and_guard():
 
 
 def test_clone_source_guard(history):
+    # Recheck the source before applying the clone plan.
     uid = "lab-id"
     uri = "qemu:///system"
     task = store.start("local", "clone result", "d" * 32, clone_source=uid)
@@ -290,6 +317,7 @@ def test_clone_source_guard(history):
 
 @pytest.fixture
 def media(history, monkeypatch):
+    # Simulate media discovery.
     conn = Mock()
     monkeypatch.setattr(target.libvirt, "open", lambda uri: conn)
     vol = conn.storagePoolLookupByName.return_value.storageVolLookupByName.return_value
@@ -319,6 +347,7 @@ def media(history, monkeypatch):
     "reason", ["active", "other", "snapshot", "changed", "worker", "saved"]
 )
 def test_staged_cleanup_refuses_unsafe_media(media, reason):
+    # Check staged cleanup refuses unsafe media.
     token, guest, vol, log, path = media
     if reason == "active":
         guest.isActive.return_value = True
@@ -343,10 +372,12 @@ def test_staged_cleanup_refuses_unsafe_media(media, reason):
 
 
 def test_cleanup_rechecks_stopped_guest_after_eject(media):
+    # Check cleanup rechecks stopped guest after eject.
     token, guest, vol, _, _ = media
     assert target.staged_media("qemu:///system")[0]["token"] == token
 
     def eject(xml, flags):
+        # Record an ejection request.
         assert ET.fromstring(xml).find("source") is None
         assert flags == libvirt.VIR_DOMAIN_AFFECT_CONFIG
         guest.XMLDesc.return_value = "<domain/>"
@@ -359,13 +390,16 @@ def test_cleanup_rechecks_stopped_guest_after_eject(media):
 
 
 def test_event_refresh_only_invalidates_one_domain(monkeypatch):
+    # Check event refresh only invalidates one domain.
     conn = Mock()
     guests = [Mock(), Mock()]
+
     for idx, guest in enumerate(guests):
         guest.UUIDString.return_value = str(idx)
         guest.name.return_value = f"guest{idx}"
         guest.info.return_value = (1, 0, 2048, 2, 1)
         guest.XMLDesc.return_value = "<domain/>"
+
     conn.getAllDomainStats.return_value = [(guest, {}) for guest in guests]
     monkeypatch.setattr(transport, "connect", lambda _: conn)
     topology = Mock(return_value={})
@@ -380,6 +414,7 @@ def test_event_refresh_only_invalidates_one_domain(monkeypatch):
 
 
 def test_remote_journal_reader_runs_standalone(history, monkeypatch):
+    # Check remote journal reader runs standalone.
     import sys
 
     job = "b" * 32
@@ -392,6 +427,7 @@ def test_remote_journal_reader_runs_standalone(history, monkeypatch):
 
 
 def test_desktop_preferences_remain_responsive_under_exclusive_lock(history):
+    # Check desktop preferences remain responsive under exclusive lock.
     store.put("favorites", ["before"])
     errors = []
     with store.desktop_preferences(errors.append):
@@ -442,6 +478,7 @@ def test_clone_cancellation_only_between_safe_phases(history, monkeypatch, durin
     calls = []
 
     def step(phase):
+        # Advance the simulated deployment.
         calls.append(phase)
         if phase == during:
             assert cli.dispatch(cli.parser().parse_args(["task", "cancel", str(task)]))[
@@ -450,6 +487,7 @@ def test_clone_cancellation_only_between_safe_phases(history, monkeypatch, durin
             assert store.copying(p["uri"], p["source_uuid"])
 
     def run(args, timeout):
+        # Capture the requested worker command.
         if args[0] == "virt-clone":
             assert timeout == 21600
             step("copy")
@@ -460,6 +498,7 @@ def test_clone_cancellation_only_between_safe_phases(history, monkeypatch, durin
     monkeypatch.setattr(cloning, "run", run)
 
     def personalize(*_):
+        # Record the guest personalization request.
         step("agent")
         calls.append("stopped")
 
@@ -486,6 +525,7 @@ def test_clone_cancellation_only_between_safe_phases(history, monkeypatch, durin
 
 
 def test_cancel_rejects_non_clone_deployments(history, monkeypatch):
+    # Check cancel rejects non clone deployments.
     control = Mock()
     monkeypatch.setattr(transport, "control", control)
     task = store.start("local", "Deploy guest", "c" * 32)
@@ -495,6 +535,7 @@ def test_cancel_rejects_non_clone_deployments(history, monkeypatch):
 
 
 def test_live_iso_tray_preserves_controller_and_disks():
+    # Check live ISO tray preserves controller and disks.
     dom = Mock()
     xml = ET.fromstring("""<domain><devices>
       <disk type="file" device="disk"><source file="/disk"/><target dev="vda"/></disk>
@@ -523,6 +564,7 @@ def test_live_iso_tray_preserves_controller_and_disks():
 
 @pytest.mark.parametrize("bus", ["usb", "scsi"])
 def test_hotplug_temporary_cdrom(bus):
+    # Attach installer media without persisting an unintended drive change.
     dom = Mock()
     xml = ET.fromstring(f"""<domain><devices><controller type="{bus}"/>
         <disk device="disk"><target dev="sda"/></disk></devices></domain>""")
@@ -537,6 +579,7 @@ def test_hotplug_temporary_cdrom(bus):
 
 
 def test_live_iso_checks_identity_and_rolls_back_unused_copy(history, monkeypatch):
+    # Check live ISO checks identity and rolls back unused copy.
     conn, dom, pool, volume = Mock(), Mock(), Mock(), Mock()
     guest = dict(uuid="123", name="demo")
     uri = "qemu:///system"
@@ -556,6 +599,7 @@ def test_live_iso_checks_identity_and_rolls_back_unused_copy(history, monkeypatc
     monkeypatch.setattr(target, "live_pool", lambda *_: pool)
 
     def upload(c, p, path, name):
+        # Simulate a storage upload.
         assert c == conn and p == pool and path == source
         copy = history / name
         copy.write_bytes(source.read_bytes())

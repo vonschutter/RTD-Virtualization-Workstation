@@ -1,3 +1,16 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  processors.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Read-only host and guest CPU inspection, compatibility guidance and offline CPU
+#::               drafts.
+#:: Value:        Identify incompatible processors before moving a guest.
+#:: Usage:        Use through the installed rtd-vw command as a regular user.
+#:: Examples:     rtd-vw host list
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Read-only host and guest CPU inspection, compatibility guidance and offline CPU drafts."""
 
 import re
@@ -56,11 +69,13 @@ def capabilities(conn, xml, machine=None, arch=None, virt_type="kvm"):
 
 
 def inspect_host(uri):
+    """Collect processor details for the selected host."""
     with closing(transport.connect(uri)) as conn:
         return host_details(conn, uri)
 
 
 def host_details(conn, uri, root=None):
+    """Format the host processor inventory."""
     typ = root.find("os/type") if root is not None else None
     data = capabilities(
         conn,
@@ -161,6 +176,7 @@ def windows_check(host, guest=None):
 
 
 def layout_text(topology):
+    """Describe the socket, core and thread layout."""
     return " × ".join(
         f"{topology[key]} {key.rstrip('s') if topology[key] == '1' else key}"
         for key in ("sockets", "dies", "clusters", "cores", "threads")
@@ -169,6 +185,7 @@ def layout_text(topology):
 
 
 def summary(host):
+    """Summarize processor capabilities."""
     return "\n".join(
         filter(
             None,
@@ -187,6 +204,7 @@ def summary(host):
 
 
 def report(host):
+    """Build the compatibility report."""
     flags = host.get("flags", [])
     return "\n\n".join(
         [
@@ -201,6 +219,7 @@ def report(host):
 
 
 def guest_info(root):
+    """Extract the processor model from a guest definition."""
     cpu = root.find("cpu")
     model = root.findtext("cpu/model")
     mode = (
@@ -251,6 +270,7 @@ def guest_info(root):
 
 
 def guest_summary(guest):
+    """Format guest processor settings for display."""
     mode = MODES.get(guest["mode"], guest["mode"])
     if guest.get("model"):
         mode += " · " + guest["model"]
@@ -309,6 +329,7 @@ def edit_cpu(root, host, mode, model, sockets, cores, threads):
 
 
 def profile_info(profile):
+    """Read processor settings from a deployment profile."""
     return {
         "vcpus": profile.cores * profile.sockets * profile.threads,
         "memory": profile.memory_mib,
@@ -331,8 +352,10 @@ def model_flags(conn, root, vm, host):
         return None
     cpu = ET.Element("cpu")
     ET.SubElement(cpu, "model").text = name
+
     for node in root.findall("cpu/feature"):
         cpu.append(deepcopy(node))
+
     try:
         expanded = ET.fromstring(
             conn.baselineHypervisorCPU(
@@ -357,6 +380,7 @@ def model_flags(conn, root, vm, host):
 
 
 def clone_check(host, guest, size):
+    """Check the proposed clone’s processor requirements."""
     if not guest.get("windows11"):
         return "", False
     if size:
@@ -368,6 +392,7 @@ def clone_check(host, guest, size):
 
 
 def first_disk_gib(dom, root):
+    """Read the first disk capacity in GiB."""
     disk = root.find("./devices/disk[@device='disk']/target")
     if disk is not None and disk.get("dev"):
         try:
@@ -435,9 +460,11 @@ def migration_check(conn, root, source, destination):
         if "models" in destination and vm["model"] not in destination["models"]:
             notes.append(f"{vm['model']} is not listed as usable on the destination.")
         cpu = deepcopy(root.find("cpu"))
+
         for child in list(cpu):
             if child.tag not in {"model", "vendor", "feature"}:
                 cpu.remove(child)
+
         try:
             result = conn.compareHypervisorCPU(
                 None,

@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  test_install.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Stage local and streamed installs to check packaging without changing the host.
+#:: Value:        Catch regressions in install before deployment.
+#:: Usage:        Run from the checkout as a normal user, without sudo.
+#:: Examples:     .venv/bin/python -m pytest -q tests/test_install.py
+#:: Dependencies: Workstation test environment, pytest and the dependencies in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Stage local and streamed installs to check packaging without changing the host."""
 
 import os
@@ -11,8 +23,10 @@ import pytest
 @pytest.fixture(autouse=True)
 def headless_installer(monkeypatch):
     """Never open progress windows on the developer's desktop."""
+
     for key in ("DISPLAY", "WAYLAND_DISPLAY", "SUDO_UID", "SUDO_GID"):
         monkeypatch.delenv(key, raising=False)
+
     monkeypatch.setenv("TERM", "dumb")
 
 
@@ -20,6 +34,7 @@ def headless_installer(monkeypatch):
     "frontend", ["zenity", "zenity3", "dialog", "rejected-zenity", "rejected-dialog"]
 )
 def test_installer_progress_frontends(tmp_path, frontend):
+    # Compare phase updates across terminal and graphical progress views.
     # Give dialog a terminal even when the installer has no interactive stdin.
     # Record the viewers' actual stdin, without depending on GTK or curses.
     installer = Path(__file__).resolve().parents[1] / "install.sh"
@@ -37,6 +52,7 @@ def test_installer_progress_frontends(tmp_path, frontend):
     original = tmp_path / "desktop" / f"gtk-{env['ZENITY_MAJOR']}.0" / "gtk.css"
     original.parent.mkdir(parents=True)
     original.write_text("/* desktop preferences */")
+
     for viewer in ("zenity", "dialog"):
         path = tmp_path / viewer
         path.write_text(
@@ -56,6 +72,7 @@ fi
             + "echo viewer-output\n"
         )
         path.chmod(0o755)
+
     master, terminal = os.openpty()
     try:
         result = subprocess.run(
@@ -108,6 +125,7 @@ fi
 
 
 def test_closed_progress_window_preserves_failure(tmp_path):
+    # Check closed progress window preserves failure.
     viewer = tmp_path / "zenity"
     viewer.write_text(
         '#!/bin/bash\nif [[ $1 == --version ]]; then echo 4.2; exit; fi\nread -r line\necho "$line" > "$TMPDIR/first"\n'
@@ -146,11 +164,13 @@ def test_closed_progress_window_preserves_failure(tmp_path):
 
 
 def test_staged_install_and_upgrade(tmp_path):
+    # Verify both fresh installation and replacement under a redirected root.
     checkout = Path(__file__).resolve().parents[1]
     stage = tmp_path / "staging root"
     env = dict(os.environ, DESTDIR=str(stage), XDG_DATA_HOME=str(tmp_path / "data"))
     app = stage / "opt/rtd-virtualization-workstation"
     menu = stage / "usr/local/share/applications/rtd-vw.desktop"
+
     for attempt in range(2):
         log = subprocess.check_output(
             [checkout / "install.sh"], cwd=tmp_path, env=env, text=True
@@ -164,6 +184,7 @@ def test_staged_install_and_upgrade(tmp_path):
         assert "Icon=/opt/rtd-virtualization-workstation/rtd_vw/rtd-vw.svg" in menu.read_text()
         assert (app / "rtd_vw/rtd-vw.svg").is_file()
         assert "rtd_vw/rtd-vw.svg" in (app / ".rtd-files").read_text()
+
         for asset in (
             "doc/HELP.md",
             "doc/images/desktop.png",
@@ -171,6 +192,7 @@ def test_staged_install_and_upgrade(tmp_path):
             "packaging/installer.css",
         ):
             assert (app / asset).read_bytes() == (checkout / asset).read_bytes()
+
         assert (app / "rtd_vw/console.py").read_bytes() == (
             checkout / "rtd_vw/console.py"
         ).read_bytes()
@@ -180,6 +202,7 @@ def test_staged_install_and_upgrade(tmp_path):
         )
         if attempt == 0:
             (app / "rtd_vw/console.py").write_text("outdated")
+
     subprocess.run(
         [app / "rtd-workstation", "host", "list", "--json"],
         cwd=tmp_path,
@@ -189,6 +212,7 @@ def test_staged_install_and_upgrade(tmp_path):
 
 
 def run_helper(script, *args):
+    # Run the installer helper with isolated settings.
     return subprocess.run(
         [
             "bash",
@@ -207,6 +231,8 @@ def run_helper(script, *args):
 
 
 def test_package_plans_and_derivatives():
+    # Resolve distribution derivatives to their parent package manager.
+
     for distro, like, manager, binding, tools in (
         ("ubuntu", "debian", "apt-get", "gir1.2-spiceclientgtk-3.0", "virt-install"),
         (
@@ -249,6 +275,7 @@ install_packages "${packages[@]}"
 
 
 def test_installer_fails_closed():
+    # Stop installation when required runtime checks fail.
     assert run_helper("ID=unknown; ID_LIKE=; detect_family").returncode != 0
     failed = run_helper("""
 manager=apt-get
@@ -259,6 +286,7 @@ install_packages python3
 
 
 def test_legacy_debian_package_name():
+    # Recognize the earlier package name during Debian migration.
     result = run_helper("""
 manager=apt-get
 apt-get() { echo "$@"; }
@@ -269,6 +297,7 @@ install_packages python3
 
 
 def test_read_only_check_does_not_invoke_installer():
+    # Check read only check does not invoke installer.
     result = run_helper("""
 app=/opt/rtd-virtualization-workstation
 install_packages() { echo "unexpected install"; exit 42; }
@@ -279,6 +308,7 @@ ensure_prerequisites --check
 
 
 def test_ubuntu_cd_key_fingerprint():
+    # Compare the bundled Ubuntu image signing key with its expected identity.
     checkout = Path(__file__).resolve().parents[1]
     result = subprocess.run(
         ["gpg", "--batch", "--show-keys", "--with-colons", "packaging/ubuntu-cd.asc"],
@@ -295,6 +325,7 @@ def test_ubuntu_cd_key_fingerprint():
 
 
 def test_stream_and_download_clone_current_sources(tmp_path):
+    # Check stream and download clone current sources.
     import shutil
 
     checkout = Path(__file__).resolve().parents[1]
@@ -309,10 +340,12 @@ def test_stream_and_download_clone_current_sources(tmp_path):
     )
 
     def git(*args):
+        # Invoke Git against the fixture checkout.
         return subprocess.check_output(["git", *args], cwd=mirror, env=env)
 
     git("init", "-q", "-b", "master")
     # Use the working files, including changes not published to GitHub.
+
     for name in (
         ".gitignore",
         "README.md",
@@ -323,10 +356,12 @@ def test_stream_and_download_clone_current_sources(tmp_path):
         "pyproject.toml",
     ):
         shutil.copy2(checkout / name, mirror / name)
+
     for name in ("rtd_vw", "packaging", "examples", "tools", "tests", "doc"):
         shutil.copytree(
             checkout / name, mirror / name, ignore=shutil.ignore_patterns("__pycache__")
         )
+
     git("add", ".")
     git(
         "-c",
@@ -367,6 +402,7 @@ def test_stream_and_download_clone_current_sources(tmp_path):
         "advance master",
     )
     latest = git("rev-parse", "HEAD").decode().strip()
+
     for mode in ("pipe", "file", "revision", "development", "checkout"):
         stage = tmp_path / mode
         cmd = ["bash"] if mode == "pipe" else ["bash", str(downloaded)]
@@ -392,8 +428,10 @@ def test_stream_and_download_clone_current_sources(tmp_path):
             assert f"Installing verified checkout: {revision}".encode() in result.stdout
         app = stage / "opt/rtd-virtualization-workstation"
         expected = checkout if mode in ("revision", "checkout") else mirror
+
         for name in ("doc/README.md", "install.sh"):
             assert (app / name).read_bytes() == (expected / name).read_bytes()
+
         assert not list(scratch.iterdir())
 
     env["GIT_CONFIG_KEY_0"] = f"url.{(tmp_path / 'missing').as_uri()}.insteadOf"
@@ -409,14 +447,17 @@ def test_stream_and_download_clone_current_sources(tmp_path):
 
 @pytest.mark.parametrize("manager", ["apt-get", "dnf", "zypper"])
 def test_bootstrap_installs_git_and_propagates_child_failure(tmp_path, manager):
+    # Check bootstrap installs Git and propagates child failure.
     checkout = Path(__file__).resolve().parents[1]
     script = (checkout / "install.sh").read_bytes()
     directory = tmp_path / manager
     directory.mkdir()
+
     for tool in ("mktemp", "rm", "mkdir", "chmod", "cp"):
         (directory / tool).symlink_to("/usr/bin/" + tool)
 
     def executable(name, text):
+        # Create a test executable in the isolated path.
         path = directory / name
         path.write_text("#!/bin/bash\nset -eu\n" + text)
         path.chmod(0o755)
@@ -441,6 +482,7 @@ echo 'exit 37' > "$dest/install.sh"
     )
 
     def bootstrap(revision):
+        # Run the bootstrap using the staged inputs.
         return subprocess.run(
             ["/bin/bash", "-s", "--", "--revision", revision],
             input=script,
@@ -460,13 +502,16 @@ echo 'exit 37' > "$dest/install.sh"
 
 
 def test_launcher_preflight_uses_selected_python_and_skips_cli(tmp_path):
+    # Check launcher preflight uses selected Python and skips CLI.
     import shutil
 
     checkout = Path(__file__).resolve().parents[1]
     root = tmp_path / "test checkout"
     (root / "packaging").mkdir(parents=True)
+
     for name in ("rtd-workstation", "packaging/prerequisites.sh", "install.sh"):
         shutil.copy2(checkout / name, root / name)
+
     python = root / ".venv/bin/python"
     python.parent.mkdir(parents=True)
     python.write_text("""#!/bin/bash
@@ -495,8 +540,11 @@ if [[ $1 == -I ]]; then exit "$PROBE_STATUS"; fi
 
 
 def test_documentation_links_resolve():
+    # Resolve local handbook links in the checkout.
     root = Path(__file__).resolve().parents[1]
+
     for guide in [*root.glob("*.md"), *(root / "doc").glob("*.md")]:
+
         for link in re.findall(r"\]\(([^)]+)\)", guide.read_text()):
             if link.startswith(("#", "https:", "http:")):
                 continue
@@ -505,6 +553,7 @@ def test_documentation_links_resolve():
 
 
 def test_guide_topics_and_local_screenshots():
+    # Check guide topics and local screenshots.
     import re
     from rtd_vw.help_viewer import anchor
 
@@ -518,6 +567,7 @@ def test_guide_topics_and_local_screenshots():
     assert links and links <= targets, links - targets
     images = re.findall(r"^!\[[^]]+\]\((.+)\)$", source, re.MULTILINE)
     assert images
+
     for name in images:
         assert re.fullmatch(r"images/[\w-]+\.png", name)
         assert (root / "doc" / name).read_bytes().startswith(b"\x89PNG")
@@ -525,6 +575,7 @@ def test_guide_topics_and_local_screenshots():
 
 @pytest.mark.parametrize("legacy", [False, True])
 def test_uninstall_then_standalone_purge(tmp_path, legacy):
+    # Remove tracked packages even after the launcher has been uninstalled.
     installer = Path(__file__).resolve().parents[1] / "install.sh"
     env = dict(os.environ, DESTDIR=str(tmp_path))
     app = tmp_path / "opt/rtd-virtualization-workstation"
@@ -547,6 +598,7 @@ def test_uninstall_then_standalone_purge(tmp_path, legacy):
         ".rtd-files",
         disk.name,
     }
+
     for _ in range(2):
         subprocess.run(
             ["bash", "-s", "--", "--purge"],
@@ -555,11 +607,13 @@ def test_uninstall_then_standalone_purge(tmp_path, legacy):
             env=env,
             check=True,
         )
+
     assert list(app.iterdir()) == [disk]
     assert disk.read_text() == "guest"
 
 
 def test_purge_is_confined_to_owned_files(tmp_path):
+    # Check purge is confined to owned files.
     installer = Path(__file__).resolve().parents[1] / "install.sh"
     env = dict(os.environ, DESTDIR=str(tmp_path))
     app = tmp_path / "opt/rtd-virtualization-workstation"
@@ -577,6 +631,7 @@ def test_purge_is_confined_to_owned_files(tmp_path):
 
 @pytest.mark.parametrize("backend", ["deb", "rpm"])
 def test_package_receipt_and_dependency_guard(tmp_path, backend):
+    # Check package receipt and dependency guard.
     # Exercise the actual receipt functions with isolated state and mock package tools.
     installer = Path(__file__).resolve().parents[1] / "install.sh"
     functions = (
@@ -631,6 +686,7 @@ test ! -e receipt
     ],
 )
 def test_installer_and_desktop_agree_on_rdp_packages(distro, like, manager, plugin):
+    # Check installer and desktop agree on RDP packages.
     from rtd_vw import rdp
 
     result = run_helper(
@@ -656,6 +712,7 @@ install_rdp_client
 
 
 def test_repair_mode_staging_is_read_only_and_progress_has_no_copy(tmp_path):
+    # Check repair mode staging is read only and progress has no copy.
     installer = Path(__file__).resolve().parents[1] / "install.sh"
     result = subprocess.run(
         [installer, "--repair"],
@@ -675,6 +732,7 @@ def test_repair_mode_staging_is_read_only_and_progress_has_no_copy(tmp_path):
 
 
 def test_launcher_repair_requires_consent_and_rechecks(tmp_path):
+    # Check launcher repair requires consent and rechecks.
     root = Path(__file__).resolve().parents[1]
     (tmp_path / "packaging").mkdir()
     (tmp_path / "packaging/prerequisites.sh").write_text(
@@ -688,6 +746,7 @@ def test_launcher_repair_requires_consent_and_rechecks(tmp_path):
         .replace("/usr/bin/sudo", str(tmp_path / "sudo"))
     )
     launcher.chmod(0o755)
+
     for name, script in {
         "install.sh": 'echo "$1" >> actions; touch repaired',
         "pkexec": 'exec "$@"',
@@ -700,6 +759,7 @@ def test_launcher_repair_requires_consent_and_rechecks(tmp_path):
         tool.chmod(0o755)
 
     def launch(response):
+        # Invoke the staged launcher without starting the real desktop.
         return subprocess.run(
             [launcher],
             cwd=tmp_path,

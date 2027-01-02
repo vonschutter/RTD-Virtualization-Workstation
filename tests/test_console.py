@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  test_console.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      No host connections or USB transfers: use only XML and isolated GTK sessions.
+#:: Value:        Catch regressions in console before deployment.
+#:: Usage:        Run from the checkout as a normal user, without sudo.
+#:: Examples:     .venv/bin/python -m pytest -q tests/test_console.py
+#:: Dependencies: Workstation test environment, pytest and the dependencies in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """No host connections or USB transfers: use only XML and isolated GTK sessions."""
 
 import os
@@ -9,6 +21,7 @@ from rtd_vw import profile, providers, target
 
 
 def test_spice_guest_configuration():
+    # Verify the guest definition includes the SPICE display and channel settings.
     p = profile.Profile(
         schema_version=1, name="lab", password_ref="keyring://rtd/lab", monitors=3
     )
@@ -31,6 +44,7 @@ def test_spice_guest_configuration():
 
 
 def test_existing_guest_spice_draft_preserves_devices():
+    # Check existing guest SPICE draft preserves devices.
     from rtd_vw.hardware import spice_devices
     from rtd_vw.console import monitor_layout
 
@@ -59,11 +73,13 @@ def test_existing_guest_spice_draft_preserves_devices():
 )
 @pytest.mark.parametrize("protocol", ["spice", "vnc"])
 def test_console_retry_lifecycle(monkeypatch, protocol):
+    # Track reconnect attempts through session teardown.
     from rtd_vw import console
 
     attempts = []
 
     def failed(uri, uid, children, cancelled):
+        # Simulate a failed console connection.
         attempts.append((uri, uid))
         raise OSError("isolated test")
 
@@ -100,6 +116,7 @@ def test_console_retry_lifecycle(monkeypatch, protocol):
 )
 @pytest.mark.parametrize("protocol", ["spice", "vnc"])
 def test_scaling_independent_of_guest_resolution(monkeypatch, protocol):
+    # Check scaling independent of guest resolution.
     from rtd_vw import console
 
     monkeypatch.setattr(console.Display, "start", lambda self: None)
@@ -140,6 +157,7 @@ def test_scaling_independent_of_guest_resolution(monkeypatch, protocol):
     reason="GTK display needed",
 )
 def test_spice_sends_viewport_resolution_on_agent_connect_and_resize(monkeypatch):
+    # Check SPICE sends viewport resolution on agent connect and resize.
     from unittest.mock import Mock
 
     from rtd_vw import console
@@ -160,6 +178,7 @@ def test_spice_sends_viewport_resolution_on_agent_connect_and_resize(monkeypatch
     win.show_all()
 
     def flush():
+        # Drain queued display callbacks.
         assert d.resize_timer
         console.GLib.source_remove(d.resize_timer)
         d.send_resolution()
@@ -202,6 +221,7 @@ def test_spice_sends_viewport_resolution_on_agent_connect_and_resize(monkeypatch
 
 
 def test_local_graphics_does_not_wait_for_libvirt(monkeypatch):
+    # Check local graphics does not wait for libvirt.
     from unittest.mock import Mock
     from rtd_vw import console
 
@@ -224,6 +244,7 @@ def test_local_graphics_does_not_wait_for_libvirt(monkeypatch):
 
 
 def test_remote_graphics_bridge_supports_leap_python():
+    # Check remote graphics bridge supports leap Python.
     import ast
     import shlex
     from rtd_vw import console, transport
@@ -250,6 +271,7 @@ def test_remote_spice_lease_blocks_only_a_second_main_channel():
     cmd = [sys.executable, "-P", "-c", BRIDGE, uid, "test:///default"]
 
     def attempt(role):
+        # Record a connection attempt.
         return subprocess.run([*cmd, role], capture_output=True, timeout=5).returncode
 
     with socket.socket(socket.AF_UNIX) as lease:
@@ -267,12 +289,14 @@ def test_remote_spice_lease_blocks_only_a_second_main_channel():
     reason="GTK display needed",
 )
 def test_remote_busy_shows_reconnect_without_retry_loop(monkeypatch):
+    # Check remote busy shows reconnect without retry loop.
     import sys
     from rtd_vw import console
 
     roles = []
 
     def competing(uri, script, uid, scope, role):
+        # Simulate a competing viewer.
         roles.append(role)
         return [sys.executable, "-P", "-c", "raise SystemExit(75)"]
 
@@ -305,6 +329,7 @@ def test_remote_busy_shows_reconnect_without_retry_loop(monkeypatch):
     reason="GTK display needed",
 )
 def test_spice_retry_storm_pauses_but_stable_sessions_recover(monkeypatch):
+    # Check SPICE retry storm pauses but stable sessions recover.
     from rtd_vw import console
 
     monkeypatch.setattr(console.Display, "spice", lambda self: None)
@@ -356,6 +381,7 @@ sys.modules['libvirt'] = types.SimpleNamespace(open=lambda _: conn,
     with ExitStack() as stack:
 
         def launch(role, scope="qemu:///session"):
+            # Record the viewer launch request.
             proc = stack.enter_context(
                 subprocess.Popen(
                     [sys.executable, "-P", "-c", stub + BRIDGE, guest, scope, role],
@@ -385,14 +411,17 @@ sys.modules['libvirt'] = types.SimpleNamespace(open=lambda _: conn,
     reason="GTK display needed",
 )
 def test_takeover_is_confirmed_once_not_replayed_on_retry(monkeypatch):
+    # Check takeover is confirmed once not replayed on retry.
     from rtd_vw import console, widgets
 
     pending = []
 
     def connect(viewer):
+        # Stand in for the display connection.
         viewer.fd()
 
     def stream(uri, uuid, children, token, callback, *, takeover, protocol):
+        # Simulate the display stream.
         assert protocol == "spice"
         pending.append((takeover, callback))
         return -1
@@ -434,11 +463,13 @@ def test_takeover_is_confirmed_once_not_replayed_on_retry(monkeypatch):
 def test_remote_repeated_disconnect_offers_takeover_but_refuses_legacy_loop(
     monkeypatch,
 ):
+    # Check remote repeated disconnect offers takeover but refuses legacy loop.
     from rtd_vw import console, widgets
 
     pending = []
 
     def stream(uri, uuid, children, token, callback, *, takeover, protocol):
+        # Capture stream arguments instead of contacting a guest.
         assert protocol == "spice"
         pending.append((takeover, callback))
         return -1
@@ -488,12 +519,14 @@ def test_remote_repeated_disconnect_offers_takeover_but_refuses_legacy_loop(
     ],
 )
 def test_remote_missing_runtime_pauses_retries(monkeypatch, protocol, status, expected):
+    # Check remote missing runtime pauses retries.
     import sys
     from rtd_vw import console
 
     roles = []
 
     def missing_runtime(uri, script, uid, scope, role):
+        # Simulate an unavailable console dependency.
         roles.append(role)
         return [sys.executable, "-I", "-c", f"raise SystemExit({status})"]
 
@@ -518,6 +551,7 @@ def test_remote_missing_runtime_pauses_retries(monkeypatch, protocol, status, ex
 
 
 def test_single_linux_spice_video_does_not_depend_on_osinfo():
+    # Check single linux SPICE video does not depend on osinfo.
     p = profile.Profile(
         schema_version=1,
         name="desk",
@@ -527,6 +561,7 @@ def test_single_linux_spice_video_does_not_depend_on_osinfo():
     )
 
     def command(**values):
+        # Capture the requested command.
         return target.command(
             p.model_dump() | {"uri": "qemu:///session"} | values, "/media.iso", "seed"
         )
@@ -538,6 +573,7 @@ def test_single_linux_spice_video_does_not_depend_on_osinfo():
 
 
 def test_change_qxl_to_virtio_preserves_address_and_heads(monkeypatch):
+    # Check change qxl to virtio preserves address and heads.
     from rtd_vw import hardware
 
     node = ET.fromstring(
@@ -554,6 +590,7 @@ def test_change_qxl_to_virtio_preserves_address_and_heads(monkeypatch):
 
 
 def test_wayland_fit_only_accepts_current_single_virtual_hint():
+    # Check Wayland fit only accepts current single virtual hint.
     from rtd_vw.guest_display import temporary_layout
 
     spec = ("Virtual-1", "unknown", "unknown", "unknown")
@@ -578,6 +615,7 @@ def test_wayland_fit_only_accepts_current_single_virtual_hint():
     assert temporary_layout(state, 1024, 768) is None
     assert temporary_layout((4, monitors * 2, logical, {}), 2232, 1239) is None
     assert temporary_layout((4, monitors, [], {}), 2232, 1239) is None
+
     for scale, rotation in [(2.0, 0), (1.0, 1)]:
         assert (
             temporary_layout(
@@ -587,6 +625,7 @@ def test_wayland_fit_only_accepts_current_single_virtual_hint():
             )
             is None
         )
+
     preferred[-1]["is-current"] = True
     assert temporary_layout(state, 2232, 1239) == ()
     physical = ("HDMI-1", *spec[1:])
@@ -606,9 +645,11 @@ def test_wayland_fit_only_accepts_current_single_virtual_hint():
 
 
 def test_fit_rejects_locked_remote_and_greeter_sessions(monkeypatch):
+    # Check fit rejects locked remote and greeter sessions.
     from rtd_vw import guest_display
 
     state = "User=1000\nClass=user\nActive=yes\nRemote=no\nLockedHint=no\nType=wayland\nSeat=seat0"
+
     for old, new in (
         ("LockedHint=no", "LockedHint=yes"),
         ("Class=user", "Class=greeter"),
@@ -624,6 +665,7 @@ def test_fit_rejects_locked_remote_and_greeter_sessions(monkeypatch):
 
 
 def test_gnome_fit_validates_guest_and_cancellation(monkeypatch):
+    # Check GNOME fit validates guest and cancellation.
     import threading
     from unittest.mock import Mock
     from rtd_vw import services
@@ -642,11 +684,13 @@ def test_gnome_fit_validates_guest_and_cancellation(monkeypatch):
     cancel = threading.Event()
 
     def fit():
+        # Simulate the guest fit request.
         services.fit_gnome("qemu:///system", "id", (1280, 768), cancel)
 
     fit()
     assert execute.call_args.args[1] == "/usr/bin/python3"
     assert execute.call_args.args[2][-2:] == ["1280", "768"]
+
     for change in (
         xml.replace('heads="1"', 'heads="2"'),
         xml.replace("connected", "disconnected"),
@@ -655,6 +699,7 @@ def test_gnome_fit_validates_guest_and_cancellation(monkeypatch):
         vm.XMLDesc.return_value = change
         with pytest.raises(ValueError):
             fit()
+
     vm.XMLDesc.return_value = xml
     vm.UUIDString.return_value = "other"
     with pytest.raises(ValueError):
@@ -669,6 +714,7 @@ def test_gnome_fit_validates_guest_and_cancellation(monkeypatch):
     reason="GTK display needed",
 )
 def test_blank_surface_wakes_without_reconnect_and_fit_requires_approval(monkeypatch):
+    # Check blank surface wakes without reconnect and fit requires approval.
     from unittest.mock import Mock
     from types import SimpleNamespace
     from rtd_vw import console, widgets

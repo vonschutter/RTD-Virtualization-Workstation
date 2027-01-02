@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  providers.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Build installer inputs at submission time so secrets stay out of profiles.
+#:: Value:        Resolve credentials only when building a deployment request.
+#:: Usage:        Use through the installed rtd-vw command as a regular user.
+#:: Examples:     rtd-vw profile validate examples/ubuntu-dev.yaml
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Build installer inputs at submission time so secrets stay out of profiles."""
 
 import base64
@@ -13,6 +25,7 @@ from . import answers, guest_setup, legacy
 
 
 def password(ref):
+    """Resolve the installer password at submission time."""
     if ref == legacy.REFERENCE:
         return legacy.password()
     value = keyring.get_password("rtd-vw", ref.split("/")[-1])
@@ -22,6 +35,7 @@ def password(ref):
 
 
 def password_hash(secret):
+    """Hash the password for the guest answer file."""
     if isinstance(secret, legacy.CryptHash):
         return str(secret)
     hashed = "[REDACTED]"
@@ -37,6 +51,7 @@ def password_hash(secret):
 
 
 def desktop_setup(p):
+    """Select the desktop configuration actions."""
     # A tools selection on a text server must not turn it into a desktop.
     return p.tools_profile in ("desktop", "vdi") and (
         p.vdi or p.preset == "ubuntu-graphical" or p.distribution == "zorin"
@@ -44,28 +59,11 @@ def desktop_setup(p):
 
 
 def packages(p):
+    """Collect the requested guest package list."""
     extra = []
-    if desktop_setup(p):
-        # Zenity can ask for desktop dependency repairs; the bundle
-        # picker itself uses GTK 3 and no longer requires YAD.
-        extra = ["zenity", "jq"]
-        # The Theme Manager needs GTK 3 and a libarchive reader.
-        # Let pkgsel/Anaconda supply them while the install sources are active.
-        # SUSE's offline media omit bsdtar; resolve it on the target instead.
-        if p.distribution in ("debian", "ubuntu", "kali", "zorin"):
-            extra.extend(
-                ("libarchive-tools", "python3-gi", "gir1.2-gtk-3.0", "libglib2.0-bin")
-            )
-        elif p.distribution in ("fedora", "rhel"):
-            extra.extend(
-                (
-                    "python3-gobject",
-                    "gtk3",
-                    "bsdtar" if p.distribution == "fedora" else "gnome-autoar",
-                )
-            )
-        if p.preset == "fedora-i3":
-            extra.append("feh")
+    # Only the i3 desktop needs this renderer. Setup owns the RTD prerequisites.
+    if desktop_setup(p) and p.preset == "fedora-i3":
+        extra.append("feh")
     if p.rtd_tools != "off" or p.preset.endswith("-minecraft"):
         # Agama offline media may omit Git. Install it once networking is up.
         if p.distribution in ("opensuse", "sles"):
@@ -80,16 +78,6 @@ def packages(p):
                     "python3",
                 ]
             )
-        if (
-            p.distribution in ("opensuse", "sles")
-            and p.version == "tumbleweed"
-            and desktop_setup(p)
-        ):
-            extra.extend(["bsdtar", "typelib-1_0-Gtk-3_0", "xhost"])
-            if p.preset in ("", "opensuse-gnome"):
-                # Theme Studio builds GTK resources with glib2-devel; the
-                # runtime tools only provide GSettings and the schema compiler.
-                extra.extend(["sassc", "glib2-tools", "glib2-devel"])
     if p.vdi and not p.recipe and p.distribution == "kali":
         extra.append("kali-desktop-xfce")
     return sorted(
@@ -152,6 +140,7 @@ MINECRAFT_MANAGER = checkout_file(
 
 
 def desktop_install(p):
+    """Build the desktop installation commands."""
     # A single quoted shell word must survive d-i, YAML, Kickstart and YaST.
     # Compress this local module to keep the preseed late_command short.
     payload = Path(guest_setup.__file__).read_bytes()
@@ -169,19 +158,15 @@ def tools_install(p):
     profile = p.tools_profile
     if profile == "off":
         return ""
-    # Run Core's system configuration, but not its factory-reseal path:
-    # that path assumes an OEM account and grants temporary passwordless sudo.
-    # Workstation owns the login, template shutdown and clone identity.
-    configure = ""
-    if profile != "headless":
-        configure = "bash /opt/rtd/core/rtd-oem-enable-config.sh headless oem; "
-    if desktop_setup(p):
-        configure += desktop_install(p)
-    handoff = "oem" if profile == "headless" else "tools-only"
+    # Never ask for a factory reseal on a configured guest. Workstation owns
+    # seat authorization, clone identity and shutdown; Setup owns all RTD policy.
+    configure = desktop_install(p) if desktop_setup(p) else ""
+    components = "core" if profile == "headless" else "core,desktop"
+    handoff = "oem" if profile == "headless" else "workstation"
     return checkout_file(
         "RTD-Setup",
         "rtd-me.sh.cmd",
-        f"bash rtd-me.sh.cmd --noninteractive --handoff {handoff} --profile {profile}; "
+        f"bash rtd-me.sh.cmd --auto --components {components} --handoff {handoff} --profile {profile}; "
         f'test "$(cat /var/lib/rtd/components-ready)" = {profile}; '
         "test -x /usr/local/bin/rtd-self-update; "
         f"{configure}",
@@ -189,6 +174,7 @@ def tools_install(p):
 
 
 def ubuntu(p, secret=None):
+    """Render Ubuntu installer inputs."""
     hashed = password_hash(secret)
     install = dict(
         version=1,
@@ -250,11 +236,13 @@ def ubuntu(p, secret=None):
 
 
 def script_jobs(p, scripts, trust=False):
+    """Translate user scripts into provisioning jobs."""
     if p.post_install and not trust:
         raise ValueError(
             "Review scripts and explicitly trust guest administrator execution"
         )
     jobs = []
+
     for step in p.post_install:
         job = step.model_dump()
         if step.type != "ansible-pull":
@@ -263,6 +251,7 @@ def script_jobs(p, scripts, trust=False):
                 raise ValueError("Missing, linked or oversized script (24 KiB maximum)")
             job["content"] = path.read_text()
         jobs.append(job)
+
     return jobs
 
 
@@ -278,6 +267,7 @@ def plan(
     virtio_iso=None,
     windows_key="",
 ):
+    """Assemble the host worker request."""
     jobs = script_jobs(p, scripts, trust)
     if (override or commands) and not trust:
         raise ValueError("Review and trust the custom installation content first")
@@ -331,6 +321,7 @@ def plan(
 
 
 def command_job(p, text):
+    """Build an executable guest setup job."""
     if len(text.encode()) > 24576 or "\0" in text:
         raise ValueError(
             "Provide up to 24 KiB of post-install commands without NUL characters."
@@ -440,6 +431,7 @@ d-i finish-install/reboot_in_progress note
 
 
 def fedora(p, secret=None, *, accepted=False):
+    """Render Fedora installer inputs."""
     # F44 treats its own graphical ProgressSpoke as interactive with
     # --non-interactive. A complete Kickstart runs it automatically without that flag.
     keys = "\n".join(
@@ -493,6 +485,7 @@ touch /etc/rtd-installed
 
 
 def suse(p, secret=None):
+    """Render SUSE installer inputs."""
     return answers.suse(p, password_hash(secret), packages(p), tools_install(p))
 
 
@@ -545,6 +538,7 @@ echo "RTD setup for {p.username} is scheduled. Save your work and reboot the gue
 
 
 def zorin(p, secret=None):
+    """Render Zorin installer inputs."""
     text = debian(p, secret)
     late = next(
         line

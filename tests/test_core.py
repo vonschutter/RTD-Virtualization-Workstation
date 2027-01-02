@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  test_core.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Exercise plans and service boundaries without modifying real guests.
+#:: Value:        Catch regressions in the shared provisioning services before deployment.
+#:: Usage:        Run from the checkout as a normal user, without sudo.
+#:: Examples:     .venv/bin/python -m pytest -q tests/test_core.py
+#:: Dependencies: Workstation test environment, pytest and the dependencies in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Exercise plans and service boundaries without modifying real guests."""
 
 import base64
@@ -14,17 +26,21 @@ from rtd_vw import profile, providers, services, store, target, transport
 
 @pytest.fixture
 def isolated(tmp_path, monkeypatch):
+    # Redirect workstation state to the test account.
+
     for name, value in [
         ("ROOT", tmp_path),
         ("SCRIPTS", tmp_path / "scripts"),
         ("PROFILES", tmp_path / "profiles"),
     ]:
         monkeypatch.setattr(store, name, value)
+
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     return tmp_path
 
 
 def guest(**values):
+    # Build a guest profile with selected overrides.
     return profile.Profile.model_validate(
         dict(schema_version=1, name="lab", password_ref="keyring://rtd/lab") | values
     )
@@ -46,12 +62,14 @@ def guest(**values):
     ],
 )
 def test_reject_unsafe_profile(bad):
+    # Reject unsafe fields without echoing credentials in validation errors.
     with pytest.raises(ValueError) as err:
         guest(**bad)
     assert "secret" not in str(err.value)
 
 
 def test_profile_inheritance(tmp_path):
+    # Round-trip an inherited override and reject circular profile references.
     (tmp_path / "base.yaml").write_text(profile.dump(guest()))
     p = profile.parse("extends: base.yaml\ncores: 4", tmp_path)
     assert p.cores == 4 and profile.parse(profile.dump(p)) == p
@@ -72,11 +90,13 @@ def test_profile_inheritance(tmp_path):
     ],
 )
 def test_reject_uri(uri):
+    # Reject unsupported connection addresses before invoking libvirt.
     with pytest.raises(ValueError):
         transport.address(uri)
 
 
 def test_ssh():
+    # Keep the user and port in SSH arguments and require a verified host key.
     uri = "qemu+ssh://user@server:2222/system"
     assert transport.ssh(uri)[1:] == ["-p", "2222", "user@server"]
     assert transport.target_uri(uri) == "qemu:///system"
@@ -84,6 +104,7 @@ def test_ssh():
 
 
 def test_seed_and_command(tmp_path):
+    # Keep the password out of both rendered previews and process arguments.
     p = guest(packages=["git"])
     seed = providers.ubuntu(p, "example-secret")
     assert "example-secret" not in seed
@@ -109,6 +130,7 @@ def test_seed_and_command(tmp_path):
     ],
 )
 def test_osinfo_adapter(dist, version):
+    # Match installer arguments to the guest distribution and media type.
     data = guest(
         distribution=dist, version=version, media="/media/os.iso", sha256="a" * 64
     ).model_dump()
@@ -122,6 +144,7 @@ def test_osinfo_adapter(dist, version):
 
 
 def test_trust(isolated, monkeypatch):
+    # Refuse untrusted deployment inputs before contacting the target.
     store.hosts()
     (store.SCRIPTS / "job.sh").write_text("exit 0")
     monkeypatch.setattr(providers, "password", lambda ref: "not-a-real-password")
@@ -134,6 +157,7 @@ def test_trust(isolated, monkeypatch):
 
 
 def test_media_integrity(tmp_path):
+    # Accept a matching local image and reject it after its contents change.
     f = tmp_path / "input.iso"
     f.write_bytes(b"local sample")
     data = dict(media=str(f), sha256=hashlib.sha256(f.read_bytes()).hexdigest())
@@ -144,6 +168,7 @@ def test_media_integrity(tmp_path):
 
 
 def test_test_driver_inventory(monkeypatch):
+    # Read domains and pools from the libvirt test driver rather than the host.
     monkeypatch.setattr(transport, "connect", lambda _: libvirt.open("test:///default"))
     data = services.inventory("not-a-real-host")
     assert data["vms"][0]["name"] == "test"
@@ -151,6 +176,7 @@ def test_test_driver_inventory(monkeypatch):
 
 
 def test_history(isolated):
+    # Keep independent task outcomes available after the worker finishes.
     store.add("example", "qemu:///session")
     with pytest.raises(ValueError):
         services.track("example", "operation", lambda: services.valid("-bad"))
@@ -166,6 +192,7 @@ def test_history(isolated):
 
 
 def test_no_false_success(monkeypatch):
+    # Report a verification failure instead of announcing a successful deployment.
     monkeypatch.setattr(target, "execute", lambda *_: 1)
     monkeypatch.setattr(target.time, "sleep", lambda _: None)
     with pytest.raises(RuntimeError, match="Cannot verify"):
@@ -173,6 +200,7 @@ def test_no_false_success(monkeypatch):
 
 
 def test_metadata_reader(tmp_path, monkeypatch):
+    # Recognize a template marked ready for cloning in RTD metadata.
     from rtd_vw import rtd
 
     monkeypatch.setenv("RTD_VM_TEMPLATE_METADATA_DIR", str(tmp_path))
@@ -189,17 +217,20 @@ def test_metadata_reader(tmp_path, monkeypatch):
 
 
 def test_detached_worker(isolated):
+    # Follow a worker through its journal independently of the desktop.
     import time
 
     image = isolated / "fixture.iso"
     image.write_bytes(b"local sample")
     p = guest(media=str(image), sha256=hashlib.sha256(image.read_bytes()).hexdigest())
     i = services.submit(p, download=True)["task"]
+
     for _ in range(50):
         store.sync()
         if store.tasks(i)[0]["state"] != "running":
             break
         time.sleep(0.1)
+
     assert store.tasks(i)[0]["state"] == "completed"
 
 
@@ -208,6 +239,7 @@ def test_detached_worker(isolated):
     [("debian", "13", "preseed.cfg"), ("fedora", "41", "ks.cfg")],
 )
 def test_linux_injection(dist, version, filename, tmp_path, monkeypatch):
+    # Verify that each Linux installer receives its native answer filename.
     monkeypatch.setattr(providers, "password", lambda _: "example-secret")
     p = guest(
         distribution=dist,
@@ -227,6 +259,7 @@ def test_linux_injection(dist, version, filename, tmp_path, monkeypatch):
 
 
 def test_paused_download_cancel(isolated):
+    # Allow cancellation while a transfer is paused.
     job = "2" * 32
     (isolated / "rtd-vw").mkdir()
     transport.control("qemu:///session", job, "cancel")
@@ -239,6 +272,7 @@ def test_paused_download_cancel(isolated):
 
 
 def test_scripts_only_no_password(isolated, monkeypatch):
+    # Prepare script-only provisioning without resolving a login password.
     store.hosts()
     (store.SCRIPTS / "job.sh").write_text("exit 0")
     monkeypatch.setattr(transport, "connect", lambda _: libvirt.open("test:///default"))
@@ -252,12 +286,14 @@ def test_scripts_only_no_password(isolated, monkeypatch):
 
 
 def test_credential_redaction(tmp_path):
+    # Keep credential values out of the recorded operation.
     with pytest.raises(ValueError) as raised:
         profile.parse("schema_version: 1\nname: test\npassword: not-to-log")
     assert "not-to-log" not in str(raised.value)
 
 
 def test_identity_and_state_rechecked_at_dispatch():
+    # Check identity and state rechecked at dispatch.
     from unittest.mock import Mock
     from rtd_vw import services
 
@@ -277,6 +313,7 @@ def test_identity_and_state_rechecked_at_dispatch():
 
 
 def test_bash_launcher_preserves_relative_paths(tmp_path, monkeypatch):
+    # Check Bash launcher preserves relative paths.
     import subprocess
     from pathlib import Path
 
@@ -294,7 +331,9 @@ def test_bash_launcher_preserves_relative_paths(tmp_path, monkeypatch):
 
 
 def test_unconfirmed_launch_reconciles_without_resubmitting(isolated, monkeypatch):
+    # Check unconfirmed launch reconciles without resubmitting.
     def interrupted(*args):
+        # Interrupt the simulated operation.
         raise RuntimeError("SSH interrupted")
 
     monkeypatch.setattr(transport, "launch", interrupted)
@@ -325,6 +364,7 @@ def test_unconfirmed_launch_reconciles_without_resubmitting(isolated, monkeypatc
     ],
 )
 def test_native_answers(dist, version, filename, tmp_path, monkeypatch):
+    # Check the generated answer format against the selected operating system.
     import xml.etree.ElementTree as ET
 
     monkeypatch.setattr(providers, "password", lambda ref: "secret<&>")
@@ -374,6 +414,7 @@ def test_native_answers(dist, version, filename, tmp_path, monkeypatch):
 
 
 def test_bypass_keyring_and_separate_hardware(tmp_path, monkeypatch):
+    # Check bypass keyring and separate hardware.
     monkeypatch.setattr(
         providers, "password", lambda *_: pytest.fail("unexpected keyring lookup")
     )
@@ -405,6 +446,7 @@ def test_bypass_keyring_and_separate_hardware(tmp_path, monkeypatch):
 
 
 def test_reuse_verified_catalog_without_network(tmp_path, monkeypatch):
+    # Check reuse verified catalog without network.
     digest = hashlib.sha256(b"known").hexdigest()
     iso = tmp_path / (digest + ".iso")
     iso.write_bytes(b"known")
@@ -414,6 +456,7 @@ def test_reuse_verified_catalog_without_network(tmp_path, monkeypatch):
     )
 
     def offline(*args):
+        # Simulate an unavailable network.
         raise target.urllib.error.URLError("offline")
 
     monkeypatch.setattr(target, "official", offline)
@@ -424,6 +467,7 @@ def test_reuse_verified_catalog_without_network(tmp_path, monkeypatch):
 
 
 def test_template_state_and_clone_size():
+    # Respect the source template state and minimum clone disk capacity.
     from unittest.mock import Mock
     import xml.etree.ElementTree as ET
 
@@ -456,6 +500,7 @@ def test_template_state_and_clone_size():
 
 
 def test_remove_stopped_template_and_reject_reserved_clone(isolated, monkeypatch):
+    # Check remove stopped template and reject reserved clone.
     conn = libvirt.open("test:///default")
     name = "Template_Debian_Server"
     guest = conn.defineXML(
@@ -475,6 +520,7 @@ def test_remove_stopped_template_and_reject_reserved_clone(isolated, monkeypatch
 
 
 def test_deployment_records_console_uuid(isolated, monkeypatch):
+    # Track the deployed domain by UUID when opening its console.
     plan = {}
     monkeypatch.setattr(
         transport, "launch", lambda uri, data: plan.update(data, uri=uri)
@@ -488,6 +534,7 @@ def test_deployment_records_console_uuid(isolated, monkeypatch):
 
 
 def test_install_private_cache_and_failed_staging(isolated, monkeypatch):
+    # Check install private cache and failed staging.
     from unittest.mock import Mock
     import os
 
@@ -508,6 +555,7 @@ def test_install_private_cache_and_failed_staging(isolated, monkeypatch):
     seen = []
 
     def run(args, timeout=120, *, env):
+        # Capture the requested host operation.
         boot = Path(env["XDG_CACHE_HOME"]) / "virt-manager/boot"
         assert boot.is_relative_to(isolated) and boot.is_dir()
         assert boot.stat().st_mode & 0o077 == 0
@@ -519,6 +567,7 @@ def test_install_private_cache_and_failed_staging(isolated, monkeypatch):
         raise RuntimeError("installation failed")
 
     def acquire(*args):
+        # Substitute test media for the installer download.
         assert len(seen) == 1
         (isolated / "verified.iso").touch()
         return isolated / "verified.iso"
@@ -551,6 +600,7 @@ def test_install_private_cache_and_failed_staging(isolated, monkeypatch):
 def test_launch_access_failures_are_definite(
     isolated, monkeypatch, status, stderr, reason
 ):
+    # Check launch access failures are definite.
     from subprocess import CompletedProcess
 
     store.add("lab", "qemu+ssh://tester@lab/system")
@@ -566,6 +616,7 @@ def test_launch_access_failures_are_definite(
 
 
 def test_iso_search_order_verifies_build_and_preserves_old_files(isolated, monkeypatch):
+    # Check ISO search order verifies build and preserves old files.
     monkeypatch.setenv("HOME", str(isolated))
     boot = isolated / "boot"
     boot.mkdir()
@@ -582,14 +633,17 @@ def test_iso_search_order_verifies_build_and_preserves_old_files(isolated, monke
     seen = []
 
     def download(url, path, report):
+        # Record the requested download.
         seen.append(url)
         path.write_bytes(b"current")
 
     monkeypatch.setattr(target, "fetch", download)
+
     for folder in (downloads, boot):
         (folder / name).write_bytes(b"current")
 
     def acquire():
+        # Return the fixture installer image.
         return target.acquire(data, cache, lambda *_: None)
 
     assert acquire() == boot / name
@@ -608,6 +662,7 @@ def test_iso_search_order_verifies_build_and_preserves_old_files(isolated, monke
 
 
 def test_import_media_non_overwriting_and_target_hash(isolated, monkeypatch):
+    # Check import media non overwriting and target hash.
     monkeypatch.setenv("HOME", str(isolated))
     path = isolated / "Debian-13.8.0-amd64-netinst.iso"
     path.write_bytes(b"installer")
@@ -627,6 +682,7 @@ def test_import_media_non_overwriting_and_target_hash(isolated, monkeypatch):
 
 
 def test_live_release_filtering(monkeypatch):
+    # Offer only applicable installer releases in the live catalog.
     data = "Version: 26.04.1 LTS\nSupported: 1\n\nVersion: 26.10\nSupported: 1\n\nVersion: 27.04\nSupported: 0"
     monkeypatch.setattr(target, "catalog_text", lambda url: data)
     assert target.releases("ubuntu") == ["26.10", "26.04"]
@@ -648,6 +704,7 @@ def test_live_release_filtering(monkeypatch):
 
 
 def test_home_pool_limits_access_and_rejects_escape(isolated, monkeypatch):
+    # Check home pool limits access and rejects escape.
     from unittest.mock import Mock
 
     monkeypatch.setenv("HOME", str(isolated))
@@ -659,6 +716,7 @@ def test_home_pool_limits_access_and_rejects_escape(isolated, monkeypatch):
     calls = []
 
     def acl(args):
+        # Record the requested access grant.
         calls.append(args)
         return ""
 
@@ -684,6 +742,7 @@ def test_home_pool_limits_access_and_rejects_escape(isolated, monkeypatch):
 
 
 def test_interrupted_official_download(isolated, monkeypatch):
+    # Do not reuse a partial installer after an interrupted transfer.
     monkeypatch.setenv("HOME", str(isolated))
     monkeypatch.setattr(target, "BOOT", isolated / "boot")
     monkeypatch.setattr(
@@ -696,6 +755,7 @@ def test_interrupted_official_download(isolated, monkeypatch):
     )
 
     def interrupted(url, path, report):
+        # Simulate an interrupted operation.
         path.write_bytes(b"partial")
         raise target.DownloadCancelled
 
@@ -708,6 +768,7 @@ def test_interrupted_official_download(isolated, monkeypatch):
 
 
 def test_custom_local_paths_and_remote_isolation(isolated, monkeypatch):
+    # Check custom local paths and remote isolation.
     monkeypatch.setenv("HOME", str(isolated))
     definitions = isolated / "VM definitions"
     media = isolated / "ISO images"
@@ -718,10 +779,12 @@ def test_custom_local_paths_and_remote_isolation(isolated, monkeypatch):
     monkeypatch.setattr(
         transport, "launch", lambda uri, plan: plans.update({uri: plan})
     )
+
     for host in ("local", "lab"):
         services.submit(
             guest(host=host, install_mode="manual", media="/test.iso", sha256="d" * 64)
         )
+
     local = plans["qemu:///system"]
     assert local["definition_directory"] == str(definitions)
     assert local["iso_directory"] == str(media)
@@ -760,6 +823,7 @@ def test_custom_local_paths_and_remote_isolation(isolated, monkeypatch):
 
 
 def test_local_disk_folder_registration(isolated, monkeypatch):
+    # Expose the selected disk directory as a local storage location.
     from unittest.mock import Mock
     from xml.etree import ElementTree as ET
 
@@ -794,6 +858,7 @@ def test_local_disk_folder_registration(isolated, monkeypatch):
 
 
 def test_template_volume_names_and_public_title(tmp_path):
+    # Check template volume names and public title.
     import xml.etree.ElementTree as ET
     from unittest.mock import Mock
 
@@ -819,8 +884,10 @@ def test_template_volume_names_and_public_title(tmp_path):
     args = target.command(data, p.media)
     assert args[args.index("--name") + 1] == name
     assert f"title={name},description=RTD:server:ubuntu:manual" in args
+
     for filename, _ in disks:
         assert any(arg.startswith(f"vol={p.pool}/{filename},") for arg in args)
+
     dom = Mock()
     dom.name.return_value = name
     dom.UUIDString.return_value = "test-uuid"
@@ -832,6 +899,7 @@ def test_template_volume_names_and_public_title(tmp_path):
 
 
 def test_native_template_metadata_removed_from_deployed_clone():
+    # Check native template metadata removed from deployed clone.
     from unittest.mock import Mock
     import xml.etree.ElementTree as ET
 
@@ -849,6 +917,7 @@ def test_native_template_metadata_removed_from_deployed_clone():
 
 
 def test_deploy_same_pool_does_not_inherit_extra_disk_names():
+    # Check deploy same pool does not inherit extra disk names.
     from unittest.mock import Mock
 
     conn, source = Mock(), Mock()
@@ -875,6 +944,7 @@ def test_deploy_same_pool_does_not_inherit_extra_disk_names():
 
 
 def test_connection_edits_preserve_task_uri_and_alias(isolated):
+    # Check connection edits preserve task uri and alias.
     original = "qemu+ssh://alex@old:2222/system"
     store.add("lab", original)
     task = store.start("lab", "Existing install", "a" * 32)
@@ -889,6 +959,7 @@ def test_connection_edits_preserve_task_uri_and_alias(isolated):
     uri = transport.ssh_uri("2001:db8::1", "alex", "2200", "system")
     assert uri == "qemu+ssh://alex@[2001:db8::1]:2200/system"
     assert transport.ssh(uri)[1:] == ["-p", "2200", "alex@2001:db8::1"]
+
     for host, user, port in [
         ("a:23", "", ""),
         ("-oBad", "", ""),
@@ -907,6 +978,7 @@ def test_media_worker_compatible_with_older_ssh_python(isolated, monkeypatch):
 
     for module in (target, cloning):
         ast.parse(Path(module.__file__).read_text(), feature_version=(3, 6))
+
     monkeypatch.setenv("HOME", str(isolated))
     # Do not enumerate the workstation’s real system pool during this test.
     payload = isolated / "worker.py"
@@ -917,6 +989,7 @@ def test_media_worker_compatible_with_older_ssh_python(isolated, monkeypatch):
     uri = "qemu+ssh://root@lab/system"
 
     def older_host(host, code, *args):
+        # Simulate a host with an older runtime.
         assert host == uri
         ast.parse(code, feature_version=(3, 6))
         # Simulate the missing 3.11 digest API in both remote scripts.
@@ -942,6 +1015,7 @@ def test_media_worker_compatible_with_older_ssh_python(isolated, monkeypatch):
 
 
 def test_guest_ssh_interactive_route_and_identity():
+    # Check guest SSH interactive route and identity.
     uri = "qemu+ssh://admin@[2001:db8::1]:2201/system"
     direct = transport.guest_ssh(uri, "uuid", "vm.example", "alice", "2222")
     assert direct[0] == "ssh" and "-J" not in direct and "BatchMode=yes" not in direct
@@ -955,12 +1029,14 @@ def test_guest_ssh_interactive_route_and_identity():
     assert key not in transport.guest_ssh(uri, "another", "2001:db8::20", jump=True)
     with pytest.raises(ValueError):
         transport.guest_ssh("qemu:///system", "id", "example", jump=True)
+
     for invalid in ("-oProxyCommand=x", "user@example", "host;echo", "a b", "a:22"):
         with pytest.raises(ValueError):
             transport.guest_ssh(uri, "id", invalid)
 
 
 def test_guest_addresses_try_leases_then_agent(monkeypatch):
+    # Check guest addresses try leases then agent.
     from unittest.mock import Mock, call
 
     conn = Mock()
@@ -975,6 +1051,7 @@ def test_guest_addresses_try_leases_then_agent(monkeypatch):
     monkeypatch.setattr(transport, "connect", lambda _: conn)
 
     def lookup():
+        # Resolve the guest from the test inventory.
         return services.guest_addresses("qemu:///system", "server", "guest-id")
 
     addresses = {
@@ -1027,6 +1104,7 @@ def test_guest_addresses_try_leases_then_agent(monkeypatch):
 
 
 def test_bridged_guest_address_sources_are_mac_scoped(monkeypatch):
+    # Check bridged guest address sources are mac scoped.
     from unittest.mock import Mock, call
 
     conn = Mock()
@@ -1041,6 +1119,7 @@ def test_bridged_guest_address_sources_are_mac_scoped(monkeypatch):
     monkeypatch.setattr(transport, "connect", lambda _: conn)
 
     def lookup():
+        # Supply the lookup result for this fixture.
         return services.guest_addresses(
             "qemu+ssh://lab/system", "windows11", "guest-id", "rdp"
         )
@@ -1080,6 +1159,7 @@ bad row"""
 
 
 def test_selected_guest_services_use_one_address_and_group_routes(monkeypatch):
+    # Check selected guest services use one address and group routes.
     from unittest.mock import Mock
 
     uri = "qemu+ssh://admin@lab:2202/system"
@@ -1089,6 +1169,7 @@ def test_selected_guest_services_use_one_address_and_group_routes(monkeypatch):
     monkeypatch.setattr(transport, "check_guest_ports", probe)
 
     def check(ssh=None, rdp=None):
+        # Record the requested check.
         return services.guest_services(uri, "test", "uid", ssh or {}, rdp or {})
 
     assert check() == {"ssh", "rdp"}
@@ -1113,11 +1194,14 @@ def test_selected_guest_services_use_one_address_and_group_routes(monkeypatch):
 
 
 def test_guest_service_check_sends_no_login_data():
+    # Check guest service check sends no login data.
     import socket
 
     with socket.socket() as up, socket.socket() as down:
+
         for port in (up, down):
             port.bind(("127.0.0.1", 0))
+
         up.listen()
         up.settimeout(2)
         assert transport.check_guest_ports(
@@ -1131,11 +1215,13 @@ def test_guest_service_check_sends_no_login_data():
 
 
 def test_deselection_during_address_lookup_skips_guest_connections(monkeypatch):
+    # Check deselection during address lookup skips guest connections.
     from threading import Event
 
     cancelled = Event()
 
     def lookup(*args):
+        # Resolve the requested fixture instead of using a live host.
         cancelled.set()
         return ["192.0.2.18"]
 

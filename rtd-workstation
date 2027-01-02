@@ -1,72 +1,84 @@
 #!/usr/bin/env bash
-# Start Workstation as the desktop user. Offer a separate, elevated dependency
-# repair if the desktop cannot start; never elevate the GUI or CLI itself.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  rtd-workstation // Linux
+#:: Author(s):    RTD team
+#:: Version:      Repository revision
+#::
+#:: Purpose:      Launch the desktop or CLI with the Workstation Python environment.
+#:: Value:        Offer elevated runtime repair while keeping the application unprivileged.
+#:: Usage:        Run as the desktop user; pass arguments to select the CLI.
+#:: Examples:     ./rtd-workstation
+#::               ./rtd-workstation --help
+#:: Dependencies: Bash, Python 3, rtd_vw and the packaging prerequisites.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 set -euo pipefail
 root="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
 if [[ -x "$root/.venv/bin/python" ]]; then
-    python="$root/.venv/bin/python"
+        python="$root/.venv/bin/python"
 elif [[ $root == /opt/rtd-virtualization-workstation || $root == /usr/lib/rtd-vw ]]; then
-    python=/usr/bin/python3
+        python=/usr/bin/python3
 else
-    python=python3
+        python=python3
 fi
 offer_runtime_repair() {
-    local question="Install missing Workstation dependencies with $root/install.sh --repair? This runs the installer as administrator. Only continue if you trust this installation."
-    local answer
-    local -a elevate=()
-    [[ -x $root/install.sh ]] || return 1
-    if [[ -t 0 && -t 2 ]]; then
-        read -r -p "$question [y/N] " answer || return 1
-        [[ $answer == [Yy] || $answer == [Yy][Ee][Ss] ]] || return 1
-    elif [[ -z ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then
-        return 1
-    elif command -v zenity >/dev/null; then
-        zenity --question --no-markup --title="RTD Workstation" --text="$question" \
-            --ok-label="Install Dependencies" --cancel-label="Cancel" || return 1
-    elif command -v kdialog >/dev/null; then
-        kdialog --title "RTD Workstation" --yesno "$question" || return 1
-    else
-        return 1
-    fi
-    if (( EUID != 0 )); then
-        if [[ -t 0 && -x /usr/bin/sudo ]]; then
-            elevate=(/usr/bin/sudo --)
-        elif [[ -x /usr/bin/pkexec ]]; then
-            elevate=(/usr/bin/pkexec)
+        # Offer elevated package repair without running Workstation as root.
+        local question="Install missing Workstation dependencies with $root/install.sh --repair? This runs the installer as administrator. Only continue if you trust this installation."
+        local answer
+        local -a elevate=()
+        [[ -x $root/install.sh ]] || return 1
+        if [[ -t 0 && -t 2 ]]; then
+                read -r -p "$question [y/N] " answer || return 1
+                [[ $answer == [Yy] || $answer == [Yy][Ee][Ss] ]] || return 1
+        elif [[ -z ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then
+                return 1
+        elif command -v zenity >/dev/null; then
+                zenity --question --no-markup --title="RTD Workstation" --text="$question" \
+                        --ok-label="Install Dependencies" --cancel-label="Cancel" || return 1
+        elif command -v kdialog >/dev/null; then
+                kdialog --title "RTD Workstation" --yesno "$question" || return 1
         else
-            return 1
+                return 1
         fi
-    fi
-    "${elevate[@]}" "$root/install.sh" --repair
+        if (( EUID != 0 )); then
+                if [[ -t 0 && -x /usr/bin/sudo ]]; then
+                        elevate=(/usr/bin/sudo --)
+                elif [[ -x /usr/bin/pkexec ]]; then
+                        elevate=(/usr/bin/pkexec)
+                else
+                        return 1
+                fi
+        fi
+        "${elevate[@]}" "$root/install.sh" --repair
 }
 
 if (( $# == 0 )); then
-    # shellcheck source=packaging/prerequisites.sh
-    runtime=0
-    if source "$root/packaging/prerequisites.sh"; then
-        check_console_runtime "$python" || runtime=$?
-        if (( runtime )) && offer_runtime_repair; then
-            if [[ -x $root/.venv/bin/python ]]; then python=$root/.venv/bin/python; fi
-            runtime=0
-            check_console_runtime "$python" || runtime=$?
-        fi
-    else
-        runtime=1
-    fi
-    if (( runtime == 1 )); then
-        if [[ $root == /opt/rtd-virtualization-workstation ]]; then
-            hint="Run $root/install.sh --check for details or sudo $root/install.sh --repair."
-        elif [[ -f $root/install.sh ]]; then
-            printf -v hint 'Run %q --check for details or sudo %q --repair.' "$root/install.sh" "$root/install.sh"
+        # shellcheck source=packaging/prerequisites.sh
+        runtime=0
+        if source "$root/packaging/prerequisites.sh"; then
+                check_console_runtime "$python" || runtime=$?
+                if (( runtime )) && offer_runtime_repair; then
+                        if [[ -x $root/.venv/bin/python ]]; then python=$root/.venv/bin/python; fi
+                        runtime=0
+                        check_console_runtime "$python" || runtime=$?
+                fi
         else
-            hint="Reinstall the rtd-vw package and its dependencies."
+                runtime=1
         fi
-        printf 'RTD console prerequisites failed. %s\n' "$hint" >&2
-        if [[ ! -t 2 ]] && command -v notify-send >/dev/null; then
-            notify-send "RTD Workstation could not start" "$hint" || true
+        if (( runtime == 1 )); then
+                if [[ $root == /opt/rtd-virtualization-workstation ]]; then
+                        hint="Run $root/install.sh --check for details or sudo $root/install.sh --repair."
+                elif [[ -f $root/install.sh ]]; then
+                        printf -v hint 'Run %q --check for details or sudo %q --repair.' "$root/install.sh" "$root/install.sh"
+                else
+                        hint="Reinstall the rtd-vw package and its dependencies."
+                fi
+                printf 'RTD console prerequisites failed. %s\n' "$hint" >&2
+                if [[ ! -t 2 ]] && command -v notify-send >/dev/null; then
+                        notify-send "RTD Workstation could not start" "$hint" || true
+                fi
+                exit 1
         fi
-        exit 1
-    fi
 fi
 export PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}"
 exec "$python" -P -m rtd_vw "$@"

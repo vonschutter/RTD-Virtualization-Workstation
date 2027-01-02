@@ -1,3 +1,14 @@
 #!/bin/sh
-# Require known SSH hosts and noninteractive authentication for libvirt connections.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  ssh-strict // Linux
+#:: Author(s):    RTD team
+#:: Version:      Repository revision
+#::
+#:: Purpose:      Run SSH with verified host keys and noninteractive authentication.
+#:: Value:        Fail closed rather than waiting for password or host-key prompts.
+#:: Usage:        Use as the SSH command for libvirt; provision keys first.
+#:: Examples:     rtd_vw/ssh-strict lab-host true
+#:: Dependencies: POSIX shell, OpenSSH and a known host entry.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 exec ssh -o StrictHostKeyChecking=yes -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=12 "$@"

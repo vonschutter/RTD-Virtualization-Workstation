@@ -1,7 +1,16 @@
 #!/bin/sh
-# Stage an isolated Debian package so builds never modify the live installation.
-# Run sh packaging/build-deb.sh as a regular user with dpkg-deb and coreutils.
-# The resulting package in dist/ includes the launcher and scalable application icon.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  build-deb.sh // Linux
+#:: Author(s):    RTD team
+#:: Version:      Repository revision
+#::
+#:: Purpose:      Stage the Debian package under a temporary build root.
+#:: Value:        Build a distributable package without changing the live installation.
+#:: Usage:        Run from the checkout as a regular user; output goes to dist/.
+#:: Examples:     sh packaging/build-deb.sh
+#:: Dependencies: POSIX shell, dpkg-deb, sed and coreutils.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 set -eu
 cd "$(dirname "$0")/.."
 stage=$(mktemp -d)

@@ -1,5 +1,25 @@
 # Architecture
 
+## Component flow
+
+```mermaid
+flowchart TD
+    User["Desktop or CLI user"] --> Adapter["GTK desktop or argparse CLI"]
+    Adapter --> Services["Shared service and profile layer"]
+    Services --> Inventory["Host inventory and VM discovery"]
+    Services --> Operations["VM, snapshot, storage, network and media operations"]
+    Inventory --> Local["Local libvirt"]
+    Inventory --> Remote["Strict OpenSSH"]
+    Operations --> Local
+    Operations --> Remote
+    Remote --> Transport["Fixed remote Python worker"]
+    Transport --> Target["Target media, virt-install and guest setup"]
+    Target --> Guest["KVM/QEMU guest"]
+    Services --> Console["SPICE, VNC and serial/SSH consoles"]
+    Console --> Guest
+    Services --> Store["SQLite tasks and per-host JSONL history"]
+```
+
 GTK and argparse are adapters over the same Python services. GTK 3 replaces the suggested Qt binding because GtkVnc, SpiceClientGtk and VTE provide native embeddable widgets without an external viewer, browser bridge or X11 reparenting. GTK mutations belong on the GLib main loop. Blocking inventory and operations use workers.
 
 Each [VM workspace](../rtd_vw/workspace.py) owns its display, detached window, serial terminal, guest SSH session and pending callbacks. The SSH tab reuses the same terminal across view changes. Hypervisor SSH terminals are separate workspaces keyed by host. Disconnect and disposal share a teardown path; closing a workspace also removes it from the window’s UUID index.

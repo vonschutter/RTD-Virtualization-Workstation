@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  transport.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Send target jobs through verified SSH or local stdin without exposing arguments.
+#:: Value:        Use one job format for local and remote hosts.
+#:: Usage:        Use through the installed rtd-vw command as a regular user.
+#:: Examples:     rtd-vw host list
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Send target jobs through verified SSH or local stdin without exposing arguments."""
 
 import hashlib
@@ -46,6 +58,7 @@ def ssh_uri(host, user, port, scope):
 
 
 def address(uri):
+    """Extract the host endpoint from a connection URI."""
     if uri in ("qemu:///system", "qemu:///session"):
         return None
     if not re.fullmatch(
@@ -62,21 +75,25 @@ def address(uri):
 
 
 def target_uri(uri):
+    """Build the URI understood by the target worker."""
     remote = address(uri)
     return "qemu://" + remote.path if remote else uri
 
 
 def connect_uri(uri):
+    """Choose the libvirt connection URI for this host."""
     return (
         uri + "?command=" + quote(SSH, safe="") + "&no_tty=1" if address(uri) else uri
     )
 
 
 def connect(uri):
+    """Open the selected libvirt connection."""
     return libvirt.open(connect_uri(uri))
 
 
 def ssh(uri):
+    """Build the verified SSH argument vector."""
     u = address(uri)
     destination = u.netloc.rsplit(":", 1)[0] if u.port else u.netloc
     return [
@@ -123,6 +140,7 @@ def guest_ssh(uri, uid, host, user="", port="", jump=False):
 
 
 def python(uri, code, *args):
+    """Run Python on the selected target."""
     if address(uri):
         # Isolated mode works on pre-3.11 hosts (e.g. Leap 15.6). It excludes
         # the working directory, PYTHONPATH and user site from SSH helpers.
@@ -188,6 +206,7 @@ scope['worker'](plan, scope.get('clone_job'))
 
 
 def launch(uri, plan):
+    """Launch a detached job from the validated plan."""
     plan["uri"] = target_uri(uri)
     source = Path(target.__file__).read_text()
     if plan.get("clone"):
@@ -230,6 +249,7 @@ def read_journals(requests):
         Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "rtd-vw"
     )
     results = {}
+
     for job, offset in requests.items():
         path = root / (job + ".jsonl")
         try:
@@ -258,10 +278,12 @@ def read_journals(requests):
             results[job] = None
         except (ValueError, OSError):
             results[job] = "unreadable"
+
     return results
 
 
 def event_batch(uri, requests):
+    """Fetch journal entries for several tasks together."""
     import inspect
 
     for job, offset in requests.items():
@@ -271,6 +293,7 @@ def event_batch(uri, requests):
             or offset < 0
         ):
             raise ValueError("Invalid task cursor")
+
     if not address(uri):
         return read_journals(requests)
     code = (
@@ -292,6 +315,7 @@ def events(uri, job):
     """Read a complete journal for explicit callers; desktop polling uses cursors."""
     entries = []
     offset = 0
+
     while True:
         batch = event_batch(uri, {job: offset})[job]
         if batch is None:
@@ -346,6 +370,7 @@ except Exception as exc:
 
 
 def media_directory(uri):
+    """Resolve the target installation media directory."""
     if address(uri):
         return ""
     from . import store
@@ -354,6 +379,7 @@ def media_directory(uri):
 
 
 def media(uri):
+    """Read the available host images."""
     return target_call(uri, "media_inventory", media_directory(uri))
 
 
@@ -406,6 +432,7 @@ print(dest)
 
 
 def control(uri, job, operation):
+    """Send a control request to the selected job."""
     if not re.fullmatch("[a-f0-9]{32}", job) or operation not in (
         "pause",
         "resume",

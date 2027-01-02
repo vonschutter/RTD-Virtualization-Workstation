@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  wizard.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      Guided provisioning. Keep a draft separate from the validated deployment plan.
+#:: Value:        Review the plan before committing resources on the target.
+#:: Usage:        Use through the Workstation launcher as the desktop user.
+#:: Examples:     rtd-workstation
+#:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """Guided provisioning. Keep a draft separate from the validated deployment plan."""
 
 import tempfile
@@ -181,6 +193,7 @@ STEPS = [
 
 
 def credentials(parent, ref="keyring://rtd/guest"):
+    """Collect credential references for the deployment."""
     response = form(
         parent,
         "Save Guest Password",
@@ -211,6 +224,7 @@ def credentials(parent, ref="keyring://rtd/guest"):
 
 
 def open_unattend(parent, *, machine=False):
+    """Open unattended installer settings for this guest."""
     from .unattend import Editor
 
     Editor(parent, machine=machine).present_editor()
@@ -218,6 +232,7 @@ def open_unattend(parent, *, machine=False):
 
 class Wizard(Gtk.Dialog):
     def __init__(self, parent, host, initial=None, rerun_target=None, template=False):
+        """Initialize the wizard and its editable draft."""
         super().__init__(
             title="Run Scripts Again"
             if rerun_target
@@ -257,6 +272,7 @@ class Wizard(Gtk.Dialog):
         pack(area, pack(box(False, 15, 12), self.step_label, self.overview))
         self.tabs = Gtk.Notebook(show_border=False, show_tabs=False)
         area.pack_start(self.tabs, True, True, 0)
+
         for i, (title, keys, extra) in enumerate(STEPS):
             page = box(True, 12, 16)
             pack(page, label(title, "page-title"))
@@ -270,8 +286,10 @@ class Wizard(Gtk.Dialog):
                     self.size = combo(["Custom", *self.sizes])
                     self.size.connect("changed", self.apply_size)
                     pack(group, spread(label("T-Shirt size"), self.size))
+
                 for key in keys:
                     self.field(group, key)
+
                 if i == 0:
                     self.answer_label = detail("")
                     self.answer_bar = pack(
@@ -333,10 +351,13 @@ class Wizard(Gtk.Dialog):
                 self.expanders[i] = exp
                 more = card()
                 exp.add(more)
+
                 for key in extra:
                     self.field(more, key)
+
                 pack(page, exp)
                 if i == 2:
+
                     for title, w in [
                         ("SSH public keys · one per line", self.keys),
                         ("Post-install commands · Bash", self.commands["commands"]),
@@ -349,6 +370,7 @@ class Wizard(Gtk.Dialog):
                         frame.set_size_request(-1, 85)
                         w.get_accessible().set_name(title)
                         pack(page, card(label(title, "heading"), frame))
+
                     self.list = detail("")
                     pack(
                         more,
@@ -370,6 +392,7 @@ class Wizard(Gtk.Dialog):
                         ),
                     )
             self.tabs.append_page(scroll(page), Gtk.Label(label=title))
+
         self.problem = detail("")
         self.problem.get_style_context().add_class("warning")
         self.problem.set_margin_start(16)
@@ -418,6 +441,7 @@ class Wizard(Gtk.Dialog):
             self.advance_to_review()
 
     def apply_preset(self, w):
+        """Populate the draft from a selected preset."""
         if self.loading:
             return
         recipe = presets.CATALOG.get(w.get_active_id())
@@ -456,31 +480,37 @@ class Wizard(Gtk.Dialog):
             self.suggest_name()
         finally:
             self.loading = False
+
         for index, title in enumerate(self.sizes, 1):
             if title.split()[0] == recipe.size:
                 self.size.set_active(index)
                 break
+
         saved = self.prefs["unattend"].get(recipe.distribution, {})
         if "disk_gib" in saved:
             self.set_value("disk_gib", saved["disk_gib"])
         self.update_summary()
 
     def apply_size(self, w):
+        """Apply the requested resource size."""
         size = self.sizes.get(read(w))
         if not size or self.loading:
             return
         self.loading = True
         try:
+
             for k, v in zip(
                 ("cores", "memory_mib", "disk_gib", "sockets", "threads"), [*size, 1, 1]
             ):
                 self.set_value(k, v)
                 self.dirty.add(k)
+
         finally:
             self.loading = False
         self.update_summary()
 
     def add_device(self):
+        """Append a device to the draft."""
         names = {
             "Additional disk": "disk",
             "Virtual network": "network",
@@ -517,10 +547,13 @@ class Wizard(Gtk.Dialog):
             message(self, str(exc))
 
     def show_devices(self):
+        """Refresh the list of guest devices."""
+
         for row in self.device_list.get_children():
             row.destroy()
 
         def remove(i):
+            """Remove the selected draft device."""
             self.devices.pop(i)
             self.show_devices()
 
@@ -537,9 +570,11 @@ class Wizard(Gtk.Dialog):
                     button("Remove", lambda i=i: remove(i)),
                 ),
             )
+
         self.device_list.show_all()
 
     def edit_unattend(self):
+        """Edit guest-specific installer answers."""
         if self.override is not None:
             text = document(
                 self, "Edit Custom Answer · This Machine Only", self.override, True
@@ -556,10 +591,12 @@ class Wizard(Gtk.Dialog):
         open_unattend(self, machine=True)
 
     def apply_unattend(self, p, scripts):
+        """Merge edited answer settings into the draft."""
         # Only the fields shown in the editor belong to this transaction.
         # In particular, never copy a preview ISO, host or checksum back.
         self.loading = True
         try:
+
             for key in (
                 "name",
                 "username",
@@ -587,10 +624,13 @@ class Wizard(Gtk.Dialog):
                     self.dirty.add(key)
                     if key == "disk_gib":
                         self.size.set_active(0)
+
             if p.distribution != "windows":
                 self.keys.get_buffer().set_text("\n".join(p.ssh_keys))
+
             for key, text in scripts.items():
                 self.commands[key].get_buffer().set_text(text)
+
         finally:
             self.loading = False
         self.update_summary()
@@ -598,6 +638,7 @@ class Wizard(Gtk.Dialog):
             self.review()
 
     def choose_answer(self):
+        """Choose an external installer answer file."""
         path = choose(self, "Select a trusted UTF-8 installer answer file")
         if not path:
             return
@@ -616,17 +657,21 @@ class Wizard(Gtk.Dialog):
             message(self, str(exc))
 
     def use_builtin(self):
+        """Select the built-in answer generator."""
         self.clear_answer()
         self.update_summary()
 
     def clear_answer(self):
+        """Clear the custom answer selection."""
         self.override = None
         self.answer_label.set_text("Built-in definition")
 
     def skip_setup(self):
+        """Skip optional guest setup."""
         return self.value("install_mode") == "manual" or self.override is not None
 
     def setup_commands(self):
+        """Collect additional first-boot commands."""
         if self.skip_setup() or self.rerun:
             return ""
         return content(
@@ -638,12 +683,15 @@ class Wizard(Gtk.Dialog):
         ).strip()
 
     def field(self, group, key):
+        """Create a labeled wizard field."""
         spec = self.schema[key]
         title = LABELS.get(key, key.capitalize())
         if key == "host":
             w = Gtk.ComboBoxText()
+
             for host in self.parent_window.hosts:
                 w.append(host, self.parent_window.host_label(host))
+
             w.set_active(0)
         elif key in ("pool", "network", "password_ref", "version", "cpu_model"):
             w = Gtk.ComboBoxText.new_with_entry()
@@ -651,14 +699,18 @@ class Wizard(Gtk.Dialog):
             if key == "password_ref":
                 if self.prefs["account"]["password_ref"] == legacy.REFERENCE:
                     w.append_text(legacy.LABEL)
+
                 for credential in store.get("credentials", []):
                     w.append_text(credential)
+
         elif "enum" in spec:
             w = Gtk.ComboBoxText()
+
             for item in spec["enum"]:
                 if key == "template_role" and self.template_only and item == "none":
                     continue
                 w.append(item, OPTIONS.get(key, {}).get(item, item))
+
         elif spec["type"] == "integer":
             w = Gtk.SpinButton.new_with_range(spec["minimum"], spec["maximum"], 1)
         elif spec["type"] == "boolean":
@@ -689,6 +741,7 @@ class Wizard(Gtk.Dialog):
         )
 
     def value(self, key):
+        """Read the selected field from the draft."""
         if key == "media" and self.automatic.get_active():
             return "official"
         w = self.fields[key]
@@ -697,6 +750,7 @@ class Wizard(Gtk.Dialog):
         return read(w)
 
     def set_value(self, key, value):
+        """Update the requested input control."""
         if key == "media":
             self.automatic.set_active(value == "official")
             if value == "official":
@@ -715,6 +769,7 @@ class Wizard(Gtk.Dialog):
             w.set_text(value)
 
     def changed(self, w, key):
+        """Refresh dependent fields after an edit."""
         if self.loading:
             return
         if key in ("cores", "threads", "sockets", "memory_mib", "disk_gib"):
@@ -741,13 +796,16 @@ class Wizard(Gtk.Dialog):
         self.update_summary()
 
     def processor(self):
+        """Read the chosen processor configuration."""
         data = self.parent_window.info.get(self.value("host"))
         return data.get("processor", {}) if isinstance(data, dict) else {}
 
     def show_processor(self):
+        """Display processor details for review."""
         document(self, "Host CPU & Features", processors.report(self.processor()))
 
     def update_summary(self):
+        """Refresh the proposed machine summary."""
         val = self.value
         self.rows["rtd_tools"].set_visible(
             not self.skip_setup() and val("distribution") != "windows"
@@ -776,12 +834,14 @@ class Wizard(Gtk.Dialog):
         if win and val("version") == "11":
             summary += "\n" + processors.windows_check(cpu)[0]
         self.processor_summary.set_text(summary)
+
         for w, show in [
             (self.keys, not win),
             (self.commands["commands"], not win),
             (self.commands["windows_commands"], win),
         ]:
             w.get_parent().get_parent().set_visible(show)
+
         self.overview.set_text(
             f"{self.parent_window.host_label(val('host'))}   /   {val('name')}     ·     {val('cores') * val('sockets') * val('threads')} vCPU     ·     {val('memory_mib') / 1024:g} GiB memory     ·     {val('disk_gib')} GiB disk"
         )
@@ -815,6 +875,7 @@ class Wizard(Gtk.Dialog):
         self.rows["network"].set_visible(val("network_type") != "user")
 
     def resources(self, reset):
+        """Collect requested compute and storage resources."""
         if self.loading:
             return
         self.loading = True
@@ -825,9 +886,12 @@ class Wizard(Gtk.Dialog):
             models = self.fields["cpu_model"]
             requested = self.value("cpu_model")
             models.remove_all()
+
             for model in data.get("processor", {}).get("models", []):
                 models.append_text(model)
+
             self.set_value("cpu_model", requested)
+
             for key, collection in [("pool", "pools"), ("network", "networks")]:
                 w = self.fields[key]
                 before = self.value(key)
@@ -838,8 +902,10 @@ class Wizard(Gtk.Dialog):
                     if (resources.disk_pool(x) if key == "pool" else x["active"])
                 ]
                 w.remove_all()
+
                 for choice in choices:
                     w.append_text(choice)
+
                 if reset and key not in self.dirty:
                     if key == "network" and "network_type" not in self.dirty:
                         self.set_value(
@@ -870,6 +936,7 @@ class Wizard(Gtk.Dialog):
                         )
                         before = preferred or resources.default_disk_pool(entries)
                 self.set_value(key, before)
+
             self.capacity.set_text(
                 "User networking provides outbound access without a host bridge."
                 if self.value("network_type") == "user"
@@ -880,6 +947,7 @@ class Wizard(Gtk.Dialog):
         self.update_summary()
 
     def suggest_name(self):
+        """Suggest an unused guest name."""
         if "name" in self.dirty:
             return
         system, role, key = map(self.value, ("distribution", "template_role", "preset"))
@@ -896,6 +964,7 @@ class Wizard(Gtk.Dialog):
         self.loading = previous
 
     def update_versions(self, system):
+        """Refresh releases for the selected distribution."""
         if self.value("distribution") != system:
             return
         versions = media.versions(self.parent_window, system) or [VERSIONS[system]]
@@ -913,8 +982,10 @@ class Wizard(Gtk.Dialog):
         try:
             field = self.fields["version"]
             field.remove_all()
+
             for version in versions:
                 field.append_text(version)
+
             self.set_value("version", current)
             field.set_tooltip_text(
                 "Published releases · newest first"
@@ -926,9 +997,11 @@ class Wizard(Gtk.Dialog):
         self.update_summary()
 
     def location(self):
+        """Select the installation source location."""
         host = self.value("host")
 
         def chosen(pool):
+            """Accept the chosen installation source."""
             if self.value("host") == host:
                 self.resources(False)
                 self.set_value("pool", pool)
@@ -943,14 +1016,18 @@ class Wizard(Gtk.Dialog):
         )
 
     def layouts(self, system, selected):
+        """List compatible disk layout options."""
         widget = self.fields["disk_layout"]
         layouts = profile.disk_layouts(system)
         widget.remove_all()
+
         for key, title in layouts.items():
             widget.append(key, title)
+
         widget.set_active_id(selected if selected in layouts else "default")
 
     def recommend(self, w):
+        """Suggest settings for the selected guest system."""
         if self.loading:
             return
         system = self.value("distribution")
@@ -980,18 +1057,22 @@ class Wizard(Gtk.Dialog):
             self.layouts(system, selected)
             options.pop("disk_layout")
             options["packages"] = " ".join(options["packages"])
+
             for k, v in (suggested | options).items():
                 if k not in self.dirty:
                     self.set_value(k, v)
+
         finally:
             self.loading = False
         self.update_versions(system)
 
     def apply_profile(self, p, fresh=False):
+        """Load a saved profile into the draft."""
         if p.host not in self.parent_window.hosts:
             raise ValueError("Add the target host before opening this profile.")
         self.loading = True
         self.layouts(p.distribution, p.disk_layout)
+
         for key in self.fields:
             value = getattr(p, key)
             if key == "packages":
@@ -999,6 +1080,7 @@ class Wizard(Gtk.Dialog):
             if key == "password_ref":
                 value = legacy.credential_label(value)
             self.set_value(key, value)
+
         self.dirty = set() if fresh else set(self.fields)
         self.clear_answer()
         self.devices = list(p.devices)
@@ -1012,6 +1094,7 @@ class Wizard(Gtk.Dialog):
         self.update_versions(p.distribution)
 
     def password(self):
+        """Read the installation credential selection."""
         try:
             ref = credentials(self, self.value("password_ref"))
             if ref:
@@ -1021,6 +1104,7 @@ class Wizard(Gtk.Dialog):
             self.invalid("password_ref", str(e))
 
     def show_jobs(self):
+        """Display the planned provisioning jobs."""
         self.list.set_text(
             "\n".join(
                 f"{i + 1}. {job.type}  ·  {job.source}"
@@ -1030,11 +1114,13 @@ class Wizard(Gtk.Dialog):
         )
 
     def remove_last(self):
+        """Remove the last provisioning step."""
         if self.jobs:
             self.jobs.pop()
         self.show_jobs()
 
     def script(self):
+        """Add a script to the provisioning plan."""
         path = choose(self, "Import a trusted guest script")
         if not path:
             return
@@ -1073,6 +1159,7 @@ class Wizard(Gtk.Dialog):
             message(self, e)
 
     def ansible(self):
+        """Collect an Ansible Pull job."""
         args = form(
             self,
             "Ansible Pull · requires ansible in guest",
@@ -1088,9 +1175,11 @@ class Wizard(Gtk.Dialog):
                 message(self, e)
 
     def cached(self):
+        """Look up the selected cached installer."""
         media.Manager(self.parent_window, self)
 
     def use_media(self, row, digest):
+        """Use the selected installation media."""
         if row.get("distribution") and row["distribution"] != self.value(
             "distribution"
         ):
@@ -1101,6 +1190,7 @@ class Wizard(Gtk.Dialog):
         self.set_value("sha256", digest)
 
     def local_iso(self):
+        """Choose a local ISO file."""
         if store.hosts()[self.value("host")].startswith("qemu+"):
             return message(self, "Enter the path on the remote host or an HTTPS URL.")
         path = choose(self, "Select ISO")
@@ -1109,6 +1199,7 @@ class Wizard(Gtk.Dialog):
             self.set_value("sha256", "")
 
             def hashed(digest):
+                """Record the calculated image checksum."""
                 if (
                     self.get_visible()
                     and self.value("media") == path
@@ -1121,6 +1212,7 @@ class Wizard(Gtk.Dialog):
             )
 
     def draft(self):
+        """Collect the current unvalidated wizard values."""
         data = {k: self.value(k) for k in self.fields}
         if data["cpu"] != "custom":
             data["cpu_model"] = ""
@@ -1153,9 +1245,11 @@ class Wizard(Gtk.Dialog):
         )
 
     def model(self):
+        """Construct the validated deployment model."""
         return profile.Profile.model_validate(self.draft())
 
     def invalid(self, key, reason):
+        """Highlight invalid wizard input."""
         step = next(
             (i for i, (_, keys, extra) in enumerate(STEPS) if key in keys + extra),
             self.tabs.get_current_page(),
@@ -1177,10 +1271,13 @@ class Wizard(Gtk.Dialog):
         self.problem.show()
 
     def validate(self, through):
+        """Check the current page before proceeding."""
+
         for key, error in self.errors.items():
             error.hide()
             self.fields[key].get_style_context().remove_class("error")
             self.fields[key].get_accessible().set_description("")
+
         data = self.draft()
         h = data["host"]
         info = self.parent_window.info.get(h)
@@ -1304,6 +1401,7 @@ class Wizard(Gtk.Dialog):
         return True
 
     def go(self, index):
+        """Move to the requested wizard page."""
         if index == 2 and self.skip_setup():
             index = 1 if self.tabs.get_current_page() == 3 else 3
         self.tabs.set_current_page(index)
@@ -1330,13 +1428,17 @@ class Wizard(Gtk.Dialog):
             self.review()
 
     def advance_to_review(self):
+        """Validate settings before opening review."""
         if self.validate(2):
             self.go(3)
 
     def review(self):
+        """Display the deployment plan for confirmation."""
         p = self.model()
+
         for child in self.review_area.get_children():
             child.destroy()
+
         rows = [
             (
                 "Machine",
@@ -1420,6 +1522,7 @@ class Wizard(Gtk.Dialog):
                 ),
             )
         else:
+
             for i, (name, summary) in enumerate(rows):
                 pack(
                     self.review_area,
@@ -1431,6 +1534,7 @@ class Wizard(Gtk.Dialog):
                         detail(summary),
                     ),
                 )
+
         if self.setup_commands():
             pack(
                 self.review_area,
@@ -1488,6 +1592,7 @@ class Wizard(Gtk.Dialog):
         self.review_area.show_all()
 
     def edit_yaml(self):
+        """Edit the profile as YAML."""
         data = document(self, "Edit Profile", profile.dump(self.model()), True)
         if data is not None:
             try:
@@ -1497,6 +1602,7 @@ class Wizard(Gtk.Dialog):
                 message(self, exc)
 
     def save_profile(self):
+        """Write the current validated profile to disk."""
         p = self.model()
         r = form(self, "Save Profile", [("Profile name", p.name)], "Save")
         if not r:
@@ -1520,6 +1626,7 @@ class Wizard(Gtk.Dialog):
             message(self, exc)
 
     def submit(self):
+        """Submit the reviewed deployment."""
         if self.submitting or not self.forward.get_sensitive():
             return
         if not self.rerun and not self.validate(2):
@@ -1549,8 +1656,10 @@ class Wizard(Gtk.Dialog):
         if commands:
             jobs.insert(0, providers.command_job(p, commands))
         if jobs:
+
             for job in jobs:
                 document(self, job["name"], job.get("content", job["source"]))
+
             if not confirm(
                 self,
                 "Trust these scripts?",
@@ -1602,11 +1711,13 @@ class Wizard(Gtk.Dialog):
         self.set_sensitive(False)
 
         def done(result):
+            """Hand the new task back to the workstation."""
             self.submitting = False
             self.parent_window.started(result)
             self.response(0)
 
         def fail(reason):
+            """Present the submission error without losing edits."""
             self.submitting = False
             self.set_sensitive(True)
             if reason.startswith("Submission unconfirmed"):
@@ -1642,9 +1753,11 @@ class Wizard(Gtk.Dialog):
         )
 
     def present_wizard(self):
+        """Open the guest creation wizard."""
         if hasattr(self.parent_window, "next_release_check"):
             media.refresh_releases(self.parent_window)
         try:
+
             while True:
                 result = self.run()
                 if self.submitting:
@@ -1662,5 +1775,6 @@ class Wizard(Gtk.Dialog):
                 except Exception as exc:
                     self.problem.set_text(str(exc))
                     self.problem.show()
+
         finally:
             self.destroy()

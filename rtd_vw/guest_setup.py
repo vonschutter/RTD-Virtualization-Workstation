@@ -1,3 +1,15 @@
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+#::  guest_setup.py // Linux
+#:: Author(s):    RTD team
+#:: Version:      0.4.0
+#::
+#:: Purpose:      One-shot Workstation desktop setup, run *inside* the installed Linux guest.
+#:: Value:        Apply the requested desktop settings on the guest rather than the host.
+#:: Usage:        Sent by Workstation; do not run directly on the desktop host.
+#:: Examples:     rtd-workstation  # Review guest setup in the deployment wizard
+#:: Dependencies: Guest Python, systemd and the installed RTD Setup entry point.
+#:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
 """One-shot Workstation desktop setup, run *inside* the installed Linux guest.
 
 The installer can run before cloud-init creates the account. Stage files as
@@ -19,8 +31,7 @@ from pathlib import Path
 SCRIPT = "/usr/local/lib/rtd-workstation/guest_setup.py"
 STATE = Path("/var/lib/rtd")
 UNIT = "rtd-first-login.service"
-THEMES = "/opt/rtd/themes/plus-themes.sh"
-OEM = "/opt/rtd/core/rtd-oem-linux-config.sh"
+OEM = "/opt/rtd/rtd-me.sh.cmd"
 BUNDLES = "/opt/rtd/modules/oem-bundle-manager.mod/rtd-oem-bundle-manager"
 GTK_PICKER = "/opt/rtd/modules/oem-bundle-manager.mod/bundle_manager.py"
 LIGHT = "/opt/rtd/wallpaper/Wayland.jpg"
@@ -31,78 +42,15 @@ ISOLATION = "org.rtd.personalizing.0"
 
 
 def write(path, content):
+    """Write the selected guest configuration file."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content)
     path.chmod(0o644)
 
 
-def prepare_themes():
-    """Check the release's actual readers, including offline SUSE installs."""
-
-    def available(namespace, version):
-        # A fresh interpreter sees typelibs added during the repair.
-        return (
-            subprocess.run(
-                [
-                    "/usr/bin/python3",
-                    "-I",
-                    "-c",
-                    f"import gi; gi.require_version('{namespace}', '{version}'); from gi.repository import {namespace}",
-                ],
-                stderr=subprocess.DEVNULL,
-                check=False,
-            ).returncode
-            == 0
-        )
-
-    def reader_ready():
-        binary = shutil.which("bsdtar")
-        if (
-            binary
-            and subprocess.run(
-                [binary, "--version"], stdout=subprocess.DEVNULL, check=False
-            ).returncode
-            == 0
-        ):
-            return True
-        return available("GnomeAutoar", "0.1")
-
-    gtk = available("Gtk", "3.0")
-    if gtk and reader_ready():
-        return
-    if shutil.which("zypper"):
-        installer = ["zypper", "--non-interactive", "install", "-y"]
-        gtk_packages = ["python3-gobject-Gdk", "typelib-1_0-Gtk-3_0"]
-        readers = ("bsdtar", "typelib-1_0-GnomeAutoar-0_1")
-    elif shutil.which("apt-get"):
-        installer = ["apt-get", "-y", "--no-remove", "install"]
-        gtk_packages = ["python3-gi", "gir1.2-gtk-3.0"]
-        readers = ("libarchive-tools", "gir1.2-gnomeautoar-0.1")
-    else:
-        installer = ["dnf" if shutil.which("dnf") else "yum", "-y", "install"]
-        gtk_packages = ["python3-gobject", "gtk3"]
-        readers = ("bsdtar", "gnome-autoar")
-    if not gtk:
-        subprocess.run(installer + gtk_packages, check=True)
-        if not available("Gtk", "3.0"):
-            raise RuntimeError(
-                "GTK 3 bindings still unavailable after installing "
-                + ", ".join(gtk_packages)
-            )
-    if not gtk and reader_ready():
-        return
-    for reader in readers:
-        subprocess.run(installer + [reader], check=False)
-        if reader_ready():
-            return
-    raise RuntimeError(
-        "Check guest repositories: no working theme reader after trying "
-        + ", ".join(readers)
-    )
-
-
 def desktop_receipt(value):
+    """Locate the installed desktop receipt."""
     write(STATE / "workstation-desktop-ready", value)
     # SUSE's confined guest agent can read etc_t but not RTD's state tree.
     if Path("/etc/rtd-bootstrap-status").is_file():
@@ -110,6 +58,7 @@ def desktop_receipt(value):
 
 
 def stage(user, preset, kind, phase):
+    """Prepare files for the first desktop login."""
     if (
         not re.fullmatch(r"[a-z][a-z0-9_-]{0,30}", user)
         or user == "root"
@@ -118,40 +67,15 @@ def stage(user, preset, kind, phase):
         raise ValueError("Invalid first-login account or desktop")
     if USED.exists():
         raise RuntimeError("RTD first login already consumed")
-    # Current RTD Themes consolidated the old Plus! manager into Theme Studio.
-    # Preserve the old launcher when repairing a previous installation.
-    studio = Path("/usr/local/bin/rtd-theme-studio").is_file()
-    launcher = "rtd-theme-studio" if studio else "rtd-theme-manager"
-    for path in (THEMES, OEM, BUNDLES, "/usr/local/bin/" + launcher, LIGHT, DARK):
-        if not os.access(path, os.R_OK if path.endswith(".jpg") else os.X_OK):
+    for path in (OEM, BUNDLES, LIGHT, DARK):
+        if not os.access(path, os.R_OK):
             raise RuntimeError("Missing RTD desktop component: " + path)
+
     if not Path(GTK_PICKER).is_file():
         raise RuntimeError(
             "Missing RTD Software Bundles GTK application. Repair the Core installation."
         )
 
-    prepare_themes()
-    # Follow the application owner's artwork even for this cross-desktop shortcut.
-    icon = "preferences-desktop-theme"
-    managed = Path("/usr/share/applications") / (launcher + ".desktop")
-    if managed.is_file():
-        icon = next((line[5:] for line in managed.read_text().splitlines() if line.startswith("Icon=")), icon)
-    # Same desktop ID as the Core-managed entry: one searchable launcher, no
-    # GNOME/KDE-only filter, no changes to the updater's managed files.
-    write(
-        "/usr/local/share/applications/" + launcher + ".desktop",
-        f"""[Desktop Entry]
-Type=Application
-Name={"RTD Theme Studio" if studio else "RTD Plus! Theme Manager"}
-Comment=Choose a desktop theme with RTD Plus!
-Keywords=plus-themes;Themes;Wallpaper;Appearance;
-Exec={THEMES} {"--studio" if studio else "--manager"}
-TryExec={THEMES}
-Icon={icon}
-Terminal=false
-Categories=Settings;DesktopSettings;X-RTD;
-""",
-    )
     launch = f"/usr/bin/python3 -I {SCRIPT} session {user}"
     write(
         "/etc/xdg/autostart/rtd-first-login.desktop",
@@ -211,6 +135,7 @@ ExecStart=/usr/bin/python3 -I {SCRIPT} boot {user} {preset} {source}
             sessions = subprocess.check_output(
                 ["loginctl", "list-sessions", "--no-legend"]
             ).splitlines()
+
             for line in sessions:
                 if (
                     subprocess.check_output(
@@ -228,6 +153,7 @@ ExecStart=/usr/bin/python3 -I {SCRIPT} boot {user} {preset} {source}
                     raise RuntimeError(
                         "Not restarting the display manager with a user signed in"
                     )
+
             subprocess.run(
                 ["systemctl", "restart", "--no-block", UNIT, "display-manager.service"],
                 check=True,
@@ -249,10 +175,12 @@ def manager_config(etc, share, user, preset):
     ):
         service = Path(default.read_text().strip()).name
     if service in ("display-manager", "display-manager-legacy", "xdm"):
+
         for name in ("plasmalogin", "sddm", "lightdm", "gdm3", "gdm"):
             if shutil.which(name):
                 service = name
                 break
+
     if service in ("gdm", "gdm3"):
         path = etc / "gdm/custom.conf"
         if (etc / "gdm3").is_dir():
@@ -262,9 +190,12 @@ def manager_config(etc, share, user, preset):
         return path, "daemon", {"AutomaticLoginEnable": "True", "AutomaticLogin": user}
 
     sessions = {}
+
     for folder in ("wayland-sessions", "xsessions"):
+
         for path in sorted((share / folder).glob("*.desktop")):
             sessions.setdefault(path.stem.lower(), path.stem)
+
     key = preset.split("-", 1)[-1]
     choices = {
         "kde": ["plasma", "plasmawayland", "plasmax11"],
@@ -301,6 +232,7 @@ def manager_config(etc, share, user, preset):
 
 
 def login_config(path, section, settings):
+    """Create the per-user login configuration."""
     from io import StringIO
 
     config = configparser.RawConfigParser(strict=False, allow_no_value=True)
@@ -341,6 +273,7 @@ def login_override(path, temp, text):
 
 
 def boot(user, preset, source):
+    """Configure actions required at guest boot."""
     if (source != "-" and DMI.read_text().strip().lower() == source.lower()) or any(
         p.read_text().strip() == ISOLATION
         for p in Path("/sys/class/virtio-ports").glob("*/name")
@@ -382,6 +315,7 @@ def boot(user, preset, source):
         subprocess.run(["systemd-notify", "--ready"], check=True)
         # Drop the override as soon as the session starts, even if the user
         # cancels the wizard or the wallpaper/picker fails later.
+
         for _ in range(120):
             if (runtime / "rtd-first-login").exists():
                 break
@@ -390,13 +324,16 @@ def boot(user, preset, source):
             raise RuntimeError(
                 "Desktop did not start RTD first login within two minutes"
             )
+
     # The marker is only a readiness signal. Check the actual seat separately.
+
     for _ in range(60):
         if (runtime / "rtd-desktop-started").exists():
             launch_oem(user, uid)
             desktop_receipt("started:" + user)
             return
         time.sleep(1)
+
     raise RuntimeError("RTD wallpaper or bundle manager failed to start")
 
 
@@ -404,6 +341,7 @@ def desktop_environment(user, uid):
     """Authorize only the configured account's active, local graphical seat."""
 
     def query(*args):
+        """Read the requested guest setting."""
         return subprocess.check_output(
             args, timeout=10, universal_newlines=True
         ).strip()
@@ -444,6 +382,7 @@ def desktop_environment(user, uid):
         "--no-pager",
         "show-environment",
     )
+
     for line in values.splitlines():
         key, _, value = line.partition("=")
         if (
@@ -457,6 +396,7 @@ def desktop_environment(user, uid):
             auth = Path(value)
             if auth.resolve() == auth and auth.is_file() and auth.stat().st_uid == uid:
                 env[key] = value
+
     if not ("DISPLAY" in env or "WAYLAND_DISPLAY" in env):
         raise RuntimeError("Missing local desktop display")
     return "session-" + session_id + ".scope", env
@@ -465,6 +405,7 @@ def desktop_environment(user, uid):
 def picker_running(pid):
     """Do not confuse package preparation or a failed shell with an open picker."""
     pending = [str(pid)]
+
     while pending:
         current = pending.pop()
         process = Path("/proc") / current
@@ -477,22 +418,13 @@ def picker_running(pid):
             )
         except (FileNotFoundError, ProcessLookupError):
             continue
+
     return False
 
 
 def launch_oem(user, uid):
     """Start one fixed OEM action from the root service, never a sudoers grant."""
     scope, env = desktop_environment(user, uid)
-    # The OEM action interprets UID 29998 as its disposable recovery
-    # account on resealed images. Workstation never creates such an account.
-    try:
-        pwd.getpwuid(29998)
-    except KeyError:
-        pass
-    else:
-        raise RuntimeError(
-            "Refusing OEM recovery-account cleanup on a Workstation guest"
-        )
     unit = "rtd-first-bundles.service"
     args = [
         "systemd-run",
@@ -510,7 +442,7 @@ def launch_oem(user, uid):
     args.extend("--setenv=" + k + "=" + v for k, v in env.items())
     # No shell interpolation, caller-selected arguments or persistent grant.
     subprocess.run(
-        args + ["--", "/bin/bash", OEM, "--first-login-bundle-manager"],
+        args + ["--", "/bin/bash", OEM, "--first-login-workstation"],
         check=True,
         timeout=30,
     )
@@ -519,72 +451,21 @@ def launch_oem(user, uid):
             ["systemctl", "show", unit, "-p", "MainPID", "--value"], timeout=10
         )
     )
-    for _ in range(120):
+
+    # Extension downloads can outlast the initial desktop startup.
+    for _ in range(900):
         if pid <= 1 or not Path(f"/proc/{pid}").exists():
             break
         if picker_running(pid):
             return
         time.sleep(1)
+
     subprocess.run(["systemctl", "stop", "--no-block", unit], check=False, timeout=10)
     raise RuntimeError("OEM picker did not start; see journalctl -b -u " + unit)
 
 
-def wallpaper(desktop):
-    def run(*args):
-        return subprocess.run(
-            args, check=True, timeout=10, stdout=subprocess.PIPE
-        ).stdout.decode()
-
-    if "kde" in desktop or "plasma" in desktop:
-        run("plasma-apply-wallpaperimage", LIGHT)
-    elif "xfce" in desktop:
-        keys = run("xfconf-query", "-c", "xfce4-desktop", "-l").splitlines()
-        images = [key for key in keys if key.endswith(("/last-image", "/image-path"))]
-        # A fresh xfdesktop can use its compiled default with no keys yet.
-        if not images and shutil.which("xrandr"):
-            outputs = run("xrandr", "--listactivemonitors").splitlines()[1:]
-            images = [
-                f"/backdrop/screen0/monitor{line.split()[-1]}/workspace0/last-image"
-                for line in outputs
-                if line.strip()
-            ]
-        if not images:
-            raise RuntimeError("Waiting for xfdesktop")
-        for key in images:
-            run(
-                "xfconf-query",
-                "-c",
-                "xfce4-desktop",
-                "-p",
-                key,
-                "--create",
-                "-t",
-                "string",
-                "-s",
-                LIGHT,
-            )
-    elif "lxqt" in desktop:
-        run("pcmanfm-qt", "--set-wallpaper=" + LIGHT)
-    elif "lxde" in desktop:
-        run("pcmanfm", "--set-wallpaper=" + LIGHT)
-    elif "sway" in desktop:
-        run("swaymsg", "output", "*", "bg", LIGHT, "fill")
-    elif "i3" in desktop:
-        run("feh", "--bg-fill", LIGHT)
-    elif "mate" in desktop:
-        run("gsettings", "set", "org.mate.background", "picture-filename", LIGHT)
-    else:
-        schema = (
-            "org.cinnamon.desktop.background"
-            if "cinnamon" in desktop
-            else "org.gnome.desktop.background"
-        )
-        run("gsettings", "set", schema, "picture-uri", "file://" + LIGHT)
-        if "picture-uri-dark" in run("gsettings", "list-keys", schema).splitlines():
-            run("gsettings", "set", schema, "picture-uri-dark", "file://" + DARK)
-
-
 def session(user):
+    """Apply the one-time desktop session changes."""
     if (
         os.getuid() == 0
         or pwd.getpwuid(os.getuid()).pw_name != user
@@ -597,18 +478,17 @@ def session(user):
         (runtime / "rtd-first-login").touch(exist_ok=False)
     except FileExistsError:
         return
-    desktop = ":".join(
-        os.getenv(k, "") for k in ("XDG_CURRENT_DESKTOP", "DESKTOP_SESSION")
-    ).lower()
     branded = False
+
     for _ in range(5):
         try:
-            wallpaper(desktop)
+            subprocess.run(["/bin/bash", OEM, "--first-desktop"], check=True, timeout=15)
             branded = True
             break
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             print("RTD wallpaper:", error, file=sys.stderr)
             time.sleep(2)
+
     if branded:
         # Some minimal desktops do not import the graphical environment into
         # their user manager. Export only the display keys used by the helper.
