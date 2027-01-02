@@ -118,7 +118,12 @@ def test_custom_vdi_without_recipe(distribution, version, tmp_path, monkeypatch)
     )
     plan = providers.plan(p, tmp_path, accept_license=True)
     artifact = plan.get("answer") or plan["seed"]
-    assert "--guest-user builder --first-login default --on-clone" in " ".join(
+    session = {
+        "ubuntu": "ubuntu-gnome",
+        "kali": "kali-standard",
+        "zorin": "zorin-core",
+    }.get(distribution, "gnome")
+    assert f"--guest-user builder --first-login {session} --on-clone" in " ".join(
         artifact.split()
     )
     if distribution == "kali":
@@ -133,6 +138,24 @@ def test_custom_vdi_without_recipe(distribution, version, tmp_path, monkeypatch)
         p.rtd_tools = tools
         assert "guest_setup" not in providers.tools_install(p)
         assert not providers.desktop_setup(p)
+
+
+def test_sway_login_includes_and_enables_a_greeter():
+    p = profile.Profile(
+        schema_version=1,
+        name="sway",
+        distribution="fedora",
+        version="44",
+        preset="fedora-sway",
+        username="alice",
+        rtd_tools="auto",
+        media="/install.iso",
+        sha256="d" * 64,
+    )
+    assert {"sddm", "sway-config-fedora"} <= set(providers.packages(p))
+    assert "services --enabled=sshd,qemu-guest-agent,sddm" in providers.fedora(p)
+    p.rtd_tools = "off"
+    assert "sddm" not in providers.fedora(p)
 
 
 def test_setup_owns_group_and_login_when_enabled():

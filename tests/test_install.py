@@ -202,6 +202,11 @@ def test_staged_install_and_upgrade(tmp_path):
         )
         if attempt == 0:
             (app / "rtd_vw/console.py").write_text("outdated")
+            (app / "rtd_vw/guest_setup.py").write_text("# local changes")
+            with (app / ".rtd-files").open("a") as receipt:
+                receipt.write("rtd_vw/guest_setup.py\n")
+        else:
+            assert (app / "rtd_vw/guest_setup.py").read_text() == "# local changes"
 
     subprocess.run(
         [app / "rtd-workstation", "host", "list", "--json"],

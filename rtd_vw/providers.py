@@ -7,7 +7,8 @@
 #:: Value:        Resolve credentials only when building a deployment request.
 #:: Usage:        Use through the installed rtd-vw command as a regular user.
 #::               Linux guests download the current Setup launcher with curl and
-#::               run it as root. Setup owns verification, account completion and first login.
+#::               run it as root. Setup resolves the guest's preset against its
+#::               installed sessions, not the virtualization host's desktop.
 #:: Examples:     rtd-vw profile validate examples/ubuntu-dev.yaml
 #:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
 #:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
@@ -64,6 +65,9 @@ def packages(p):
     # Only the i3 desktop needs this renderer. Setup owns the RTD prerequisites.
     if desktop_setup(p) and p.preset == "fedora-i3":
         extra.append("feh")
+    if desktop_setup(p) and p.preset == "fedora-sway":
+        # The Fedora Sway environment does not require a graphical greeter.
+        extra.extend(["sddm", "sway-config-fedora"])
     if p.rtd_tools == "off" and p.preset.endswith("-minecraft"):
         # The standalone Minecraft manager is not an RTD suite install.
         extra.extend(["git", "python3"])
@@ -161,7 +165,14 @@ def tools_install(p):
     if group:
         options += f" --guest-group {p.group}"
     if login:
-        options += f" --first-login {p.preset or 'default'}"
+        # No-preset VDI builds still install a specific desktop. Name that
+        # choice so an extra session package cannot change the first login.
+        session = p.preset or {
+            "ubuntu": "ubuntu-gnome",
+            "zorin": "zorin-core",
+            "kali": "kali-standard",
+        }.get(p.distribution, "gnome")
+        options += f" --first-login {session}"
         if p.template_role != "none":
             options += " --on-clone"
     return setup_command(options)
@@ -432,6 +443,9 @@ def fedora(p, secret=None, *, accepted=False):
             if p.distribution == "fedora"
             else "@^graphical-server-environment"
         )
+    services = "sshd,qemu-guest-agent"
+    if desktop_setup(p) and p.preset == "fedora-sway":
+        services += ",sddm"
     repository = ""
     if p.distribution == "fedora" and (
         p.vdi or p.preset == "fedora-ansible" or p.display == "spice" or p.packages
@@ -454,7 +468,7 @@ ignoredisk --only-use={disk}
 zerombr
 clearpart --all --initlabel
 autopart{"" if p.disk_layout == "default" else " --type=" + p.disk_layout}
-services --enabled=sshd,qemu-guest-agent
+services --enabled={services}
 firewall --enabled --service=ssh
 reboot
 {"xconfig --startxonboot" if p.vdi else ""}

@@ -7,7 +7,7 @@
 #:: Software:   rtd-virtualization-workstation
 #:: Script:     install.sh
 #:: Author(s):  RTD Team (vonschutter)
-#:: Version:    1.1
+#:: Version:    1.2
 #::
 #:: Purpose:     Install, repair, remove or purge RTD Workstation while preserving guests and personal data.
 #::
@@ -22,6 +22,8 @@
 #:: Dependencies: bash >= 4.4
 #::
 #:: Notes:      Progress uses Zenity, dialog or text. DESTDIR stages files only.
+#::             Upgrades retire the unmodified managed Python login helper;
+#::             new guest answers use the installed Core Bash library.
 #::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 #::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 
@@ -406,6 +408,16 @@ bootstrap() {
                 install -D -m 755 -- "$file" "$app/$file"
                 printf '%s\n' "${file#./}" >> "$app/.rtd-files"
         done
+
+        # Only retire the known, previously shipped helper. Never remove an
+        # untracked file or a locally edited copy just because the name matches.
+        obsolete=rtd_vw/guest_setup.py
+        if [[ ! -e $source_dir/$obsolete && -f $app/$obsolete && ! -L $app/$obsolete ]] &&
+                        grep -Fxq "$obsolete" "$app/.rtd-files" &&
+                        [[ $(sha256sum < "$app/$obsolete" | cut -d' ' -f1) == cda639b242808335b401868824a624d6275d7f008b041434f08d326ad0fb37c9 ]]; then
+                unlink "$app/$obsolete"
+                sed -i '\|^rtd_vw/guest_setup\.py$|d' "$app/.rtd-files"
+        fi
 
         sort -u -o "$app/.rtd-files" "$app/.rtd-files"
         install_progress 4
