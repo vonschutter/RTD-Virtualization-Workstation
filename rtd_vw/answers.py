@@ -6,6 +6,7 @@
 #:: Purpose:      Generate guest-native, escaped answer documents without storing installer secrets.
 #:: Value:        Give each installer the document format it expects.
 #:: Usage:        Use through the Workstation launcher as the desktop user.
+#::               SUSE runs the shared Setup download at first boot, after networking.
 #:: Examples:     rtd-workstation
 #:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
 #:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
@@ -73,14 +74,6 @@ phase=starting
 trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo "failed:$phase" > "$status"; fi' EXIT
 echo "$phase" > "$status"
 id {p.username} >/dev/null
-phase=prerequisites
-echo "$phase" > "$status"
-if ! command -v git >/dev/null; then
-    zypper --non-interactive install -y git-core
-fi
-if ! command -v python3 >/dev/null; then
-    zypper --non-interactive install -y /usr/bin/python3
-fi
 phase=tools
 echo "$phase" > "$status"
 {tools}

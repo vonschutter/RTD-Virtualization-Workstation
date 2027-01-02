@@ -377,7 +377,7 @@ Open **☰ → Auto Unattend Editor** to prepare answers before connecting to a 
 
 ### Debian stops at “Failed to run preseeded command”
 
-An older installer could ask APT to update from a netinst CD-ROM while fetching Git. If the installer log reports a missing CD-ROM Release file, use an updated Workstation build to generate a fresh answer. The current generator selects Git and Python during package installation, before the RTD setup command. It also disables CD-ROM entries for later package updates. An answer already injected into a running installer is not changed by updating Workstation. Keep the existing guest disk if you need to recover it.
+An older installer could ask APT to update from a netinst CD-ROM while fetching Git. If the installer log reports a missing CD-ROM Release file, use an updated Workstation build to generate a fresh answer. The current generator requests curl and CA certificates during package installation. It downloads only the Setup launcher, which manages Git, Python and the selected RTD components. It also disables CD-ROM entries for later package updates. An answer already injected into a running installer is not changed by updating Workstation. Keep the existing guest disk if you need to recover it.
 
 On a successful desktop build, check **Activity** and open the console. Debian can show its welcome tour above RTD Software Bundles. Choose **Skip** to see the dashboard. Subsequent boots return to the sign-in screen.
 

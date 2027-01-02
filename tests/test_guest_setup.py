@@ -55,6 +55,8 @@ def test_linux_handoffs(key, tmp_path, monkeypatch):
         )
         plan = providers.plan(p, tmp_path, accept_license=True)
         hook = providers.tools_install(p)
+        assert hook.count("RTD-Setup/main/rtd-me.sh.cmd") == 1
+        assert "git " not in hook and "sha256sum" not in hook
         if "seed" in plan:
             commands = yaml.safe_load(plan["seed"])["autoinstall"]["late-commands"]
             assert any(command[-1] == hook for command in commands)
@@ -493,7 +495,8 @@ def test_repair_uses_the_same_bootstrap_without_installing_an_os():
     assert "workstation-login-used" in script and "rtd-bootstrap.service" in script
     assert providers.tools_install(p) in script
     refresh = script.split("if [ -e /etc/rtd-installed ]", 1)[1].split("exit 0", 1)[0]
-    assert "--update --handoff tools-only" in refresh and "unix-user:alice" in refresh
+    assert providers.setup_command("--update --handoff tools-only") in refresh
+    assert "unix-user:alice" in refresh and "git " not in refresh
     assert "rtd-first-login" not in refresh and "rtd-bootstrap.service" not in refresh
 
     for term in (

@@ -6,6 +6,8 @@
 #:: Purpose:      Build installer inputs at submission time so secrets stay out of profiles.
 #:: Value:        Resolve credentials only when building a deployment request.
 #:: Usage:        Use through the installed rtd-vw command as a regular user.
+#::               Linux guests download the current Setup launcher with curl and
+#::               run it as root. Setup owns all suite checkouts and verification.
 #:: Examples:     rtd-vw profile validate examples/ubuntu-dev.yaml
 #:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
 #:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
@@ -64,20 +66,9 @@ def packages(p):
     # Only the i3 desktop needs this renderer. Setup owns the RTD prerequisites.
     if desktop_setup(p) and p.preset == "fedora-i3":
         extra.append("feh")
-    if p.rtd_tools != "off" or p.preset.endswith("-minecraft"):
-        # Agama offline media may omit Git. Install it once networking is up.
-        if p.distribution in ("opensuse", "sles"):
-            # YaST accepts package names, not the python3 capability. The
-            # interpreter provider varies with Tumbleweed snapshots.
-            if answers.filename(p) != "agama.json":
-                extra.append("git-core")
-        else:
-            extra.extend(
-                [
-                    "git-core" if p.distribution in ("fedora", "rhel") else "git",
-                    "python3",
-                ]
-            )
+    if p.rtd_tools == "off" and p.preset.endswith("-minecraft"):
+        # The standalone Minecraft manager is not an RTD suite install.
+        extra.extend(["git", "python3"])
     if p.vdi and not p.recipe and p.distribution == "kali":
         extra.append("kali-desktop-xfce")
     return sorted(
@@ -153,6 +144,23 @@ def desktop_install(p):
     )
 
 
+def setup_command(options, after=""):
+    """Fetch one launcher, then let Setup provision or update the guest.
+
+    The private directory also holds the optional session helper. Scope cleanup
+    to a subshell so SUSE keeps its own EXIT trap. Avoid single quotes because
+    preseed and Ubiquity already quote this entire command.
+    """
+    return (
+        'set -e; ( dir=$(mktemp -d); cleanup() { rm -rf -- "$dir"; }; '
+        'trap cleanup EXIT; cd "$dir"; '
+        "curl -qfsSL --proto =https --retry 3 --max-time 180 -o rtd-me.sh.cmd "
+        "https://raw.githubusercontent.com/vonschutter/RTD-Setup/main/rtd-me.sh.cmd; "
+        "test -s rtd-me.sh.cmd; "
+        f"bash rtd-me.sh.cmd {options}; {after})"
+    )
+
+
 def tools_install(p):
     """Fetch RTD Setup from main, never the developer's host checkout."""
     profile = p.tools_profile
@@ -163,13 +171,9 @@ def tools_install(p):
     configure = desktop_install(p) if desktop_setup(p) else ""
     components = "core" if profile == "headless" else "core,desktop"
     handoff = "oem" if profile == "headless" else "workstation"
-    return checkout_file(
-        "RTD-Setup",
-        "rtd-me.sh.cmd",
-        f"bash rtd-me.sh.cmd --auto --components {components} --handoff {handoff} --profile {profile}; "
-        f'test "$(cat /var/lib/rtd/components-ready)" = {profile}; '
-        "test -x /usr/local/bin/rtd-self-update; "
-        f"{configure}",
+    return setup_command(
+        f"--auto --components {components} --handoff {handoff} --profile {profile}",
+        configure,
     )
 
 
@@ -194,7 +198,6 @@ def ubuntu(p, secret=None):
         **{
             "late-commands": [
                 "curtin in-target --target=/target -- systemctl enable qemu-guest-agent.service",
-                "touch /target/etc/rtd-installed",
             ]
         },
     )
@@ -230,6 +233,7 @@ def ubuntu(p, secret=None):
         install["storage"]["layout"]["match"] = {
             "path": "/dev/vda" if p.bus == "virtio" else "/dev/sda"
         }
+    install["late-commands"].append("touch /target/etc/rtd-installed")
     if p.ssh_keys:
         install["ssh"]["authorized-keys"] = p.ssh_keys
     return "#cloud-config\n" + yaml.safe_dump({"autoinstall": install}, sort_keys=False)
@@ -339,7 +343,7 @@ def command_job(p, text):
 def debian(p, secret=None):
     """Debian Installer reads /preseed.cfg automatically from the initrd."""
     # Install bootstrap dependencies during pkgsel. In-target apt-get update
-    # can still see the netinst CD-ROM and abort before Git is installed.
+    # can still see the netinst CD-ROM and abort before curl is installed.
     required = {"sudo", "openssh-server", *packages(p)}
     late = "set -e"
     if p.user_group:
@@ -498,9 +502,7 @@ def suse_repair(p):
     ):
         raise ValueError("Choose an automatic SUSE machine with RTD tools")
     stage = answers.suse_stage(p, tools_install(p))
-    update = checkout_file(
-        "RTD-Setup", "rtd-me.sh.cmd", "bash rtd-me.sh.cmd --update --handoff tools-only"
-    )
+    update = setup_command("--update --handoff tools-only")
     return f"""#!/bin/bash
 # RTD Workstation: repair administration and refresh the installed RTD suite
 # or schedule missing setup on a SUSE guest. Never repeat the original login.

@@ -279,7 +279,17 @@ def test_guest_tools_before_template_verification(
     assert (
         "--handoff oem" if expected == "headless" else "guest_setup.py stage"
     ) in artifact
-    assert "sha256sum" in artifact
+    assert (
+        command.count(
+            "https://raw.githubusercontent.com/vonschutter/RTD-Setup/main/rtd-me.sh.cmd"
+        )
+        == 1
+    )
+    assert "curl " in command and "bash rtd-me.sh.cmd --auto" in command
+    assert all(
+        token not in command
+        for token in ("git ", "RTD-Setup.git", "sha256sum", "rev-parse")
+    )
     monkeypatch.setattr(target, "execute", lambda *_args: 0)
     monkeypatch.setattr(
         target,
@@ -319,7 +329,8 @@ def test_preseed_installs_bootstrap_dependencies_before_late_command(
         for line in answer.splitlines()
         if line.startswith("d-i pkgsel/include ")
     )
-    assert set(packages) >= {"git", "python3", "curl", "sudo", "ca-certificates"}
+    assert set(packages) >= {"curl", "sudo", "ca-certificates"}
+    assert not {"git", "python3"} & set(packages)
     # Setup resolves runtime capabilities, not the distribution answer.
     assert "libarchive-tools" not in packages
     assert len(packages) == len(set(packages))
@@ -403,12 +414,12 @@ def test_suse_tools_run_after_boot_not_during_install(
         script = xml.findtext(".//{*}chroot-scripts/{*}script/{*}source")
         selected = {x.text for x in xml.findall(".//{*}packages/{*}package")}
         assert {
-            "git-core",
+            "curl",
             "ca-certificates",
             "qemu-guest-agent",
             "spice-vdagent",
         } <= selected
-        assert not {"python3", "python3-gobject-Gdk"} & selected
+        assert not {"git-core", "python3", "python3-gobject-Gdk"} & selected
         if release == "tumbleweed" and preset == "opensuse-gnome":
             assert not {"sassc", "glib2-devel"} & selected
             assert "arc-theme" not in selected
@@ -429,7 +440,8 @@ def test_suse_tools_run_after_boot_not_during_install(
         and "Before=display-manager.service" in after
     )
     assert "ConditionPathExists=!/etc/rtd-installed" in after
-    assert "id tester" in bootstrap and "--branch main" in bootstrap
+    assert "id tester" in bootstrap and "RTD-Setup/main/rtd-me.sh.cmd" in bootstrap
+    assert "git-core" not in bootstrap and "zypper " not in bootstrap
     assert ("start --no-block rtd-first-login.service" in bootstrap) == (
         role == "none" and plan.get("desktop_setup", False)
     )
@@ -488,66 +500,56 @@ def test_suse_reports_setup_failure_without_waiting_for_timeout(monkeypatch):
         )
 
 
-def test_current_main_installer_and_manager_are_checked(tmp_path, monkeypatch):
-    # Check current main installer and manager are checked.
+@pytest.mark.parametrize(
+    "outcome,code", [("ok", 0), ("partial", 18), ("empty", 1), ("setup-error", 42)]
+)
+def test_setup_download_runs_only_after_success_and_cleans_up(tmp_path, outcome, code):
+    """Use a fake HTTPS client. No network, guest paths or real installation."""
     import os
     import subprocess
 
-    repo = tmp_path / "repo"
-    repo.mkdir()
-
-    def git(*args):
-        # Simulate the guest checkout.
-        subprocess.run(
-            [
-                "git",
-                "-C",
-                str(repo),
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.com",
-                "-c",
-                "commit.gpgsign=false",
-                *args,
-            ],
-            check=True,
-            capture_output=True,
-        )
-
-    git("init", "-b", "main")
+    curl = tmp_path / "curl"
+    curl.write_text("""#!/bin/sh
+set -eu
+while [ "$1" != -o ]; do shift; done
+test "$3" = https://raw.githubusercontent.com/vonschutter/RTD-Setup/main/rtd-me.sh.cmd
+test "$OUTCOME" != empty || { : > "$2"; exit 0; }
+echo 'echo "setup: $*"; if [ "$OUTCOME" = setup-error ]; then exit 42; fi' > "$2"
+if [ "$OUTCOME" = partial ]; then exit 18; fi
+""")
+    curl.chmod(0o755)
+    temp = tmp_path / "private downloads"
+    temp.mkdir()
     env = dict(
-        os.environ,
-        GIT_CONFIG_GLOBAL=os.devnull,
-        GIT_CONFIG_NOSYSTEM="1",
-        GIT_ALLOW_PROTOCOL="file",
-        GIT_CONFIG_COUNT="1",
-        GIT_CONFIG_KEY_0=f"url.{repo.as_uri()}.insteadOf",
-        GIT_CONFIG_VALUE_0="https://github.com/vonschutter/RTD-Setup.git",
-        TMPDIR=str(tmp_path),
+        os.environ, PATH=f"{tmp_path}:/usr/bin:/bin", TMPDIR=str(temp), OUTCOME=outcome
     )
-
-    for value in ("first", "next"):
-        (repo / "rtd-me.sh.cmd").write_text(value)
-        git("add", ".")
-        git("commit", "-m", value)
-        cmd = providers.checkout_file("RTD-Setup", "rtd-me.sh.cmd", "cat rtd-me.sh.cmd")
+    profile = guest("debian", "13", preset="debian-minimal", rtd_tools="auto")
+    for command, args in (
+        (
+            providers.tools_install(profile),
+            "--auto --components core --handoff oem --profile headless",
+        ),
+        (
+            providers.setup_command("--update --handoff tools-only"),
+            "--update --handoff tools-only",
+        ),
+    ):
         result = subprocess.run(
-            ["bash", "-c", cmd],
+            ["bash", "-c", "trap 'echo outer' EXIT; " + command + "; echo ready"],
             env=env,
             text=True,
             capture_output=True,
-            check=True,
+            timeout=5,
+            check=False,
         )
-        assert result.stdout.endswith(value)
+        assert result.returncode == code, result.stderr
+        assert ("setup: " + args in result.stdout) == (outcome in ("ok", "setup-error"))
+        assert ("ready" in result.stdout) == (code == 0)
+        assert result.stdout.endswith("outer\n")
+        assert not list(temp.iterdir())
 
-    failure = providers.checkout_file(
-        "RTD-Setup", "rtd-me.sh.cmd", "false; echo unexpected"
-    )
-    result = subprocess.run(
-        ["sh", "-c", failure], env=env, capture_output=True, check=False
-    )
-    assert result.returncode and b"unexpected" not in result.stdout
-    assert list(tmp_path.iterdir()) == [repo]
+
+def test_minecraft_only_still_checks_the_standalone_manager():
     assert "--branch main" in providers.MINECRAFT_MANAGER
     assert "sha256sum" in providers.MINECRAFT_MANAGER
+    assert "RTD-Setup" not in providers.MINECRAFT_MANAGER
