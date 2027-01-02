@@ -104,17 +104,15 @@ GNOME can open its overview on first login. Select **Software Bundles** on the l
 
 If you want the complete first-login experience on a previously built **Ubuntu GNOME VM**, take a snapshot first. This is optional and enables one automatic sign-in on the next boot. Do not run these commands on the virtualization host, a shared desktop or a template.
 
-1. Copy `rtd_vw/guest_setup.py` from the updated Workstation checkout to the affected guest. Sign in as the guest account that should receive the setup and open a terminal in the folder containing the copy.
-2. Check that `cat /var/lib/rtd/components-ready` says `desktop` or `vdi`. If it does not, this procedure is not for that machine.
-3. In the **guest** terminal, run:
+1. In the **guest**, sign in as the account that should receive setup. Run `rtd-self-update` to get the current installer and library.
+2. Check that `cat /var/lib/rtd/components-ready` says `desktop` or `vdi`. Make sure the guest console is private.
+3. Run this command in the guest. It preserves the installed components and uses the existing account.
 
 ```bash
-sudo bash /opt/rtd/rtd-me.sh.cmd --auto --components core,desktop --profile desktop --handoff workstation
-sudo install -Dm644 guest_setup.py /usr/local/lib/rtd-workstation/guest_setup.py
-sudo python3 -I /usr/local/lib/rtd-workstation/guest_setup.py stage "$(id -un)" ubuntu-gnome machine installer
+sudo bash /opt/rtd/rtd-me.sh.cmd --auto --components "$(cat /opt/rtd/.rtd-components)" --profile "$(cat /opt/rtd/.rtd-profile)" --handoff workstation --guest-user "$(id -un)" --first-login ubuntu-gnome
 ```
 
-4. If every command succeeded, reboot the guest. Setup prepares the guest without a factory account. The final command stages the graphical login. If first login was already consumed, use the existing application shortcuts instead of deleting the marker.
+4. On success, reboot the guest. Setup stages one graphical login without creating a factory account. If it was already consumed, use the existing application shortcuts instead of deleting the marker.
 
 ## Install, launch and update
 
@@ -372,7 +370,7 @@ Open **☰ → Auto Unattend Editor** to prepare answers before connecting to a 
 - **Use in New VM** takes the current settings, including the machine name, release and preset, into the creation assistant. Check the target host and media. It does not start installation or change your defaults.
 - **Save Defaults** shares the account, public keys, locale and command lists with Preferences. Disk settings, packages and tool choices are specific to the selected OS. Save changes for one OS before closing the editor. Existing profiles are not rewritten.
 - **Apply to Machine** updates just the open VM or template draft. A new named credential is saved in the keyring, not in the draft.
-- **Save Draft** writes the full selected document, including embedded data, with owner-only permissions. **Edit Copy** lets you edit the full text before saving it separately. The preview does not fetch stored passwords. Do not deploy a draft containing [REDACTED]. Credentials in custom files are your responsibility; the editor does not substitute the keyring password into a custom file.
+- **Save Draft** writes the full selected document, exactly as previewed, with owner-only permissions. **Edit Copy** lets you edit the full text before saving it separately. The preview does not fetch stored passwords. Do not deploy a draft containing [REDACTED]. Credentials in custom files are your responsibility; the editor does not substitute the keyring password into a custom file.
 - To use a complete custom answer, select **Custom Answer File** on the Machine step. **Edit Custom Answer** changes the copy in memory, not the original file. **Use Built-in** restores generated answers. A custom answer replaces built-in setup; review it before granting trust.
 
 ### Debian stops at “Failed to run preseeded command”

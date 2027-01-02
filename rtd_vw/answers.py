@@ -55,12 +55,6 @@ def suse_stage(p, tools):
     """Like rtd-vm-tool, only write files in the installer, never download there."""
     # No guest-exec, passwordless sudo, third-party repositories or weakening
     # of SELinux is required. Leave a readable failure code for the host.
-    start_login = ""
-    if p.tools_profile in ("desktop", "vdi") and p.vdi and p.template_role == "none":
-        start_login = """phase=desktop
-echo "$phase" > "$status"
-systemctl daemon-reload
-systemctl start --no-block rtd-first-login.service"""
     return f"""#!/bin/bash
 set -eu
 install -d -m 0755 /usr/local/lib/rtd-workstation /etc/systemd/system/multi-user.target.wants
@@ -77,7 +71,6 @@ id {p.username} >/dev/null
 phase=tools
 echo "$phase" > "$status"
 {tools}
-{start_login}
 install -m 0644 /var/lib/rtd/components-ready /etc/rtd-installed
 echo complete > "$status"
 RTD_BOOT

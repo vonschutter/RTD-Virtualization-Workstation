@@ -269,16 +269,13 @@ def test_guest_tools_before_template_verification(
         import yaml
 
         commands = yaml.safe_load(artifact)["autoinstall"]["late-commands"]
-        artifact = next(
-            item[-1]
-            for item in commands
-            if isinstance(item, list) and "rtd-me.sh.cmd" in item[-1]
-        )
+        import shlex
+
+        late = next(item for item in commands if "RTD-Setup/main" in item)
+        artifact = shlex.split(late)[-1]
         assert artifact == command
     assert "--profile " + expected in artifact
-    assert (
-        "--handoff oem" if expected == "headless" else "guest_setup.py stage"
-    ) in artifact
+    assert ("--handoff oem" if expected == "headless" else "--first-login ") in artifact
     assert (
         command.count(
             "https://raw.githubusercontent.com/vonschutter/RTD-Setup/main/rtd-me.sh.cmd"
@@ -442,9 +439,8 @@ def test_suse_tools_run_after_boot_not_during_install(
     assert "ConditionPathExists=!/etc/rtd-installed" in after
     assert "id tester" in bootstrap and "RTD-Setup/main/rtd-me.sh.cmd" in bootstrap
     assert "git-core" not in bootstrap and "zypper " not in bootstrap
-    assert ("start --no-block rtd-first-login.service" in bootstrap) == (
-        role == "none" and plan.get("desktop_setup", False)
-    )
+    assert "rtd-first-login.service" not in bootstrap
+    assert ("--first-login " in bootstrap) == bool(plan.get("desktop_setup"))
     assert bootstrap.index("rtd-me.sh.cmd") < bootstrap.index("/etc/rtd-installed")
     assert "failed:$phase" in bootstrap
 

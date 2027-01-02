@@ -47,7 +47,7 @@ Each row adds the description on the left to the search context of the linked de
 | Configure default accounts, SSH public keys and T-shirt sizes | [preferences](../rtd_vw/defaults.py) → [account](../rtd_vw/legacy.py) → [public_keys](../rtd_vw/legacy.py) |
 | Create a VM from a profile and submit an unattended deployment | [Wizard.submit](../rtd_vw/wizard.py) → [submit](../rtd_vw/services.py) → [plan](../rtd_vw/providers.py) |
 | Edit auto-unattend settings and preview native installer answers | [Editor](../rtd_vw/unattend.py) → [os_options](../rtd_vw/defaults.py) → [Wizard.apply_unattend](../rtd_vw/wizard.py) |
-| Stage the one-time graphical login and start the privileged OEM bundle picker | [desktop_install](../rtd_vw/providers.py) → [launch_oem](../rtd_vw/guest_setup.py) → [verify_desktop](../rtd_vw/target.py) |
+| Stage the one-time graphical login and start the privileged OEM bundle picker | [tools_install](../rtd_vw/providers.py) → [setup_command](../rtd_vw/providers.py) → RTD Setup and Core login functions → [verify_desktop](../rtd_vw/target.py) |
 | Generate unattended Debian and Kali desktop Preseed answers | [debian](../rtd_vw/providers.py) |
 | Generate Ubuntu cloud-config or Zorin Ubiquity installation answers | [ubuntu](../rtd_vw/providers.py) → [zorin](../rtd_vw/providers.py) |
 | Generate Fedora and RHEL Kickstart installation files | [fedora](../rtd_vw/providers.py) |

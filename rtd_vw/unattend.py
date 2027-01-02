@@ -65,8 +65,6 @@ FORMATS = {
     "agama.json": "Agama",
     "Autounattend.xml": "Windows Setup",
 }
-# The compressed helper is not useful for reading the surrounding installer.
-PAYLOAD = re.compile(r"echo [A-Za-z0-9+/=]{512,} \| base64 -d \| gzip -d")
 OS_FIELDS = (
     "disk_gib",
     "format",
@@ -299,8 +297,6 @@ class Editor(Gtk.Dialog):
         self.preview = editor("", False)
         self.preview.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         self.preview.get_accessible().set_name("Installer preview")
-        self.full = Gtk.CheckButton(label="Show embedded data")
-        self.full.connect("toggled", self.display)
         self.export = button(
             "Save Draft…", self.save_draft, "document-save-as-symbolic"
         )
@@ -310,7 +306,7 @@ class Editor(Gtk.Dialog):
         right.pack_start(scroll(self.preview), True, True, 0)
         pack(
             right,
-            spread(self.full, self.edit_copy, self.export),
+            spread(self.edit_copy, self.export),
             detail(
                 "Installer drafts omit passwords, license acceptance, Windows edition and setup keys. They are not ready to install."
             ),
@@ -595,11 +591,6 @@ class Editor(Gtk.Dialog):
             "Save Repair Script…" if name == "repair-rtd.sh" else "Save Draft…"
         )
         text = self.docs.get(name, "")
-        self.full.set_sensitive(bool(PAYLOAD.search(text)))
-        if not self.full.get_active():
-            text = PAYLOAD.sub(
-                "echo [embedded RTD helper omitted] | base64 -d | gzip -d", text
-            )
         self.preview.get_buffer().set_text(text)
         self.caption.set_text(
             FORMATS.get(name, "Separate guest command · not part of the installer file")

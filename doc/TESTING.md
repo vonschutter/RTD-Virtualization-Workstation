@@ -20,7 +20,9 @@ Debian 13.8.0 amd64 netinst was booted under KVM with the graphical installer, a
 
 ## RTD first desktop login
 
-Run `.venv/bin/python -m pytest -q tests/test_guest_setup.py tests/test_unattended.py`. The tests cover the generated hooks for Linux machines and templates, including the AutoYaST and Agama first-boot service, and simulate display-manager configuration, desktop backends, isolated clone boots, GTK picker identity and failure receipts. Static tests do not establish that a mirror, installer, policy agent or desktop works on every release.
+Run `.venv/bin/python -m pytest -q tests/test_guest_setup.py tests/test_unattended.py`. The tests cover the generated hooks for Linux machines and templates, including the AutoYaST and Agama first-boot service, and assert there is no embedded login program. Core’s login tests cover display-manager configuration, isolated clone boots, GTK picker identity and failure receipts. Static tests do not establish that a mirror, installer, policy agent or desktop works on every release.
+
+The Bash handoff was exercised in disposable Fedora 43 GNOME and KDE live guests with package and extension operations stubbed. Both created a locked test account, applied supplementary group membership, logged into the local seat, restored the original greeter configuration, applied Wayland.jpg and launched the GTK bundle picker. The GNOME run also checked that a second service start was skipped and logout stopped the picker. This does not test downloading software or an entire OS installation.
 
 Checked 106 generated machine and template plans covering all 43 Linux presets and 10 additional release/desktop combinations. Parsed the installer answers, checked the shell hooks, ran debconf-set-selections in check-only mode for Preseed and used the matching pykickstart validators for Fedora and RHEL. Also checked the current RTD Setup headless, desktop and VDI component trees in isolated roots. These are not 106 boot tests.
 

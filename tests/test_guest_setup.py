@@ -13,19 +13,13 @@
 
 """Exercise the guest-side first-login contract without touching a host login manager."""
 
-import base64
-import gzip
 import json
-import re
+import shlex
 import subprocess
-from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import Mock
 
 import pytest
 import yaml
 
-from rtd_vw import guest_setup as setup
 from rtd_vw import presets, profile, providers, target
 
 
@@ -59,7 +53,8 @@ def test_linux_handoffs(key, tmp_path, monkeypatch):
         assert "git " not in hook and "sha256sum" not in hook
         if "seed" in plan:
             commands = yaml.safe_load(plan["seed"])["autoinstall"]["late-commands"]
-            assert any(command[-1] == hook for command in commands)
+            command = next(item for item in commands if "RTD-Setup/main" in item)
+            assert shlex.split(command)[-1] == hook
         else:
             assert hook in plan["answer"]
         subprocess.run(["bash", "-n"], input=hook, text=True, check=True)
@@ -70,243 +65,14 @@ def test_linux_handoffs(key, tmp_path, monkeypatch):
         assert plan["desktop_setup"]
         assert "--components core,desktop --handoff workstation" in hook
         assert "rtd-oem-enable-config.sh" not in hook
-        kind = "machine" if role == "none" else "template"
-        assert f" stage alice {key} {kind} " in hook
+        assert f"--guest-user alice --first-login {key}" in hook
+        assert ("--on-clone" in hook) == (role != "none")
         assert "'" not in hook  # d-i and Ubiquity single-quote the shell command
-        encoded = re.search(r"echo (\S+) \| base64 -d \| gzip", hook)[1]
-        assert (
-            gzip.decompress(base64.b64decode(encoded))
-            == Path(setup.__file__).read_bytes()
+        assert len(hook) < 550
+        assert not any(
+            token in hook for token in ("base64", "gzip", "guest_setup", "python3")
         )
         assert "yad" not in providers.packages(p)
-
-
-@pytest.mark.parametrize(
-    "service,session,preset,config,expected",
-    [
-        ("gdm3", "ubuntu", "ubuntu-gnome", "gdm3/custom.conf", "AutomaticLogin"),
-        ("gdm3", "gnome", "debian-gnome", "gdm3/daemon.conf", "AutomaticLogin"),
-        ("gdm", "gnome", "rhel-workstation", "gdm/custom.conf", "AutomaticLogin"),
-        ("sddm", "plasma", "opensuse-kde", "sddm.conf", "User"),
-        ("plasmalogin", "plasma", "fedora-kde", "plasmalogin.conf", "User"),
-        ("sddm", "Lubuntu", "ubuntu-lxqt", "sddm.conf", "User"),
-        (
-            "lightdm",
-            "cinnamon",
-            "debian-cinnamon",
-            "lightdm/lightdm.conf",
-            "autologin-user",
-        ),
-        (
-            "lightdm",
-            "xubuntu",
-            "ubuntu-graphical",
-            "lightdm/lightdm.conf",
-            "autologin-user",
-        ),
-    ],
-)
-def test_actual_login_manager(tmp_path, service, session, preset, config, expected):
-    # Select the first-login mechanism from the installed display manager.
-    etc, share = tmp_path / "etc", tmp_path / "usr/share"
-    unit = etc / "systemd/system/display-manager.service"
-    unit.parent.mkdir(parents=True)
-    unit.symlink_to(service + ".service")
-    (etc / config).parent.mkdir(exist_ok=True)
-    if "debian" in preset:
-        (etc / config).touch()
-    sessions = share / "wayland-sessions"
-    sessions.mkdir(parents=True)
-    (sessions / (session + ".desktop")).touch()
-    (sessions / "another.desktop").touch()
-    path, section, settings = setup.manager_config(etc, share, "alice", preset)
-    assert path == etc / config and settings[expected] == "alice"
-    if section == "Autologin":
-        assert (
-            settings["Relogin"] == "false"
-            and settings["Session"] == session + ".desktop"
-        )
-    if section == "Seat:*":
-        assert settings["autologin-session"] == session
-        assert "autologin-user-timeout" in settings
-
-
-LOCAL_SESSION = "User=1000\nActive=yes\nRemote=no\nClass=user\nSeat=seat0\nType=x11"
-
-
-def oem_launches(guest):
-    # Collect OEM startup actions.
-    return [
-        call.args[0]
-        for call in guest.run.call_args_list
-        if call.args[0][0] == "systemd-run"
-    ]
-
-
-@pytest.fixture
-def guest(tmp_path, monkeypatch):
-    # Build a guest fixture with the requested overrides.
-    def GuestPath(name):
-        # Resolve guest paths under the fixture root.
-        path = Path(name)
-        if path.is_relative_to(tmp_path):
-            return path
-        return tmp_path / path.relative_to("/")
-
-    monkeypatch.setattr(setup, "Path", GuestPath)
-
-    for name in ("STATE", "DMI", "USED"):
-        monkeypatch.setattr(setup, name, GuestPath(getattr(setup, name)))
-
-    setup.write(setup.DMI, "template-id")
-    setup.write(setup.STATE / "components-ready", "vdi")
-    dm = GuestPath("/etc/systemd/system/display-manager.service")
-    dm.parent.mkdir(parents=True)
-    dm.symlink_to("gdm3.service")
-    setup.write("/etc/gdm3/custom.conf", "[daemon]\nWaylandEnable=false\n")
-    GuestPath("/run/user/1000").mkdir(parents=True)
-
-    def lookup(uid):
-        # Return the fixture lookup result.
-        if uid == 29998:
-            raise KeyError(uid)
-        return SimpleNamespace(pw_name="alice")
-
-    monkeypatch.setattr(
-        setup,
-        "pwd",
-        SimpleNamespace(
-            getpwnam=lambda name: SimpleNamespace(pw_uid=1000),
-            getpwuid=lookup,
-        ),
-    )
-    monkeypatch.setattr(
-        setup,
-        "os",
-        SimpleNamespace(
-            getuid=lambda: 1000,
-            getenv=lambda key, default="": {"DISPLAY": ":0"}.get(key, default),
-            access=lambda *args: True,
-            R_OK=4,
-            X_OK=1,
-        ),
-    )
-    monkeypatch.setattr(setup, "shutil", SimpleNamespace(which=lambda name: name))
-    monkeypatch.setattr(setup, "time", Mock())
-    commands = Mock()
-    commands.run.return_value.returncode = 0
-    commands.check_output.side_effect = [
-        "c1",
-        LOCAL_SESSION,
-        "DISPLAY=:0\nWAYLAND_DISPLAY=wayland-0",
-        b"4321\n",
-    ]
-    setup.write(
-        "/proc/4321/cmdline",
-        "/bin/bash\0" + setup.OEM + "\0--first-login-workstation\0",
-    )
-    setup.write("/proc/4321/task/4321/children", "4322 ")
-    setup.write(setup.GTK_PICKER, "# GTK bundle manager")
-    setup.write("/proc/4322/cmdline", "python3\0-I\0-B\0" + setup.GTK_PICKER + "\0")
-    setup.write("/proc/4322/task/4322/children", "4323 ")
-    setup.write("/proc/4323/cmdline", "zenity\0--question\0")
-    monkeypatch.setattr(setup, "subprocess", commands)
-    return commands
-
-
-def test_template_then_clone_login_once(guest):
-    # Run the initial login action on the clone without repeating it on later boots.
-    setup.stage("alice", "ubuntu-gnome", "template", "installer")
-    receipt = setup.STATE / "workstation-desktop-ready"
-    assert receipt.read_text() == "staged:alice"
-    service = setup.Path("/etc/systemd/system/graphical.target.wants") / setup.UNIT
-    assert "Before=display-manager.service" in service.read_text()
-    assert "boot alice ubuntu-gnome template-id" in service.read_text()
-    setup.boot("alice", "ubuntu-gnome", "template-id")
-    setup.write(setup.DMI, "clone-id")
-    channel = setup.Path("/sys/class/virtio-ports/vport0p2/name")
-    setup.write(channel, setup.ISOLATION)
-    setup.boot("alice", "ubuntu-gnome", "template-id")
-    assert not setup.USED.exists()
-    channel.unlink()
-    calls = []
-
-    def run(args, **kw):
-        # Record a guest command instead of executing it.
-        calls.append(args[0])
-        if args[0] == "systemd-notify":
-            override = setup.Path("/run/rtd-first-login.conf").read_text()
-            assert (
-                "AutomaticLogin=alice" in override and "WaylandEnable=false" in override
-            )
-            setup.session("other")
-            assert not oem_launches(guest)
-            setup.session("alice")
-        return SimpleNamespace(stdout=b"picture-uri-dark\n")
-
-    guest.run.side_effect = run
-    setup.boot("alice", "ubuntu-gnome", "template-id")
-    setup.session("alice")
-    (launch,) = oem_launches(guest)
-    assert launch[-4:] == ["--", "/bin/bash", setup.OEM, "--first-login-workstation"]
-    assert "--setenv=SUDO_USER=alice" in launch
-    assert "--property=BindsTo=session-c1.scope" in launch and "--collect" in launch
-    assert calls.index("mount") < calls.index("umount") < calls.index("systemd-run")
-    assert "sudo" not in calls
-    assert not setup.Path("/etc/sudoers.d").exists()
-    assert receipt.read_text() == "started:alice"
-    assert "AutomaticLogin" not in setup.Path("/etc/gdm3/custom.conf").read_text()
-    assert not setup.Path("/run/rtd-first-login.conf").exists()
-    with pytest.raises(FileExistsError):
-        setup.boot("alice", "ubuntu-gnome", "template-id")
-
-
-def test_login_timeout_disarms_and_never_claims_success(guest):
-    # Check login timeout disarms and never claims success.
-    setup.stage("alice", "default", "machine", "installer")
-    with pytest.raises(RuntimeError, match="two minutes"):
-        setup.boot("alice", "default", "-")
-    assert guest.run.call_args.args[0][0] == "umount"
-    assert setup.USED.exists()
-    assert not (setup.STATE / "workstation-desktop-ready").exists()
-
-
-@pytest.mark.parametrize("timeout", [True, False])
-def test_suse_sysconfig_override_only_for_first_login(guest, timeout):
-    # Check SUSE sysconfig override only for first login.
-    original = 'DISPLAYMANAGER_AUTOLOGIN=""\nDISPLAYMANAGER_PASSWORD_LESS_LOGIN="no"\n'
-    config = setup.Path("/etc/sysconfig/displaymanager")
-    temporary = setup.Path("/run/rtd-first-login.sysconfig")
-    setup.write(config, original)
-    setup.stage("alice", "opensuse-gnome", "machine", "installer")
-
-    def run(args, **kw):
-        # Simulate the requested system command.
-        if args[0] == "systemd-notify":
-            assert temporary.read_text() == original.replace('=""', '="alice"')
-            assert setup.Path("/run/rtd-first-login.conf").is_file()
-            if not timeout:
-                setup.session("alice")
-        return SimpleNamespace(stdout=b"picture-uri-dark\n")
-
-    guest.run.side_effect = run
-    if timeout:
-        with pytest.raises(RuntimeError, match="two minutes"):
-            setup.boot("alice", "opensuse-gnome", "-")
-    else:
-        setup.boot("alice", "opensuse-gnome", "-")
-    unmounted = [
-        c.args[0][-1] for c in guest.run.call_args_list if c.args[0][0] == "umount"
-    ]
-    assert unmounted == [str(setup.Path("/etc/gdm3/custom.conf")), str(config)]
-    assert config.read_text() == original and not temporary.exists()
-    assert setup.USED.exists()
-
-
-def test_session_uses_installed_setup(guest):
-    setup.write("/run/rtd-first-login.conf", "active")
-    setup.session("alice")
-    assert guest.run.call_args_list[0].args[0] == ["/bin/bash", setup.OEM, "--first-desktop"]
 
 
 def test_verify_rejects_staging_as_success_on_vm(monkeypatch):
@@ -352,7 +118,9 @@ def test_custom_vdi_without_recipe(distribution, version, tmp_path, monkeypatch)
     )
     plan = providers.plan(p, tmp_path, accept_license=True)
     artifact = plan.get("answer") or plan["seed"]
-    assert "stage builder default template installer" in " ".join(artifact.split())
+    assert "--guest-user builder --first-login default --on-clone" in " ".join(
+        artifact.split()
+    )
     if distribution == "kali":
         assert "kali-desktop-xfce" in artifact
     if distribution == "opensuse" and version == "16.0":
@@ -367,115 +135,24 @@ def test_custom_vdi_without_recipe(distribution, version, tmp_path, monkeypatch)
         assert not providers.desktop_setup(p)
 
 
-def test_running_guest_does_not_displace_a_session(guest):
-    # Check running guest does not displace a session.
-    guest.run.return_value.returncode = 0
-    guest.check_output.side_effect = [b"3 1000 alice seat0 tty2", b"user\n"]
-    with pytest.raises(RuntimeError, match="user signed in"):
-        setup.stage("alice", "opensuse-gnome", "machine", "live")
-    assert not any("restart" in c.args[0] for c in guest.run.call_args_list)
-
-
-def test_missing_gtk_manager_cannot_fall_back_to_old_picker(guest):
-    # Check missing GTK manager cannot fall back to old picker.
-    setup.Path(setup.GTK_PICKER).unlink()
-    with pytest.raises(RuntimeError, match="Software Bundles GTK"):
-        setup.stage("alice", "opensuse-gnome", "machine", "installer")
-    assert not oem_launches(guest)
-
-
-@pytest.mark.parametrize(
-    "session",
-    [
-        LOCAL_SESSION.replace("1000", "1001"),
-        LOCAL_SESSION.replace("Remote=no", "Remote=yes"),
-        LOCAL_SESSION.replace("Active=yes", "Active=no"),
-        LOCAL_SESSION.replace("seat0", "seat1"),
-        LOCAL_SESSION.replace("user", "greeter"),
-        LOCAL_SESSION.replace("x11", "tty"),
-    ],
-)
-def test_oem_requires_matching_active_local_desktop(guest, session):
-    # Check OEM requires matching active local desktop.
-    guest.check_output.side_effect = ["c1", session]
-    with pytest.raises(RuntimeError, match="active RTD desktop"):
-        setup.launch_oem("alice", 1000)
-    assert not oem_launches(guest)
-
-
-def test_oem_never_forwards_arbitrary_session_variables(guest):
-    # Check OEM never forwards arbitrary session variables.
-    guest.check_output.side_effect = [
-        "1",
-        LOCAL_SESSION.replace("x11", "wayland"),
-        (
-            "WAYLAND_DISPLAY=wayland-1\nPATH=/user-bin\nSUDO_USER=root\nBASH_ENV=/tmp/file\n"
-            "DISPLAY=otherhost:4\nXAUTHORITY=../../foo\nXDG_DATA_DIRS=/user-data\n"
-            "DBUS_SESSION_BUS_ADDRESS=tcp:host=invalid\nXDG_RUNTIME_DIR=/home/alice"
-        ),
-        b"4321",
-    ]
-    setup.launch_oem("alice", 1000)
-    (launch,) = oem_launches(guest)
-    assert "--setenv=WAYLAND_DISPLAY=wayland-1" in launch
-    assert "--setenv=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus" in launch
-    assert "--setenv=XDG_RUNTIME_DIR=/run/user/1000" in launch
-    assert not any(
-        x in " ".join(launch)
-        for x in ("otherhost", "../", "BASH_ENV", "/user-", "SUDO_USER=root", "tcp:")
+def test_setup_owns_group_and_login_when_enabled():
+    p = profile.Profile(
+        schema_version=1,
+        name="desk",
+        distribution="ubuntu",
+        version="24.04",
+        preset="ubuntu-gnome",
+        username="alice",
+        user_group="lab",
+        rtd_tools="auto",
     )
-
-
-def test_recovery_account_is_not_removed(guest, monkeypatch):
-    # Preserve the recovery account during first-user cleanup.
-    monkeypatch.setattr(
-        setup.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_name="existing")
+    commands = yaml.safe_load(providers.ubuntu(p))["autoinstall"]["late-commands"]
+    assert (
+        "--guest-user alice --guest-group lab --first-login ubuntu-gnome" in commands[1]
     )
-    setup.launch_oem("alice", 1000)
-    assert oem_launches(guest)[0][-1] == "--first-login-workstation"
-
-
-def test_picker_failure_is_not_reported_as_success(guest):
-    # Check picker failure is not reported as success.
-    setup.stage("alice", "ubuntu-gnome", "machine", "installer")
-    # A GUI prompt from the installer alone is not the bundle picker.
-    setup.write("/proc/4322/cmdline", "bash\0/unrelated-setup\0")
-
-    def run(args, **kw):
-        # Return the guest command result.
-        if args[0] == "systemd-notify":
-            setup.session("alice")
-        return SimpleNamespace(stdout=b"picture-uri\n")
-
-    guest.run.side_effect = run
-    with pytest.raises(RuntimeError, match="OEM picker did not start"):
-        setup.boot("alice", "ubuntu-gnome", "-")
-    assert not setup.Path("/run/rtd-first-login.conf").exists()
-    assert not (setup.STATE / "workstation-desktop-ready").exists()
-    assert setup.USED.exists()
-
-
-def test_suse_modern_picker_needs_no_legacy_bind_mount(guest, monkeypatch):
-    # Check SUSE modern picker needs no legacy bind mount.
-    setup.write(setup.GTK_PICKER, "# GTK bundle manager")
-    monkeypatch.setattr(
-        setup.shutil, "which", lambda name: None if name == "yad" else name
-    )
-    setup.write("/proc/4322/cmdline", "python3\0-I\0-B\0" + setup.GTK_PICKER + "\0")
-    setup.Path("/proc/4323/cmdline").unlink()
-    setup.stage("alice", "opensuse-gnome", "machine", "installer")
-    setup.launch_oem("alice", 1000)
-    (launch,) = oem_launches(guest)
-    assert not any("-legacy:" in item for item in launch)
-
-
-def test_suse_receipt_without_unmanaged_theme_launcher(guest):
-    setup.write("/etc/rtd-bootstrap-status", "tools")
-    setup.stage("alice", "opensuse-gnome", "template", "installer")
-    launcher = setup.Path("/usr/local/share/applications/rtd-theme-studio.desktop")
-    assert not launcher.exists()  # Registration belongs to the selected installer.
-    assert setup.Path("/etc/rtd-desktop-status").read_text() == "staged:alice"
-    assert (setup.STATE / "workstation-desktop-ready").read_text() == "staged:alice"
+    assert not any("usermod" in command for command in commands)
+    p.rtd_tools = "off"
+    assert "usermod -aG lab alice" in " ".join(providers.ubuntu(p).split())
 
 
 def test_repair_uses_the_same_bootstrap_without_installing_an_os():

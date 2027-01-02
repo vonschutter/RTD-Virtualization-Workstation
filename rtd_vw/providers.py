@@ -7,7 +7,7 @@
 #:: Value:        Resolve credentials only when building a deployment request.
 #:: Usage:        Use through the installed rtd-vw command as a regular user.
 #::               Linux guests download the current Setup launcher with curl and
-#::               run it as root. Setup owns all suite checkouts and verification.
+#::               run it as root. Setup owns verification, account completion and first login.
 #:: Examples:     rtd-vw profile validate examples/ubuntu-dev.yaml
 #:: Dependencies: Python 3.11+ and the Workstation runtime declared in pyproject.toml.
 #:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
@@ -15,15 +15,13 @@
 """Build installer inputs at submission time so secrets stay out of profiles."""
 
 import base64
-import gzip
 import secrets
 import subprocess
-from pathlib import Path
 
 import keyring
 import yaml
 
-from . import answers, guest_setup, legacy
+from . import answers, legacy
 
 
 def password(ref):
@@ -130,34 +128,15 @@ MINECRAFT_MANAGER = checkout_file(
 )
 
 
-def desktop_install(p):
-    """Build the desktop installation commands."""
-    # A single quoted shell word must survive d-i, YAML, Kickstart and YaST.
-    # Compress this local module to keep the preseed late_command short.
-    payload = Path(guest_setup.__file__).read_bytes()
-    encoded = base64.b64encode(gzip.compress(payload, mtime=0)).decode()
-    kind = "template" if p.template_role != "none" else "machine"
-    return (
-        f"echo {encoded} | base64 -d | gzip -d > guest_setup.py; "
-        f"install -Dm644 guest_setup.py {guest_setup.SCRIPT}; "
-        f"python3 -I {guest_setup.SCRIPT} stage {p.username} {p.preset or 'default'} {kind} installer; "
-    )
-
-
-def setup_command(options, after=""):
-    """Fetch one launcher, then let Setup provision or update the guest.
-
-    The private directory also holds the optional session helper. Scope cleanup
-    to a subshell so SUSE keeps its own EXIT trap. Avoid single quotes because
-    preseed and Ubiquity already quote this entire command.
-    """
+def setup_command(options):
+    """Fetch only the launcher. Keep the SUSE EXIT trap and preseed quoting intact."""
     return (
         'set -e; ( dir=$(mktemp -d); cleanup() { rm -rf -- "$dir"; }; '
         'trap cleanup EXIT; cd "$dir"; '
         "curl -qfsSL --proto =https --retry 3 --max-time 180 -o rtd-me.sh.cmd "
         "https://raw.githubusercontent.com/vonschutter/RTD-Setup/main/rtd-me.sh.cmd; "
         "test -s rtd-me.sh.cmd; "
-        f"bash rtd-me.sh.cmd {options}; {after})"
+        f"bash rtd-me.sh.cmd {options} )"
     )
 
 
@@ -166,15 +145,26 @@ def tools_install(p):
     profile = p.tools_profile
     if profile == "off":
         return ""
-    # Never ask for a factory reseal on a configured guest. Workstation owns
-    # seat authorization, clone identity and shutdown; Setup owns all RTD policy.
-    configure = desktop_install(p) if desktop_setup(p) else ""
-    components = "core" if profile == "headless" else "core,desktop"
-    handoff = "oem" if profile == "headless" else "workstation"
-    return setup_command(
-        f"--auto --components {components} --handoff {handoff} --profile {profile}",
-        configure,
+    # Send only validated identifiers, never a password or executable payload.
+    # The native installer creates the account. Setup can wait for cloud-init.
+    server = profile == "headless"
+    components = "core" if server else "core,desktop"
+    handoff = "oem" if server else "workstation"
+    options = (
+        f"--auto --components {components} --handoff {handoff} --profile {profile}"
     )
+    # Kickstart and YaST already carry native group definitions.
+    group = p.user_group and p.distribution in ("ubuntu", "debian", "kali", "zorin")
+    login = desktop_setup(p)
+    if group or login:
+        options += f" --guest-user {p.username}"
+    if group:
+        options += f" --guest-group {p.group}"
+    if login:
+        options += f" --first-login {p.preset or 'default'}"
+        if p.template_role != "none":
+            options += " --on-clone"
+    return setup_command(options)
 
 
 def ubuntu(p, secret=None):
@@ -203,15 +193,7 @@ def ubuntu(p, secret=None):
     )
     if p.rtd_tools != "off":
         install["late-commands"].append(
-            [
-                "curtin",
-                "in-target",
-                "--target=/target",
-                "--",
-                "bash",
-                "-ec",
-                tools_install(p),
-            ]
+            f"curtin in-target --target=/target -- bash -ec '{tools_install(p)}'"
         )
     elif p.preset == "ubuntu-minecraft":
         install["late-commands"].append(
@@ -225,7 +207,7 @@ def ubuntu(p, secret=None):
                 MINECRAFT_MANAGER,
             ]
         )
-    if p.user_group:
+    if p.user_group and p.rtd_tools == "off":
         install["late-commands"].append(
             f"curtin in-target --target=/target -- sh -c 'groupadd -f {p.group} && usermod -aG {p.group} {p.username}'"
         )
@@ -346,7 +328,7 @@ def debian(p, secret=None):
     # can still see the netinst CD-ROM and abort before curl is installed.
     required = {"sudo", "openssh-server", *packages(p)}
     late = "set -e"
-    if p.user_group:
+    if p.user_group and p.rtd_tools == "off":
         late += f"; in-target groupadd -f {p.group}; in-target usermod -aG {p.group} {p.username}"
     if p.rtd_tools != "off":
         late += f"; in-target /bin/bash -ec '{tools_install(p)}' || exit 1"

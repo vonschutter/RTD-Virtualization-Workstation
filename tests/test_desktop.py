@@ -2234,7 +2234,6 @@ def test_unattend_editor_formats_and_private_draft(workstation, monkeypatch, tmp
         d.set_value("locale", "imported.UTF-8")
         assert d.value("locale") == "imported.UTF-8"
         d.set_value("locale", "en_US.UTF-8")
-        d.full.set_active(True)  # Standard Linux answers now include the RTD hook too.
 
         for system, version, filename in [
             ("ubuntu", "26.04", "user-data"),
@@ -2267,7 +2266,6 @@ def test_unattend_editor_formats_and_private_draft(workstation, monkeypatch, tmp
             if filename.endswith(".json"):
                 json.loads(text)
 
-        d.full.set_active(False)
         d.set_value("distribution", "opensuse")
         d.set_value("preset", "opensuse-gnome")
         d.set_value("version", "tumbleweed")
@@ -2286,8 +2284,7 @@ def test_unattend_editor_formats_and_private_draft(workstation, monkeypatch, tmp
         d.set_value("disk_layout", "home")
         d.cancel_timer()
         d.refresh()
-        assert "embedded RTD helper omitted" in widgets.content(d.preview)
-        d.full.set_active(True)
+        assert "--first-login debian-gnome" in widgets.content(d.preview)
         assert widgets.content(d.preview) == d.docs["preseed.cfg"]
         assert "choose_recipe select home" in widgets.content(d.preview)
         draft = tmp_path / "answer.cfg"
